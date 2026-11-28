@@ -43,6 +43,16 @@ export function git(repo: string, args: readonly string[], input?: string | Buff
   });
 }
 
+/**
+ * Why git could not give a file's content, for catalog.json: not git's own words, which may name the remote (its
+ * host and path) when a partial clone could not fetch the file.
+ */
+function unreadable(e: unknown): Error {
+  return e instanceof GitError
+    ? new Error("git から中身を読めません（ファイルを後から取りに行く clone で、リモートにつながらないときなど。git cat-file で確かめてください）")
+    : (e as Error);
+}
+
 /** Run git and return its output as text, without the final newline. */
 export async function gitText(repo: string, args: readonly string[]): Promise<string> {
   return (await git(repo, args)).toString("utf8").replace(/\n$/, "");
@@ -167,6 +177,8 @@ export class GitTree {
         at = eol + 1 + size + 1;
       }
       return texts;
+    }, (e: unknown) => {
+      throw unreadable(e);
     });
     for (const f of wanted) {
       const text = batch.then((texts) => {
@@ -215,7 +227,12 @@ export class GitTree {
     if (!isFile(entry)) return Promise.reject(new Error(`${file} はサブモジュールなので、このリポジトリからは読めません`));
     let text = this.texts.get(file);
     if (!text) {
-      text = git(this.repo, ["cat-file", "blob", entry.oid]).then((b) => b.toString("utf8"));
+      text = git(this.repo, ["cat-file", "blob", entry.oid]).then(
+        (b) => b.toString("utf8"),
+        (e: unknown) => {
+          throw unreadable(e);
+        },
+      );
       this.texts.set(file, text);
     }
     return text;

@@ -267,6 +267,14 @@ describe("a project's contents", () => {
     // q/data is a link: the dev server would follow it, a commit does not
     expect(project(c, "q").data).toEqual([{ file: "data/x.csv", committed: false, symlink: true, usedBy: ["m"] }]);
     expect(project(c, "q").problems).toEqual([]);
+
+    // When the remote cannot be reached, each file it could not get is a problem, without git's words (the remote's place)
+    const offline = tempDir();
+    execFileSync("git", ["clone", "-q", "--bare", "--filter=blob:none", `file://${dir}`, offline]);
+    run(offline, "remote", "set-url", "origin", "https://x-access-token:ghs_SECRET@127.0.0.1:9/o/r.git");
+    const o = await buildCatalog({ repo: offline, env });
+    expect(project(o, "reports/sales").dashboards[0]!.problems).toEqual([expect.stringContaining("git から中身を読めません")]);
+    expect(JSON.stringify(o)).not.toMatch(/127\.0\.0\.1|SECRET|x-access-token/);
   });
 
   it("leaves the SQL text out with sql: false", async () => {

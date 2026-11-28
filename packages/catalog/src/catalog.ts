@@ -486,7 +486,7 @@ export async function buildCatalog(options: CatalogOptions = {}): Promise<Catalo
   const ref = options.ref ?? "HEAD";
   const env = options.env ?? process.env;
   const noCommit = (args: string[], code: number | null) =>
-    new GitError(args, `${ref} というコミットがありません（--ref に、ブランチの名前かコミットの番号を書いてください）`, code);
+    new GitError(args, `${ref ? `${ref} という` : ""}コミットがありません（--ref に、ブランチの名前かコミットの番号を書いてください）`, code);
   // Not a name git would read as one of its options (`--output=…`). (Not --end-of-options: rev-parse has it only
   // from Git 2.30.)
   if (ref.startsWith("-") || !ref) throw noCommit(["rev-parse"], 2);
