@@ -11,6 +11,7 @@ DevBI のダッシュボードを、社内の人がブラウザで見られる�
 - [1. 静的なサイトとして置く](#1-静的なサイトとして置く)
 - [2. 社内のサーバーで devbi-serve を動かす](#2-社内のサーバーで-devbi-serve-を動かす)
 - [3. 社内のアプリに埋め込む](#3-社内のアプリに埋め込む)
+- [管理画面を置く（devbi-catalog）](#管理画面を置くdevbi-catalog)
 - [公開する前のチェックリスト](#公開する前のチェックリスト)
 
 ## 3 つの置き方
@@ -494,6 +495,129 @@ C# の API（ASP.NET Core、WebForms・MVC 5）はスナップショットを作
 
 `RequireUser = true` にしたときは、`devbi-snapshot` にも `--require-user` を付けます。行レベルのモードでは、`-- access: all`（全員に全部の行を見せる）の SQL のスナップショットだけを作り、ほかの SQL の古いファイルは消します。スナップショットは IIS が静的なファイルとして配り、ログインした人ならだれでも開けるからです（なので、サイト全体にログインをかけておきます）。付け忘れると、プロジェクトのファイルだけでは行レベルのモードにならないとき（`:user.`・`-- roles:`・`-- access:`・`access/` がどれもない）、人で絞るはずだった SQL のスナップショットも作ってしまいます。
 
+## 管理画面を置く（devbi-catalog）
+
+管理画面（[リファレンス](reference.md#管理画面devbi-catalog)）は、リポジトリの DevBI のプロジェクトを 1 か所で見るためのものです。`devbi-catalog` が git のコミットから作る `index.html` 1 つ（と、同じ中身の `catalog.json`）で、サーバーで動くものはありません。ダッシュボードと違い、ファイル共有に置いてファイルとして開いても動きます。ここでは、だれに見せ、どこに置き、いつ作り直すかを書きます（設計は [管理画面の設計書](design/admin-console.md) の 12 章）。
+
+### 見せる相手
+
+管理画面には、SQL の中身、行レベル制御の決まり（`-- roles:` と `-- access:`、`access/` にあるファイルの名前）、役割の名前、接続先の変数の名前とデータベースの種類、コミットした人の名前が入ります。どれも、もともと**リポジトリを読める人には見えているもの**です（パスワード、`.env` の URL、リモートの URL のトークンは入りません）。
+
+- 開ける人は、リポジトリを読める人の中にとどめます。社内のだれもが開けるイントラネットのサイトには置きません。
+- 載せるものを減らすこともできます: `--no-sql` で SQL の中身を載せません。メールアドレスは、`--emails` を付けたときだけ載せます。
+- **GitHub Pages には置きません。** 非公開のリポジトリからの Pages も、Enterprise の「非公開の Pages」でない限り、だれでも見られる公開のサイトになります（DevBI のリポジトリは公開している OSS なので、見本として [Pages に置いています](https://ishibashi0112.github.io/devbi/catalog/)）。
+- 見せる相手のことを、どの画面の上にも出しておけます（`devbi-catalog.yaml` の `notice: 社内の人だけに見せてください` など）。
+
+### 版を決めて入れる
+
+`devbi-catalog` は、ほかの DevBI のパッケージと同じく、版を決めて入れておきます（`npx --yes` で毎回インターネットから取ってこない。版が変わってしまい、社外に出られないネットワークでは取ってこられないため。社内の npm のレジストリかプロキシは [サーバーに置くもの](#サーバーに置くもの) のとおり）。npm には、0.1.1 の次の公開から出ます。
+
+- リポジトリのルートに `package.json` があれば、`npm install -D --save-exact @devbi/catalog` で入れて、`package-lock.json` と一緒にコミットします。CI では `npm ci` のあとに `npx --no devbi-catalog` で動かします（`--no` は、入っていないときに npm から取ってこずに止める）。
+- ルートに `package.json` がない（プロジェクトがそれぞれ独立している）リポジトリや、サーバーのタスクでは、道具用のフォルダに `npm install --prefix C:\devbi-tools --save-exact @devbi/catalog@<版>` で入れて、`C:\devbi-tools\node_modules\.bin\devbi-catalog.cmd` を動かします。
+- 動かすところに、Node 22.16 以上と Git 2.31 以上が要ります（`git` が PATH にあること）。Git が古いと、変更の履歴を読まずに、そのことを「問題」として出します。
+
+### 履歴をすべて読ませる（浅い clone にしない）
+
+変更の履歴は、コミットの履歴そのものから作ります。CI の clone が浅い（最新のコミットだけ）と、履歴がそこで切れます。
+
+- GitHub Actions の `actions/checkout` は、既定で最新の 1 コミットだけを取ってきます。`fetch-depth: 0` を書きます。
+- Azure Pipelines は、2022 年 9 月ごろより後に作ったパイプラインでは、既定が浅い取得（深さ 1）です（パイプラインの設定の「Shallow fetch」で分かります）。YAML の `checkout` に `fetchDepth: 0` を書きます。
+- 浅いまま作ると、履歴が `--max-commits`（既定 5,000）に届く前に clone の端に着いたことを「問題」として出し、`--strict` なら終了コード 1 で止まります。設定が効いたかは、CI のログに出る `…\index.html: プロジェクト …、問題 0（main の …）` の行で分かります。
+- ファイルの中身を後から取りに行く clone（`filter: blob:none`、Azure Pipelines の `fetchFilter`）は使いません。名前の変更を探すときに git がファイルを 1 つずつ取りに行くので遅く、Azure Pipelines では取得のあとに資格情報が残らないので（`persistCredentials: true` がないと）、取りに行けずに止まることがあります。
+
+### 作り方の例
+
+リポジトリの main が変わったとき（CI）か、決まった時刻（サーバーのタスク）に作り直します。どの例も `--strict` を付けているので、問題があるとジョブが失敗し、写す手順は動きません（前の管理画面が残ります）。問題があっても写したいときは、写す手順に、GitHub Actions なら `if: "!cancelled()"`、Azure Pipelines なら `condition: succeededOrFailed()` を付けます（問題は管理画面の「全体」に出ます）。
+
+GitHub Actions（社内のサーバーに写すので、社内の Windows の runner で）:
+
+```yaml
+on:
+  push: { branches: [main] }
+jobs:
+  catalog:
+    runs-on: [self-hosted, windows]
+    defaults:
+      run: { shell: powershell }          # Windows に入っている PowerShell 5.1
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }          # 浅い clone だと履歴が切れる
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npx --no devbi-catalog --out catalog --strict
+      - run: robocopy catalog '\\web01\catalog$' /MIR /XF web.config; if ($LASTEXITCODE -ge 8) { exit 1 } else { exit 0 }   # robocopy は 1〜7 も成功
+```
+
+- `robocopy` で書くのは、runner のサービスを動かすアカウントです。既定の `NETWORK SERVICE` なら、ファイル共有にはそのコンピューターのアカウント（`CORP\<runner のコンピューター名>$`）として届くので、共有フォルダにそのアカウントが書けるようにします。
+- `actions/setup-node` は Node をインターネットから取ってきます。社外に出られない runner では、runner に Node 22 を入れておき、この手順を外します（Azure Pipelines の `UseNode` も同じ）。
+
+Azure Pipelines（社内のエージェントで。ブランチの名前は `BUILD_SOURCEBRANCH` から読みます）:
+
+```yaml
+trigger: [main]
+pool: { name: 社内 }                        # 社内のエージェント
+steps:
+  - checkout: self
+    fetchDepth: 0                            # 浅い clone だと履歴が切れる
+  - task: UseNode@1
+    inputs: { version: 22.x }
+  - script: npm ci
+  - script: npx --no devbi-catalog --out $(Build.ArtifactStagingDirectory)/catalog --strict
+  - publish: $(Build.ArtifactStagingDirectory)/catalog
+    artifact: catalog                        # 見られる人に気を付ける（下の「置き場所」）
+```
+
+成果物ではなく社内のサーバーに写すときは、`publish` のかわりに、上の GitHub Actions と同じ `robocopy` の手順を（`powershell` のタスクで）置きます。
+
+社内サーバーの bare リポジトリから（タスクスケジューラで 10 分ごとなど）。`C:\devbi-tools\catalog.bat`:
+
+```bat
+call C:\devbi-tools\node_modules\.bin\devbi-catalog.cmd --repo C:\git\reports.git --ref main --out C:\inetpub\catalog
+```
+
+- `.bat` の中で `.cmd`（`npx` も）を動かすときは `call` を付けます。付けないと、その行のあとが動きません。
+- タスクスケジューラでは、「プログラム」を `cmd.exe`、「引数」を `/c C:\devbi-tools\catalog.bat >> C:\devbi-tools\logs\catalog.log 2>&1` にし（タスクスケジューラは出力を残さないため。`C:\devbi-tools\logs` は先に作っておく）、「ユーザーがログオンしているかどうかにかかわらず実行する」にします。タスクのアカウントには、bare リポジトリを読む権限と、`C:\inetpub\catalog` とログのフォルダに書く権限が要ります。
+- タスクを動かすアカウントと、bare リポジトリのフォルダの持ち主が違うと、git が「dubious ownership」で読むのを断ります（Git 2.35.2 から）。ファイル共有の上のフォルダでは、持ち主がわからずに断られることもあります。**タスクのアカウントで** `git config --global --add safe.directory <フォルダ>` を設定します（ファイル共有の上のフォルダは、git のエラーに出る形、`%(prefix)///server/git/reports.git` のまま書きます）。`devbi-catalog` は、git のエラーをそのまま出します。
+- ファイル共有に置いた bare リポジトリ（`\\server\git\reports.git`）では、`post-receive` のフックは、push した人のパソコンで動きます（共有のフォルダに、各自のパソコンの git が直接書くため）。フックではなく、サーバーのタスクで作ります。
+- SSH でつなぐ bare リポジトリなら、`post-receive` のフックで作ることもできます。push の答えを待たせないよう、後ろで動かします。
+- リモートへのリンク（コミット、ファイル、PR）は、リモート `origin` の URL から作ります（GitHub・Azure DevOps・gitlab.com。社内の Azure DevOps Server の `…/_git/…` の URL も。URL のユーザー名とトークンは入れません）。bare リポジトリで `origin` がないときは、リンクなしになります。GitHub Enterprise Server や社内の GitLab などの画面の形は、`devbi-catalog.yaml` の `links` に書きます（[設定ファイル](reference.md#設定ファイルdevbi-catalogyaml)）。
+
+### 置き場所
+
+- **IIS**: 管理画面のフォルダ（`C:\inetpub\catalog`）を、サイトの仮想ディレクトリ `catalog` にして（`/catalog/` で開く）、Windows 認証をかけ、承認規則で、リポジトリを読める人（か、管理者）のグループだけを許します。手順は [静的なサイトの手順](#手順の例windows-の-iis) の 3 と同じですが、**承認規則を管理画面のフォルダの `web.config` に書くと、次の `robocopy /MIR` で消えます**（管理画面の出力に `web.config` がないため）。規則は、サイトの `web.config` に `<location path="catalog">` で書くか、`robocopy` に `/XF web.config` を付けます。
+
+  ```xml
+  <!-- サイトの web.config（C:\inetpub\wwwroot\web.config など）。catalog/ の中には置かない -->
+  <configuration>
+    <location path="catalog">
+      <system.webServer>
+        <security>
+          <authorization>
+            <remove users="*" roles="" verbs="" />
+            <add accessType="Allow" roles="CORP\DevBI-管理" />
+          </authorization>
+        </security>
+        <!-- 作り直したものを、開くたびに見せる -->
+        <staticContent>
+          <clientCache cacheControlMode="DisableCache" />
+        </staticContent>
+      </system.webServer>
+    </location>
+  </configuration>
+  ```
+
+  サイトの `web.config` がもうあるときは、`<location>` だけを、その `<configuration>` の中に足します。グループの名前に日本語があるので、`web.config` は UTF-8 で保存します。`.html` と `.json` は IIS がもともと知っている型なので、MIME の種類を足す必要はありません。
+- **ファイル共有**: `index.html` にデータも入っているので、ファイルとして開いても動きます。共有フォルダのアクセス権をしぼります。
+- **パイプラインの成果物（artifact）**: GitHub Actions の成果物は、リポジトリを読める人ならだれでもダウンロードできます（リポジトリを読める人の範囲と同じ）。Azure Pipelines では、リポジトリ（Repos）を読めない人（アクセスレベルが Stakeholder の人など）も、パイプラインとその成果物を見られることがあります。パイプラインの「View builds」の権限をしぼるか、成果物ではなく IIS かファイル共有に置きます。
+
+### 管理画面を置いたあとに確かめる
+
+- 開いて、上の「main 3f2a1c9 の時点」が、いまの main のコミットか。`HEAD 3f2a1c9` と出たら、ブランチの名前がわからなかったので、`--branch main` を渡します（GitHub Actions と Azure Pipelines では、ブランチの名前を自分で読みます）
+- 「全体」の「問題」が 0 か。「変更の履歴」の画面の上に「変更の履歴が途中までです（浅い clone）」や「変更の履歴を読めませんでした」の帯が出ていないか
+- プロジェクトの「変更の履歴」の数が、`git log --first-parent --oneline main -- <プロジェクトのフォルダ>` の行の数と合っているか（数えるのは、main に入ったコミットのうち、そのプロジェクトのファイルを変えたものだけで、`--max-commits` まで。中に別のプロジェクトのフォルダがあるときは、そちらの変更は数えないので、`":(exclude)<そのフォルダ>"` を足して比べます）
+- ログインしていない人や、グループの外の人で開くと、断られるか（`401` か `403`）
+
 ## 公開する前のチェックリスト
 
 - [ ] `npm run check`（[devbi-check](reference.md#ファイルを確かめるdevbi-check)）が通る
@@ -506,4 +630,5 @@ C# の API（ASP.NET Core、WebForms・MVC 5）はスナップショットを作
 - [ ] `devbi-serve` に `--debug` を付けていない。`--host` は前に置いたサーバーからだけ届くもの（既定の `127.0.0.1`）
 - [ ] スナップショットを使うなら、一度作ってあり、毎朝作る仕組み（`devbi-serve` か、タスクスケジューラの `devbi-snapshot`）がある。サーバーの時刻（タイムゾーン）が合っている
 - [ ] 社外に出られないネットワークなら、Parquet・JSON のファイルと `current_date` などを使っていない（使うなら拡張のファイルを置いて `extensionRepository`）
+- [ ] 管理画面（`devbi-catalog`）を置くなら、開ける人をリポジトリを読める人の中にとどめている（承認規則は `robocopy /MIR` で消えない場所に書いた）。CI は `fetch-depth: 0`（Azure Pipelines は `fetchDepth: 0`）
 - [ ] 開発サーバー（`npm run dev`）を社内に見せていない。GUI エディタからだれでもファイルを書き換えられるため。`npm run preview` も確かめる用で、置き場所ではありません

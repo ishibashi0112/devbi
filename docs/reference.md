@@ -1933,7 +1933,7 @@ function DevbiDashboard({ name }: { name: string }) {
 
 ## 管理画面（devbi-catalog）
 
-管理者向けに、リポジトリの中の DevBI のプロジェクト（ダッシュボード、SQL、データのファイル、つながり、だれが何を変えたか）を 1 か所で見るためのものです。設計は [管理画面の設計書](design/admin-console.md)。パッケージは `@devbi/catalog`（コマンド `devbi-catalog`。npm には次の公開（0.1.1 の次の版）から出るので、そのあと `npm i -D @devbi/catalog` で入れます）。このリポジトリでは `pnpm catalog`（パッケージをビルドしてから動かす）で試せます。このリポジトリの管理画面は、ドキュメントのサイトの [/catalog/](https://ishibashi0112.github.io/devbi/catalog/) にあります（`.github/workflows/pages.yml` が毎日作ります。公開している OSS なので置いていますが、社内のリポジトリの管理画面は、社内の人だけが見られる場所に置きます）。
+管理者向けに、リポジトリの中の DevBI のプロジェクト（ダッシュボード、SQL、データのファイル、つながり、だれが何を変えたか）を 1 か所で見るためのものです。設計は [管理画面の設計書](design/admin-console.md)。パッケージは `@devbi/catalog`（コマンド `devbi-catalog`。npm には次の公開（0.1.1 の次の版）から出るので、そのあと `npm i -D @devbi/catalog` で入れます）。このリポジトリでは `pnpm catalog`（パッケージをビルドしてから動かす）で試せます。置き方（見せる相手、CI やサーバーのタスクでの作り方、IIS の承認規則）は [社内に公開する](deploying.md#管理画面を置くdevbi-catalog) にあります。このリポジトリの管理画面は、ドキュメントのサイトの [/catalog/](https://ishibashi0112.github.io/devbi/catalog/) にあります（`.github/workflows/pages.yml` が毎日作ります。公開している OSS なので置いていますが、社内のリポジトリの管理画面は、社内の人だけが見られる場所に置きます）。
 
 ```
 $ devbi-catalog --out catalog --open
