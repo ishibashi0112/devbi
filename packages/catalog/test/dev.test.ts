@@ -89,6 +89,9 @@ describe("devServerOf (6.3 直すとき: the dev server, read from the Vite conf
       "getter": config('export default { get root() { return "src"; }, plugins: [devbi()] };'),
       "template-base": config("export default { base: `/${name}/`, plugins: [devbi()] };"),
       "too-big": config(`export default { plugins: [devbi()] };\n${"//\n".repeat(60_000)}`),
+      // Templates that do not end, nested deep: given up on at once (not read again and again, not too deep).
+      "unclosed-templates": config(`export default { base: ${"`${".repeat(40)}, plugins: [devbi()] };`),
+      "deep-templates": config(`export default { base: ${"`${".repeat(5000)}x${"}`".repeat(5000)}, plugins: [devbi()] };`),
     };
     const files: Record<string, string> = { "pnpm-lock.yaml": "" };
     for (const [name, text] of Object.entries(cases)) {

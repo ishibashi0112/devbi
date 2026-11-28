@@ -55,11 +55,14 @@ function regexAt(text: string, i: number): boolean {
 
 const STRING_AT = new RegExp(STRING.source.slice(1), "y");
 
+/** Templates in templates (`${`${x}`}`) read at most this deep: deeper, and the literal is not read. */
+const MAX_NESTING = 16;
+
 /**
  * Where the string, template or regular expression literal that starts at `i` ends (the index after it), or -1. A
  * template's `${…}` is code: read to its `}` (with the strings and templates in it).
  */
-function literalEnd(text: string, i: number): number {
+function literalEnd(text: string, i: number, nesting = 0): number {
   const ch = text[i];
   if (ch === '"' || ch === "'") {
     STRING_AT.lastIndex = i;
@@ -72,7 +75,8 @@ function literalEnd(text: string, i: number): number {
       if (c === "\\") j++;
       else if (c === "`") return j + 1;
       else if (c === "$" && text[j + 1] === "{") {
-        const close = codeEnd(text, j + 2);
+        if (nesting >= MAX_NESTING) return -1;
+        const close = codeEnd(text, j + 2, nesting + 1);
         if (close < 0) return -1;
         j = close;
       }
@@ -93,15 +97,17 @@ function literalEnd(text: string, i: number): number {
 }
 
 /** The index of the } that ends the code starting at `i` (a template's `${…}`), or -1. */
-function codeEnd(text: string, i: number): number {
+function codeEnd(text: string, i: number, nesting: number): number {
   let depth = 0;
   for (let j = i; j < text.length; j++) {
-    const end = literalEnd(text, j);
+    const c = text[j];
+    const end = literalEnd(text, j, nesting);
     if (end > 0) {
       j = end - 1;
       continue;
     }
-    const c = text[j];
+    // A string or template in it that does not end: neither does this code (and reading on would read it again).
+    if (c === '"' || c === "'" || c === "`") return -1;
     if (c === "{") depth++;
     else if (c === "}" && depth-- === 0) return j;
   }
@@ -304,6 +310,26 @@ function devScript(scripts: Record<string, string>, rel: string | undefined): { 
 
 const MAX_CONFIG = 50_000;
 
+/** What each config is for (it does not depend on the project asked about: read once). */
+const configsFor = new WeakMap<GitTree, Map<string, ConfigFor | undefined>>();
+function configFor(tree: GitTree, file: string, text: string, cwd: string): ConfigFor | undefined {
+  let known = configsFor.get(tree);
+  if (!known) configsFor.set(tree, (known = new Map()));
+  if (known.has(file)) return known.get(file);
+  let found: ConfigFor | undefined;
+  // A config is a few KB: a much bigger one is not read, as reading it could take long. Nor one that cannot be.
+  if (text.length > MAX_CONFIG) found = "unknown";
+  else {
+    try {
+      found = projectOfConfig(withoutComments(text), file, cwd);
+    } catch {
+      found = "unknown";
+    }
+  }
+  known.set(file, found);
+  return found;
+}
+
 const configsIn = new WeakMap<GitTree, string[]>();
 function configsOf(tree: GitTree): string[] {
   let list = configsIn.get(tree);
@@ -376,8 +402,7 @@ export async function devServerOf(tree: GitTree, project: string): Promise<DevSe
     const name = nameOf(file);
     // Where vite runs: the config's folder for vite.config.*, else the package's folder (`vite --config e2e/x.ts`).
     const cwd = isDefault(name) ? folder : (upward(folder).find((d) => tree.files.has(inFolder(d, "package.json"))) ?? folder);
-    // (A config is a few KB: a much bigger one is not read, as reading it could take long.)
-    const found = text.length > MAX_CONFIG ? "unknown" : projectOfConfig(withoutComments(text), file, cwd);
+    const found = configFor(tree, file, text, cwd);
     // The project's own config (vite.config.* here or above) that is not written out plainly: no guess from another
     // one that points here (an e2e config, which may do things of its own when it is run).
     if (found === "unknown" && isDefault(name) && near(file) < chain.length) return undefined;
