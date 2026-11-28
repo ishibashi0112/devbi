@@ -38,16 +38,48 @@ function literal(value: string): string | undefined {
 }
 
 /** After these, a / starts a regular expression (`replace(/^\/api\//, "")`), not a division. */
-const BEFORE_REGEX = new Set(["", "(", ",", "=", ":", "[", "!", "&", "|", "?", "{", "}", ";", "+", "-", "*", "%", "<", ">", "~", "^"]);
+const BEFORE_REGEX = new Set(["(", ",", "=", ":", "[", "!", "&", "|", "?", "{", "}", ";", "+", "-", "*", "%", "<", ">", "~", "^"]);
+const KEYWORD_BEFORE_REGEX = new Set(["return", "typeof", "case", "in", "of", "delete", "void", "instanceof", "new", "throw", "yield", "await", "else", "do"]);
 
-/** Where the string or regular expression literal that starts at `i` ends (the index after it), or -1. */
-function literalEnd(text: string, i: number, prev: string): number {
+/** Whether a / at `i` starts a regular expression: what comes before it (spaces left out) is not a value. */
+function regexAt(text: string, i: number): boolean {
+  let k = i - 1;
+  while (k >= 0 && /\s/.test(text[k]!)) k--;
+  if (k < 0) return true;
+  if (BEFORE_REGEX.has(text[k]!)) return true;
+  if (!/[\w$]/.test(text[k]!)) return false;
+  let w = k;
+  while (w > 0 && /[\w$]/.test(text[w - 1]!)) w--;
+  return KEYWORD_BEFORE_REGEX.has(text.slice(w, k + 1));
+}
+
+const STRING_AT = new RegExp(STRING.source.slice(1), "y");
+
+/**
+ * Where the string, template or regular expression literal that starts at `i` ends (the index after it), or -1. A
+ * template's `${…}` is code: read to its `}` (with the strings and templates in it).
+ */
+function literalEnd(text: string, i: number): number {
   const ch = text[i];
-  if (ch === '"' || ch === "'" || ch === "`") {
-    const m = STRING.exec(text.slice(i));
+  if (ch === '"' || ch === "'") {
+    STRING_AT.lastIndex = i;
+    const m = STRING_AT.exec(text);
     return m ? i + m[0].length : -1;
   }
-  if (ch !== "/" || text[i + 1] === "/" || text[i + 1] === "*" || !BEFORE_REGEX.has(prev)) return -1;
+  if (ch === "`") {
+    for (let j = i + 1; j < text.length; j++) {
+      const c = text[j];
+      if (c === "\\") j++;
+      else if (c === "`") return j + 1;
+      else if (c === "$" && text[j + 1] === "{") {
+        const close = codeEnd(text, j + 2);
+        if (close < 0) return -1;
+        j = close;
+      }
+    }
+    return -1;
+  }
+  if (ch !== "/" || text[i + 1] === "/" || text[i + 1] === "*" || !regexAt(text, i)) return -1;
   let inClass = false;
   for (let j = i + 1; j < text.length; j++) {
     const c = text[j];
@@ -60,17 +92,31 @@ function literalEnd(text: string, i: number, prev: string): number {
   return -1;
 }
 
+/** The index of the } that ends the code starting at `i` (a template's `${…}`), or -1. */
+function codeEnd(text: string, i: number): number {
+  let depth = 0;
+  for (let j = i; j < text.length; j++) {
+    const end = literalEnd(text, j);
+    if (end > 0) {
+      j = end - 1;
+      continue;
+    }
+    const c = text[j];
+    if (c === "{") depth++;
+    else if (c === "}" && depth-- === 0) return j;
+  }
+  return -1;
+}
+
 /** The text without its comments (strings and regular expressions kept: "http://…" and /\/api\// are not comments). */
 function withoutComments(text: string): string {
   let out = "";
-  let prev = "";
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]!;
-    const end = literalEnd(text, i, prev);
+    const end = literalEnd(text, i);
     if (end > 0) {
       out += text.slice(i, end);
       i = end - 1;
-      prev = text[i]!;
       continue;
     }
     if (ch === "/" && text[i + 1] === "/") {
@@ -85,7 +131,6 @@ function withoutComments(text: string): string {
       continue;
     }
     out += ch;
-    if (!/\s/.test(ch)) prev = ch;
   }
   return out;
 }
@@ -110,17 +155,16 @@ function entriesOf(object: string): { values: Map<string, string>; spread: boole
       return;
     }
     const m = /^(?:([A-Za-z_$][\w$]*)|"([^"\\]*)"|'([^'\\]*)')\s*(:)?\s*/.exec(text);
-    // (A method, `configureServer() {…}`, is no setting read here.)
-    if (m) values.set(m[1] ?? m[2] ?? m[3]!, m[4] ? text.slice(m[0].length) : "");
+    // `key: value`, or `key` (a variable). Anything else (a method, a getter `get root() {…}`) may set any key.
+    if (m && (m[4] || m[0].length === text.length)) values.set(m[1] ?? m[2] ?? m[3]!, m[4] ? text.slice(m[0].length) : "");
+    else spread = true;
   };
   let depth = 0;
-  let prev = "";
   for (let i = 0; i < object.length; i++) {
     const ch = object[i]!;
-    const end = literalEnd(object, i, prev);
+    const end = literalEnd(object, i);
     if (end > 0) {
       i = end - 1;
-      prev = object[i]!;
       continue;
     }
     if (ch === "(" || ch === "{" || ch === "[") depth++;
@@ -130,7 +174,6 @@ function entriesOf(object: string): { values: Map<string, string>; spread: boole
         return { values, spread };
       }
     } else if (ch === "," && depth === 1) entry(i);
-    if (!/\s/.test(ch)) prev = ch;
   }
   return undefined;
 }
@@ -259,6 +302,8 @@ function devScript(scripts: Record<string, string>, rel: string | undefined): { 
   return found.find((x) => x.name === "dev") ?? found[0];
 }
 
+const MAX_CONFIG = 50_000;
+
 const configsIn = new WeakMap<GitTree, string[]>();
 function configsOf(tree: GitTree): string[] {
   let list = configsIn.get(tree);
@@ -291,7 +336,7 @@ async function entryOf(tree: GitTree, file: string, cwd: string, options: Map<st
   if (!/^\d{1,5}$/.test(portText)) return undefined;
 
   const hostValue = setting("host");
-  const hostText = hostValue === undefined || hostValue === "true" ? "localhost" : literal(hostValue);
+  const hostText = fromScript("--host") ?? (hostValue === undefined || hostValue === "true" ? "localhost" : literal(hostValue));
   if (hostText === undefined) return undefined;
   // 0.0.0.0, ::, "" (every address): opened on this computer.
   const host = /^[A-Za-z0-9][\w.-]*$/.test(hostText) && hostText !== "0.0.0.0" ? hostText : "localhost";
@@ -303,8 +348,9 @@ async function entryOf(tree: GitTree, file: string, cwd: string, options: Map<st
   const baseValue = options.get("base");
   const baseText = fromScript("--base") ?? (baseValue === undefined ? "/" : literal(baseValue));
   if (baseText === undefined) return undefined;
-  // "./" and "" (relative, for the build): the dev server is at /.
-  const base = baseText.startsWith("/") ? baseText.replace(/\/?$/, "/") : "/";
+  // "./" and "" (relative, for the build): the dev server is at /. A full URL (a CDN): at its path.
+  const path = /^https?:\/\/[^/]+(\/.*)?$/.exec(baseText)?.[1] ?? baseText;
+  const base = path.startsWith("/") ? path.replace(/\/?$/, "/") : "/";
 
   return { folder: cwd, command, url: `${https ? "https" : "http"}://${host}:${Number(portText)}${base}`, config: file };
 }
@@ -322,7 +368,7 @@ export async function devServerOf(tree: GitTree, project: string): Promise<DevSe
   for (const file of configs) {
     let text: string;
     try {
-      text = withoutComments(await tree.text(file));
+      text = await tree.text(file);
     } catch {
       continue;
     }
@@ -330,7 +376,8 @@ export async function devServerOf(tree: GitTree, project: string): Promise<DevSe
     const name = nameOf(file);
     // Where vite runs: the config's folder for vite.config.*, else the package's folder (`vite --config e2e/x.ts`).
     const cwd = isDefault(name) ? folder : (upward(folder).find((d) => tree.files.has(inFolder(d, "package.json"))) ?? folder);
-    const found = projectOfConfig(text, file, cwd);
+    // (A config is a few KB: a much bigger one is not read, as reading it could take long.)
+    const found = text.length > MAX_CONFIG ? "unknown" : projectOfConfig(withoutComments(text), file, cwd);
     // The project's own config (vite.config.* here or above) that is not written out plainly: no guess from another
     // one that points here (an e2e config, which may do things of its own when it is run).
     if (found === "unknown" && isDefault(name) && near(file) < chain.length) return undefined;

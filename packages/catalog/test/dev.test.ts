@@ -86,6 +86,9 @@ describe("devServerOf (6.3 直すとき: the dev server, read from the Vite conf
       "dir-concatenated": config('export default defineConfig({ plugins: [devbi({ dir: "x" + (process.env.E2E ? "-e2e" : "") })] });'),
       "merged": config('import base from "./base";\nexport default mergeConfig(base, defineConfig({ plugins: [devbi({ dir: "." })] }));'),
       "not-exported": config("const config = defineConfig({ plugins: [devbi()] });\nexport default config;"),
+      "getter": config('export default { get root() { return "src"; }, plugins: [devbi()] };'),
+      "template-base": config("export default { base: `/${name}/`, plugins: [devbi()] };"),
+      "too-big": config(`export default { plugins: [devbi()] };\n${"//\n".repeat(60_000)}`),
     };
     const files: Record<string, string> = { "pnpm-lock.yaml": "" };
     for (const [name, text] of Object.entries(cases)) {
@@ -112,7 +115,9 @@ describe("devServerOf (6.3 直すとき: the dev server, read from the Vite conf
       "vite.config.ts": [
         'import devbi from "@devbi/vite";',
         "export default defineConfig(({ mode }) => ({",
-        '  server: { proxy: { "/api": { target: "http://x", rewrite: (p) => p.replace(/^\\/api\\//, "") } }, port: 4000 },',
+        '  server: { proxy: { "/api": { target: `http://${host}:8080`, rewrite: (p) => p.replace(/^\\/api\\//, "") } }, port: 4000 },',
+        "  define: { __A__: `${a}`, __B__: JSON.stringify(typeof x === 'string' ? x / 2 : 0), __C__: (() => { return /[\"'{]/.source; })() },",
+        "  envPrefix: `VITE_`,",
         "  plugins: [devbi()],",
         "}));",
       ].join("\n"),
