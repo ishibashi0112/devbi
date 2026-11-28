@@ -25,7 +25,9 @@ export function History({ project, author, days }: { project?: string; author?: 
     .filter(
       ({ commit, index }) =>
         (project === undefined ||
-          (inProjectNow ? inProjectNow.has(index) : commit.files.some((f) => f.project === project || f.fromProject === project))) &&
+          (inProjectNow
+            ? inProjectNow.has(index)
+            : commit.files.some((f) => [f.path, f.from].some((x) => x !== undefined && (project === "" || x.startsWith(`${project}/`)))))) &&
         (author === undefined || commit.author === author) &&
         (days === undefined || within(c, commit, days)),
     );
@@ -47,7 +49,7 @@ export function History({ project, author, days }: { project?: string; author?: 
       </div>
       <div className="top">
         <h1>変更の履歴</h1>
-        <div className="asof">{c.repo.branch ?? c.repo.ref} に入った単位（マージ コミットか squash で 1 つ）</div>
+        <div className="asof">{c.repo.branch ? `${c.repo.branch} に入った単位` : "1 行が 1 つのコミット"}（マージ コミットか squash で 1 つ。--first-parent）</div>
       </div>
       <HistoryNotes />
       <section className="card">

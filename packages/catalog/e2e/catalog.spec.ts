@@ -97,16 +97,20 @@ test("ダッシュボード: its tiles, what it reads, its old name, and its his
   await expect(history.locator(".commit")).toHaveCount(3);
   await expect(history.locator(".tag.own")).toHaveCount(2);
   await expect(history).toContainText("ダッシュボード sales-db を sales に名前を変えました（前の URL #/sales-db は開けなくなりました）");
-  // A file as it was in that commit: the first commit's dash.json had its old name.
-  await expect(history.locator(".commit").last().getByRole("link", { name: "reports/sales/dashboards/sales-db.dash.json" })).toHaveAttribute(
+  // A file as it was in that commit (the first commit's dash.json had its old name): linked at that commit.
+  const first = history.locator(".commit").last();
+  const firstSha = /\/commit\/([0-9a-f]{40})$/.exec((await first.locator(".by a.ext").getAttribute("href"))!)![1];
+  await expect(first.getByRole("link", { name: "reports/sales/dashboards/sales-db.dash.json" })).toHaveAttribute(
     "href",
-    /^https:\/\/github\.com\/acme\/reports\/blob\/[0-9a-f]{40}\/reports\/sales\/dashboards\/sales-db\.dash\.json$/,
+    `https://github.com/acme/reports/blob/${firstSha}/reports/sales/dashboards/sales-db.dash.json`,
   );
   const sha = history.locator(".commit .by a.ext").first();
   await expect(sha).toHaveAttribute("href", /^https:\/\/github\.com\/acme\/reports\/commit\/[0-9a-f]{40}$/);
   await expect(sha).toHaveAttribute("target", "_blank");
   await expect(sha).toHaveAttribute("rel", "noopener noreferrer");
   await expect(history.getByRole("link", { name: "#9" })).toHaveAttribute("href", "https://github.com/acme/reports/pull/9");
+
+  await noOverflow(page);
 
   // The old name: where it went.
   await page.goto(url("#/dashboard?project=reports%2Fsales&name=sales-db"));

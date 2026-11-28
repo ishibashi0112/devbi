@@ -131,20 +131,20 @@ function placesOf(v: string | Record<string, string> | undefined): Place[] {
 }
 
 /**
- * A URL a model reads, as the admin console shows it: without its user, password, query and fragment, which may hold
- * a key (`https://user:pass@…`, a signed URL's `?X-Amz-Signature=…`, a SAS token). Undefined when it is not a URL.
+ * A URL a model reads, as the admin console shows it: the same text, without what may hold a key. For http(s) and
+ * ftp, the user and password, the query and the fragment (a signed URL's `?X-Amz-Signature=…`, a SAS token). For the
+ * other schemes (`s3://`, `abfss://`, `gs://`…), a user only with a password (`abfss://fs@account…` names a file
+ * system), and a query only of `key=value` (`?s3_secret_access_key=…`; a `?` is also a glob in DuckDB).
  */
-export function shownUrl(url: string): string | undefined {
-  try {
-    const u = new URL(url);
-    u.username = "";
-    u.password = "";
-    u.search = "";
-    u.hash = "";
-    return u.href;
-  } catch {
-    return undefined;
-  }
+export function shownUrl(url: string): string {
+  const m = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/?#]*)([\s\S]*)$/.exec(url);
+  if (!m) return url;
+  const [, scheme, authority, rest] = m as unknown as [string, string, string, string];
+  const at = authority.lastIndexOf("@");
+  const web = /^(?:https?|ftps?)$/i.test(scheme);
+  const host = at >= 0 && (web || authority.slice(0, at).includes(":")) ? authority.slice(at + 1) : authority;
+  const path = web ? rest.replace(/[?#][\s\S]*$/, "") : rest.replace(/\?[^?#=/]+=[\s\S]*$/, "");
+  return `${scheme}://${host}${path}`;
 }
 
 /** Where a dashboard is in production (design 9): its own `dashboards.<name>`, else the project's `site` and `url`. */
@@ -311,7 +311,7 @@ function metricsEntry(name: string, file: string, view: MetricsView | undefined,
     ...(view?.time ? { time: view.time.name } : {}),
     data,
     datasets: unique(sources.filter((s) => s.format === "api").map((s) => s.path)),
-    urls: unique(sources.filter((s) => s.format !== "api" && hasUrlScheme(s.path)).flatMap((s) => shownUrl(s.path) ?? [])),
+    urls: unique(sources.filter((s) => s.format !== "api" && hasUrlScheme(s.path)).map((s) => shownUrl(s.path))),
     usedBy: [],
     problems,
   };

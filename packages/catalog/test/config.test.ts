@@ -102,6 +102,7 @@ describe("devbi-catalog.yaml", () => {
 
 describe("devbi-catalog", () => {
   const opened: string[] = [];
+  let fail = false;
   const runCli = async (cwd: string, ...args: string[]) => {
     let stdout = "";
     let stderr = "";
@@ -112,7 +113,10 @@ describe("devbi-catalog", () => {
       stderr: (t) => (stderr += t),
       // The page's own script is tested in e2e/ (it is built by vite): here, only that the page is written.
       page: async () => ({ script: "/* page */", style: "/* style */" }),
-      open: async (file) => void opened.push(file),
+      open: async (file) => {
+        if (fail) throw new Error("no browser");
+        opened.push(file);
+      },
     });
     return { status, stdout, stderr };
   };
@@ -136,13 +140,17 @@ describe("devbi-catalog", () => {
     expect(opened).toEqual([]);
     expect((await runCli(dir, "--out", out, "--open")).status).toBe(0);
     expect(opened).toEqual([path.join(out, "index.html")]);
+    fail = true;
+    const no = await runCli(dir, "--out", out, "--open");
+    expect([no.status, no.stderr]).toEqual([0, expect.stringContaining(`ブラウザで開けませんでした。${path.join(out, "index.html")} を開いてください`)]);
+    fail = false;
 
     const json = await runCli(dir, "--json", "--no-sql");
     expect(JSON.parse(json.stdout).repo.commit).toBe(written.repo.commit);
     expect((await runCli(dir, "--json", "--strict")).status).toBe(1);
   });
 
-  it.skipIf(process.platform !== "linux")("--open says so when the browser cannot be opened (xdg-open fails at once)", async () => {
+  it.skipIf(process.platform !== "linux")("opens a file with xdg-open, and fails when it fails at once or is not there", async () => {
     const bin = tempDir();
     const saved = process.env.PATH;
     const opener = (code: number) => {

@@ -153,22 +153,27 @@ export interface DashboardEvent {
   name: string;
   /** renamed: the name before. moved: the project it was in. */
   from?: string;
+  /** deleted by moving it out of its project: where it went (from the repository's root). */
+  to?: string;
 }
 
 /** What a commit did to dashboards, in words: added, deleted, renamed (an old `#/<name>` no longer opens), moved. */
 export function dashboardEvents(files: readonly CommitFile[]): DashboardEvent[] {
   const out: DashboardEvent[] = [];
   for (const f of files) {
-    // Under its project's folder, or (before the project's folder moved: the file is still where the folder was) anywhere.
-    const to = f.project ? (f.path.startsWith(`${f.project}/`) ? f.path.slice(f.project.length + 1) : undefined) : f.path;
-    const name = to === undefined ? DASH_END.exec(f.path)?.[1] : DASH.exec(to)?.[1];
+    // Under its project's folder; or, before the project's folder moved (the file is where the folder was then), any
+    // dash.json, unless the file came from the project's folder as it is now (then it left the project).
+    const under = (path: string) => !f.project || path.startsWith(`${f.project}/`);
+    const to = under(f.path) ? (f.project ? f.path.slice(f.project.length + 1) : f.path) : undefined;
+    const left = to === undefined && f.from !== undefined && under(f.from);
+    const name = to !== undefined ? DASH.exec(to)?.[1] : left ? undefined : DASH_END.exec(f.path)?.[1];
     if (f.status === "R" && f.from !== undefined) {
       const before = DASH_END.exec(f.from)?.[1];
       if (name !== undefined && before !== undefined) {
         if (before !== name) out.push({ kind: "renamed", project: f.project, name, from: before });
         else if (f.fromProject !== undefined) out.push({ kind: "moved", project: f.project, name, from: f.fromProject });
       } else if (name !== undefined) out.push({ kind: "added", project: f.project, name });
-      else if (before !== undefined) out.push({ kind: "deleted", project: f.fromProject ?? f.project, name: before });
+      else if (before !== undefined) out.push({ kind: "deleted", project: f.fromProject ?? f.project, name: before, to: f.path });
       continue;
     }
     if (name === undefined) continue;
@@ -183,7 +188,13 @@ export function EventText({ e }: { e: DashboardEvent }) {
     case "added":
       return <>ダッシュボード {e.name} を足しました</>;
     case "deleted":
-      return <>ダッシュボード {e.name} を消しました</>;
+      return e.to !== undefined ? (
+        <>
+          ダッシュボード {e.name} を {e.to} へ動かしました（このプロジェクトのダッシュボードではなくなりました）
+        </>
+      ) : (
+        <>ダッシュボード {e.name} を消しました</>
+      );
     case "renamed":
       return (
         <>
@@ -229,8 +240,14 @@ function Files({ c, sha, files }: { c: Catalog; sha: string; files: readonly Com
   );
 }
 
-/** A project's dashboards' files as they were before they moved there (from the repository's root). */
-export const formerFiles = (p: ProjectEntry | undefined): string[] => p?.dashboards.flatMap((d) => d.renamedFrom.map((r) => r.file)) ?? [];
+/**
+ * A dashboard's files under its names and places before (from the repository's root): its dash.json, and its folder
+ * of custom tiles (`dashboards/<name>/`, ending in `/`).
+ */
+export const formerFilesOf = (d: DashboardEntry): string[] => d.renamedFrom.flatMap((r) => [r.file, r.file.replace(/\.dash\.json$/, "/")]);
+/** All of a project's dashboards' files before. */
+export const formerFiles = (p: ProjectEntry | undefined): string[] => p?.dashboards.flatMap(formerFilesOf) ?? [];
+const isIn = (also: readonly string[], path: string) => also.some((a) => (a.endsWith("/") ? path.startsWith(a) : path === a));
 
 /**
  * One commit: when, what (its PR), who, and the files it changed: of `project` only, when given, with the files in
@@ -242,7 +259,7 @@ export function CommitRow({ index, project, also = [], mark }: { index: number; 
   const own =
     project === undefined
       ? commit.files
-      : commit.files.filter((f) => f.project === project || f.fromProject === project || also.includes(f.path) || (f.from !== undefined && also.includes(f.from)));
+      : commit.files.filter((f) => f.project === project || f.fromProject === project || isIn(also, f.path) || (f.from !== undefined && isIn(also, f.from)));
   const files = own.length ? own : commit.files;
   const events = dashboardEvents(files);
   const sha = remoteLink(c, "commit", { sha: commit.sha });

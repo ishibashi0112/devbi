@@ -10,6 +10,7 @@ import {
   dashboardOf,
   fileLink,
   formatDate,
+  formerFilesOf,
   inProject,
   placeOf,
   useCatalog,
@@ -279,7 +280,8 @@ export function Dashboard({ project, name }: { project: string; name: string }) 
     // Renamed in this project (not a name that came from another project's dashboard as it moved here).
     const was = p && inProject(p.path, `dashboards/${name}.dash.json`);
     const renamed = p?.dashboards.find((x) => x.name !== name && x.renamedFrom.some((r) => r.name === name && r.file === was));
-    const moved = gone?.movedTo !== undefined ? dashboardAt(c, gone.movedTo) : undefined;
+    // A link from before: the dashboard moved (or its project's folder did), so where it is now.
+    const moved = gone?.movedTo !== undefined ? dashboardAt(c, gone.movedTo) : !p ? dashboardAt(c, inProject(project, `dashboards/${name}.dash.json`)) : undefined;
     return (
       <div className="wrap">
         <div className="crumb">
@@ -299,10 +301,10 @@ export function Dashboard({ project, name }: { project: string; name: string }) 
               {" "}
               名前を変えて <Link to={{ page: "dashboard", project, name: renamed.name }}>#/{renamed.name}</Link> になりました。
             </>
-          ) : gone && moved ? (
+          ) : moved ? (
             <>
               {" "}
-              {formatDate(c.commits[gone.commit]!.date)} に{" "}
+              {gone ? <>{formatDate(c.commits[gone.commit]!.date)} に</> : null}{" "}
               <Link to={{ page: "project", path: moved.project.path }}>{placeOf(moved.project.path)}</Link> の{" "}
               <Link to={{ page: "dashboard", project: moved.project.path, name: moved.dashboard.name }}>#/{moved.dashboard.name}</Link> へ動かしました。
             </>
@@ -421,7 +423,7 @@ export function Dashboard({ project, name }: { project: string; name: string }) 
                 key={h.commit}
                 index={h.commit}
                 project={p.path}
-                also={d.renamedFrom.map((r) => r.file)}
+                also={formerFilesOf(d)}
                 mark={<span className={`tag${h.own ? " own" : ""}`}>{h.own ? "このダッシュボード" : "つながっているファイル"}</span>}
               />
             ))

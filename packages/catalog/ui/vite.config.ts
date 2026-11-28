@@ -10,6 +10,8 @@ import { defineConfig, type Plugin } from "vite";
  */
 const inlineSafe: Plugin = {
   name: "devbi-catalog-inline-safe",
+  // After Vite's own plugins: app.css is in the bundle only then.
+  enforce: "post",
   generateBundle(_, bundle) {
     for (const [name, out] of Object.entries(bundle)) {
       const text = out.type === "chunk" ? out.code : typeof out.source === "string" ? out.source : new TextDecoder().decode(out.source);
