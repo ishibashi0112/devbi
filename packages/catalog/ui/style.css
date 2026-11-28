@@ -169,6 +169,9 @@ button.more:hover { text-decoration: underline; }
 .callout.bad { border-left-color: var(--down); background: var(--down-soft); }
 .callout.bad b { color: var(--down); }
 .kvrow { display: contents; }
+.kv dd .nowrap { white-space: normal; }
+.kv dd .chip, .list .chip { white-space: normal; overflow-wrap: anywhere; }
+.list li > span { min-width: 0; overflow-wrap: anywhere; }
 .desc { margin: 4px 0 0; font-size: 13px; overflow-wrap: anywhere; }
 .meta .desc { flex-basis: 100%; margin: 0; }
 .openlink + .openlink { margin-left: 10px; }
@@ -176,6 +179,7 @@ button.more:hover { text-decoration: underline; }
 .sql { border-bottom: 1px solid var(--line); padding-bottom: 14px; }
 .sql:last-child { border-bottom: 0; padding-bottom: 0; }
 .sqlhead { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; margin-bottom: 6px; }
+.sqlhead > * { min-width: 0; overflow-wrap: anywhere; }
 .sql details summary { cursor: pointer; color: var(--muted); font-size: 12.5px; margin-top: 8px; }
 .flow span.row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .note { margin: 8px 0 0; }

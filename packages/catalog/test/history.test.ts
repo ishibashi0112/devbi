@@ -198,7 +198,7 @@ describe("the history of changes", () => {
       { name: "佐藤 花子", commits: 1 },
       { name: "鈴木 一郎", commits: 1 },
     ]);
-    expect(p.deleted).toEqual([{ name: "old", file: "dashboards/old.dash.json", commit: 2, before: shas.rename }]);
+    expect(p.deleted).toEqual([{ name: "old", file: "dashboards/old.dash.json", path: "reports/sales/dashboards/old.dash.json", commit: 2, before: shas.rename }]);
     const d = p.dashboards[0]!;
     expect(d.name).toBe("sales-database");
     // its own files under its old name too; its metrics and data files (marked as not its own)
@@ -304,8 +304,8 @@ describe("the history of changes", () => {
     // before the move, old/sales was this project
     expect(reports.history).toEqual([0, 1, 2, 3]);
     expect(reports.deleted).toEqual([
-      { name: "a", file: "dashboards/a.dash.json", commit: 0, before: c.commits[1]!.sha, movedTo: "hr/dashboards/a.dash.json" },
-      { name: "gone", file: "dashboards/gone.dash.json", commit: 2, before: c.commits[3]!.sha },
+      { name: "a", file: "dashboards/a.dash.json", path: "reports/dashboards/a.dash.json", commit: 0, before: c.commits[1]!.sha, movedTo: "hr/dashboards/a.dash.json" },
+      { name: "gone", file: "dashboards/gone.dash.json", path: "old/sales/dashboards/gone.dash.json", commit: 2, before: c.commits[3]!.sha },
     ]);
     expect(c.commits[2]!.files).toEqual([{ project: "reports", status: "D", path: "old/sales/dashboards/gone.dash.json" }]);
     const a = project(c, "hr").dashboards.find((d) => d.name === "a")!;
@@ -329,7 +329,7 @@ describe("the history of changes", () => {
     const p = project(c, "p");
     const a = p.dashboards.find((d) => d.name === "a")!;
     expect([a.history, a.added]).toEqual([[{ commit: 0, own: true }], 0]);
-    expect(p.deleted).toEqual([{ name: "a", file: "dashboards/a.dash.json", commit: 1, before: c.commits[2]!.sha }]);
+    expect(p.deleted).toEqual([{ name: "a", file: "dashboards/a.dash.json", path: "p/dashboards/a.dash.json", commit: 1, before: c.commits[2]!.sha }]);
   });
 
   it.skipIf(process.platform === "win32")("makes the catalog without history when git log fails, without git's words in it", async () => {
@@ -433,7 +433,7 @@ describe("the history of changes, as the files moved", () => {
       { project: "reports", status: "D", path: "old/sales/dashboards/gone.dash.json" },
       { project: "reports", status: "R", path: "reports/dashboards/a.dash.json", from: "old/sales/dashboards/a.dash.json" },
     ]);
-    expect(project(c, "reports").deleted).toEqual([{ name: "gone", file: "dashboards/gone.dash.json", commit: 0, before: c.commits[1]!.sha }]);
+    expect(project(c, "reports").deleted).toEqual([{ name: "gone", file: "dashboards/gone.dash.json", path: "old/sales/dashboards/gone.dash.json", commit: 0, before: c.commits[1]!.sha }]);
     expect(project(c, "reports").history).toEqual([0, 1]);
   });
 

@@ -42,17 +42,32 @@ export interface CommandIo {
   open?: (file: string) => Promise<void>;
 }
 
-/** Open a file with the system's program for it. Rejects when that program cannot be started. */
+/** How long to wait for the program that opens the page to fail (xdg-open on a server with no browser does, at once). */
+const OPEN_WAIT = 1500;
+
+/**
+ * Open a file with the system's program for it. Rejects when that program cannot be started, or ends at once with an
+ * error (not on Windows: explorer.exe ends with 1 when it has opened the file).
+ */
 export function openFile(file: string): Promise<void> {
+  const windows = process.platform === "win32";
   const [command, args]: [string, string[]] =
-    process.platform === "darwin" ? ["open", [file]] : process.platform === "win32" ? ["explorer.exe", [file]] : ["xdg-open", [file]];
+    process.platform === "darwin" ? ["open", [file]] : windows ? ["explorer.exe", [file]] : ["xdg-open", [file]];
   return new Promise((resolve, reject) => {
     // No shell: the path is one argument, whatever is in it.
     const child = spawn(command, args, { stdio: "ignore", detached: true });
-    child.once("error", reject);
-    child.once("spawn", () => {
+    const timer = setTimeout(() => {
       child.unref();
       resolve();
+    }, OPEN_WAIT);
+    child.once("error", (e) => {
+      clearTimeout(timer);
+      reject(e);
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      if (code && !windows) reject(new Error(`${command} が終了コード ${code} で終わりました`));
+      else resolve();
     });
   });
 }

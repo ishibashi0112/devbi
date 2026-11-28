@@ -17,5 +17,7 @@ export default defineConfig({
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1400, height: 1000 } } },
     { name: "phone", use: { ...devices["Pixel 7"] } },
+    // The narrowest phones in use (360px): long paths and names must wrap, not push the page sideways.
+    { name: "narrow", use: { ...devices["Pixel 7"], viewport: { width: 360, height: 780 } } },
   ],
 });

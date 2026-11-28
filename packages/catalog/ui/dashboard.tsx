@@ -96,13 +96,16 @@ function Flow({ c, p, d }: { c: Catalog; p: ProjectEntry; d: DashboardEntry }) {
       </Node>
     ) : null;
   };
+  const reached = new Set<string>();
   const sqlChain = (k: string, name: string) => {
-    const s = sqlOf(name);
+    // The lists of choices it reads: the SQL's values=, unless dash.json's params.<name>.values says another.
+    const values = (sqlOf(name)?.values ?? []).filter((v) => d.datasets.includes(v));
+    for (const v of values) reached.add(v);
     return (
       <>
         <Node k={k}>{sqlLink(name)}</Node>
-        {s?.values.length
-          ? s.values.map((v) => (
+        {values.length
+          ? values.map((v) => (
               <span key={v} className="row">
                 <Arrow />
                 <Node k="候補の一覧">{sqlLink(v)}</Node>
@@ -119,7 +122,6 @@ function Flow({ c, p, d }: { c: Catalog; p: ProjectEntry; d: DashboardEntry }) {
       {d.name}
     </Node>
   );
-  const reached = new Set<string>();
   const rows: ReactNode[] = [];
   for (const name of d.metrics) {
     const m = p.metrics.find((x) => x.name === name);
@@ -172,7 +174,6 @@ function Flow({ c, p, d }: { c: Catalog; p: ProjectEntry; d: DashboardEntry }) {
   const tileSql = [...new Set(d.tiles.flatMap((t) => (t.dataset !== undefined ? [t.dataset] : [])))];
   for (const name of tileSql) {
     reached.add(name);
-    for (const v of sqlOf(name)?.values ?? []) reached.add(v);
     rows.push(
       <div className="row" key={`t${name}`}>
         {dash}
@@ -259,13 +260,26 @@ function Tiles({ d }: { d: DashboardEntry }) {
   );
 }
 
+/** The dashboard whose dash.json is (or was, before a later rename or move) at this path from the repository's root. */
+function dashboardAt(c: Catalog, path: string): { project: ProjectEntry; dashboard: DashboardEntry } | undefined {
+  for (const project of c.projects) {
+    for (const dashboard of project.dashboards) {
+      if (inProject(project.path, dashboard.file) === path || dashboard.renamedFrom.some((r) => r.file === path)) return { project, dashboard };
+    }
+  }
+  return undefined;
+}
+
 export function Dashboard({ project, name }: { project: string; name: string }) {
   const c = useCatalog();
   const p = c.projects.find((x) => x.path === project);
   const d = p && dashboardOf(p, name);
   if (!p || !d) {
     const gone = p?.deleted.find((x) => x.name === name);
-    const renamed = p?.dashboards.find((x) => x.renamedFrom.some((r) => r.name === name));
+    // Renamed in this project (not a name that came from another project's dashboard as it moved here).
+    const was = p && inProject(p.path, `dashboards/${name}.dash.json`);
+    const renamed = p?.dashboards.find((x) => x.name !== name && x.renamedFrom.some((r) => r.name === name && r.file === was));
+    const moved = gone?.movedTo !== undefined ? dashboardAt(c, gone.movedTo) : undefined;
     return (
       <div className="wrap">
         <div className="crumb">
@@ -285,8 +299,19 @@ export function Dashboard({ project, name }: { project: string; name: string }) 
               {" "}
               名前を変えて <Link to={{ page: "dashboard", project, name: renamed.name }}>#/{renamed.name}</Link> になりました。
             </>
+          ) : gone && moved ? (
+            <>
+              {" "}
+              {formatDate(c.commits[gone.commit]!.date)} に{" "}
+              <Link to={{ page: "project", path: moved.project.path }}>{placeOf(moved.project.path)}</Link> の{" "}
+              <Link to={{ page: "dashboard", project: moved.project.path, name: moved.dashboard.name }}>#/{moved.dashboard.name}</Link> へ動かしました。
+            </>
           ) : gone ? (
-            <> {formatDate(c.commits[gone.commit]!.date)} に消しました（プロジェクトの「消したダッシュボード」を見てください）。</>
+            <>
+              {" "}
+              {formatDate(c.commits[gone.commit]!.date)} に{gone.movedTo !== undefined ? <> {gone.movedTo} へ動かしました</> : "消しました"}
+              （プロジェクトの「消したダッシュボード」を見てください）。
+            </>
           ) : null}
         </p>
       </div>
@@ -336,13 +361,26 @@ export function Dashboard({ project, name }: { project: string; name: string }) 
           ) : null}
           {d.renamedFrom.length ? (
             <>
-              <dt>前の名前</dt>
+              <dt>前の名前・場所</dt>
               <dd>
-                {d.renamedFrom.map((r, i) => (
-                  <div key={i}>
-                    <span className="mono">#/{r.name}</span>（{formatDate(c.commits[r.commit]!.date)} に変えました。前の URL は開けません）
-                  </div>
-                ))}
+                {d.renamedFrom.map((r, i) => {
+                  const date = formatDate(c.commits[r.commit]!.date);
+                  // The same name as after it: the file (or its project's folder) moved, and its URL did not change.
+                  const moved = r.name === (i ? d.renamedFrom[i - 1]!.name : d.name);
+                  return (
+                    <div key={i}>
+                      {moved ? (
+                        <>
+                          {date} に <span className="mono">{r.file}</span> から動かしました
+                        </>
+                      ) : (
+                        <>
+                          <span className="mono">#/{r.name}</span>（{date} に名前を変えました。前の URL は開けません）
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
               </dd>
             </>
           ) : null}
@@ -383,6 +421,7 @@ export function Dashboard({ project, name }: { project: string; name: string }) 
                 key={h.commit}
                 index={h.commit}
                 project={p.path}
+                also={d.renamedFrom.map((r) => r.file)}
                 mark={<span className={`tag${h.own ? " own" : ""}`}>{h.own ? "このダッシュボード" : "つながっているファイル"}</span>}
               />
             ))

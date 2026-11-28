@@ -1,6 +1,6 @@
 // 6.4 変更の履歴: every commit, narrowed by project, person and period (kept in the URL, so it can be linked to).
 import { useState } from "react";
-import { CommitRow, Empty, HistoryNotes, Link, href, placeOf, useCatalog, within, type Route } from "./common.js";
+import { CommitRow, Empty, formerFiles, HistoryNotes, Link, href, placeOf, useCatalog, within, type Route } from "./common.js";
 
 /** Commits shown at first (there may be thousands): more with the button. */
 const PAGE = 200;
@@ -15,11 +15,17 @@ export function History({ project, author, days }: { project?: string; author?: 
   const c = useCatalog();
   const [shown, setShown] = useState(PAGE);
   const authors = [...new Set(c.commits.map((x) => x.author))].sort((a, b) => a.localeCompare(b, "ja"));
+  // A project's commits are its history (with its dashboards' files from before they moved to it); a project that is
+  // not there now (a link from before): the commits that changed files in it.
+  const ofProject = project === undefined ? undefined : c.projects.find((p) => p.path === project)?.history;
+  const inProjectNow = ofProject && new Set(ofProject);
+  const also = formerFiles(c.projects.find((p) => p.path === project));
   const list = c.commits
     .map((commit, index) => ({ commit, index }))
     .filter(
-      ({ commit }) =>
-        (project === undefined || commit.files.some((f) => f.project === project || f.fromProject === project)) &&
+      ({ commit, index }) =>
+        (project === undefined ||
+          (inProjectNow ? inProjectNow.has(index) : commit.files.some((f) => f.project === project || f.fromProject === project))) &&
         (author === undefined || commit.author === author) &&
         (days === undefined || within(c, commit, days)),
     );
@@ -41,7 +47,7 @@ export function History({ project, author, days }: { project?: string; author?: 
       </div>
       <div className="top">
         <h1>変更の履歴</h1>
-        <div className="asof">main に入った単位（マージ コミットか squash で 1 つ）</div>
+        <div className="asof">{c.repo.branch ?? c.repo.ref} に入った単位（マージ コミットか squash で 1 つ）</div>
       </div>
       <HistoryNotes />
       <section className="card">
@@ -89,7 +95,7 @@ export function History({ project, author, days }: { project?: string; author?: 
       </section>
       <section className="card" aria-label="コミット">
         {list.length ? (
-          list.slice(0, shown).map(({ index }) => <CommitRow key={index} index={index} {...(project !== undefined ? { project } : {})} />)
+          list.slice(0, shown).map(({ index }) => <CommitRow key={index} index={index} {...(project !== undefined ? { project, also } : {})} />)
         ) : (
           <Empty>当てはまる変更はありません。</Empty>
         )}

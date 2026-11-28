@@ -130,6 +130,23 @@ function placesOf(v: string | Record<string, string> | undefined): Place[] {
   return Object.entries(v).map(([label, url]) => ({ label, url }));
 }
 
+/**
+ * A URL a model reads, as the admin console shows it: without its user, password, query and fragment, which may hold
+ * a key (`https://user:pass@…`, a signed URL's `?X-Amz-Signature=…`, a SAS token). Undefined when it is not a URL.
+ */
+export function shownUrl(url: string): string | undefined {
+  try {
+    const u = new URL(url);
+    u.username = "";
+    u.password = "";
+    u.search = "";
+    u.hash = "";
+    return u.href;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Where a dashboard is in production (design 9): its own `dashboards.<name>`, else the project's `site` and `url`. */
 export function placesOfDashboard(config: ProjectConfig | undefined, name: string): Place[] {
   if (!config) return [];
@@ -294,7 +311,7 @@ function metricsEntry(name: string, file: string, view: MetricsView | undefined,
     ...(view?.time ? { time: view.time.name } : {}),
     data,
     datasets: unique(sources.filter((s) => s.format === "api").map((s) => s.path)),
-    urls: unique(sources.filter((s) => s.format !== "api" && hasUrlScheme(s.path)).map((s) => s.path)),
+    urls: unique(sources.filter((s) => s.format !== "api" && hasUrlScheme(s.path)).flatMap((s) => shownUrl(s.path) ?? [])),
     usedBy: [],
     problems,
   };
@@ -448,6 +465,7 @@ async function projectEntry(ctx: ProjectContext): Promise<ProjectEntry> {
     history: [],
     owners: [],
     deleted: [],
+    open: placesOf(pc?.site).filter((p) => isSafeUrl(p.url)),
   };
 }
 

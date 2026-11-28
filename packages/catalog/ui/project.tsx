@@ -9,6 +9,7 @@ import {
   TABS,
   fileLink,
   folderLink,
+  formerFiles,
   formatBytes,
   formatDate,
   formatDateTime,
@@ -113,14 +114,14 @@ function Dashboards({ c, p }: { c: Catalog; p: ProjectEntry }) {
           <ul className="list">
             {p.deleted.map((d, i) => {
               const commit = c.commits[d.commit]!;
-              const before = d.before ? fileLink(c, inProject(p.path, d.file), d.before) : undefined;
+              const before = d.before ? fileLink(c, d.path, d.before) : undefined;
               return (
                 <li key={i}>
                   <span className="pill off">消した</span>
                   <span>
                     <span className="mono">#/{d.name}</span> {formatDate(commit.date)} {commit.author}「{commit.subject}」
                     {d.movedTo ? <span className="muted">（{d.movedTo} へ動かしました）</span> : null}{" "}
-                    {before ? <Ext url={before}>消す前のファイル</Ext> : d.before ? <span className="mono muted">git show {d.before.slice(0, 7)}:{inProject(p.path, d.file)}</span> : null}
+                    {before ? <Ext url={before}>消す前のファイル</Ext> : d.before ? <span className="mono muted">git show {d.before.slice(0, 7)}:{d.path}</span> : null}
                   </span>
                 </li>
               );
@@ -371,12 +372,13 @@ function Access({ p }: { p: ProjectEntry }) {
   );
 }
 
-function History({ c, p }: { c: Catalog; p: ProjectEntry }) {
+function History({ p }: { p: ProjectEntry }) {
   if (!p.history.length) return <Empty>変更の履歴はありません。</Empty>;
+  const also = formerFiles(p);
   return (
     <>
       {p.history.slice(0, 50).map((i) => (
-        <CommitRow key={i} index={i} project={p.path} />
+        <CommitRow key={i} index={i} project={p.path} also={also} />
       ))}
       {p.history.length > 50 ? (
         <p className="note">
@@ -453,6 +455,16 @@ export function Project({ path, tab = "dashboards" }: { path: string; tab?: Tab 
           <span className="k">最後の変更</span>
           {last ? `${formatDateTime(last.date)} ${last.author}` : "—"}
         </span>
+        {p.open.length ? (
+          <span>
+            <span className="k">本番</span>
+            {p.open.map((o) => (
+              <span key={o.url} className="openlink">
+                <Ext url={o.url}>{o.label}で開く</Ext>
+              </span>
+            ))}
+          </span>
+        ) : null}
         {folder ? (
           <span>
             <Ext url={folder}>リモートでフォルダを見る</Ext>
@@ -475,7 +487,7 @@ export function Project({ path, tab = "dashboards" }: { path: string; tab?: Tab 
         {tab === "sql" ? <Sql c={c} p={p} /> : null}
         {tab === "data" ? <Data c={c} p={p} /> : null}
         {tab === "access" ? <Access p={p} /> : null}
-        {tab === "history" ? <History c={c} p={p} /> : null}
+        {tab === "history" ? <History p={p} /> : null}
       </section>
     </div>
   );

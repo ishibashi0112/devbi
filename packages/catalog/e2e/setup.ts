@@ -63,14 +63,17 @@ export default function setup() {
     "reports/sales/.env": "DEVBI_DB=postgres://app:db-password@db.example/sales\n",
     "reports/sales/models/sales.metrics.yaml": [
       "label: 売上",
-      "model: SELECT * FROM read_csv('data/sales.csv')",
+      // and a long file that is not committed: 見ておきたいもの shows its path, which must wrap on a narrow phone
+      "model: SELECT * FROM read_csv('data/sales.csv') UNION ALL SELECT * FROM read_csv('data/monthly-sales-by-region-and-customer-made-by-the-build.csv')",
       "dimensions:",
       "  region: { column: region, label: 地域 }",
       "measures:",
       "  amount: { sql: SUM(amount), label: 売上 }",
     ].join("\n"),
     "reports/sales/data/sales.csv": "region,amount\n東,1\n",
-    "reports/sales/api/orders.sql": "-- 受注の明細\n-- param: region text label=地域\nSELECT * FROM orders WHERE region = :region\n",
+    // A long name, in the SQL tab's lists: it must wrap on a narrow phone.
+    "reports/sales/api/orders.sql": "-- 受注の明細\n-- param: region text label=地域 values=regions_for_the_choice_list_of_the_orders_report\nSELECT * FROM orders WHERE region = :region\n",
+    "reports/sales/api/regions_for_the_choice_list_of_the_orders_report.sql": "-- 地域の一覧\nSELECT DISTINCT region FROM orders\n",
     "reports/sales/dashboards/sales-db.dash.json": dash("売上 <i>ダッシュボード</i>", [
       { id: "total", type: "kpi", title: "売上", x: 0, y: 0, w: 6, h: 2, query: { metrics: "sales", measures: ["amount"] } },
       { id: "orders", type: "table", title: "明細", x: 6, y: 0, w: 6, h: 4, query: { dataset: "orders" } },
@@ -78,10 +81,16 @@ export default function setup() {
     "reports/sales/dashboards/old.dash.json": dash("古い", []),
     "reports/hr/package.json": JSON.stringify({ name: "hr", dependencies: { devbi: "^0.1.0" } }),
     "reports/hr/dashboards/people.dash.json": dash("人", []),
+    "reports/hr/dashboards/team.dash.json": dash("チーム", []),
   });
   commit("最初のコミット", "2026-11-01T10:00:00+09:00");
+  // team: changed in hr, then moved to sales (sales's history has the change, though no sales file is in it)
+  write({ "reports/hr/dashboards/team.dash.json": dash("チームの数", []) });
+  commit("team を直す", "2026-11-05T10:00:00+09:00");
   write({ "reports/sales/data/sales.csv": "region,amount\n東,2\n" });
   commit(XSS, "2026-11-10T10:00:00+09:00", ["鈴木 花子", "suzuki@example.com"]);
+  git("mv", "reports/hr/dashboards/team.dash.json", "reports/sales/dashboards/team.dash.json");
+  commit("team を売上へ動かす", "2026-11-15T10:00:00+09:00");
   git("mv", "reports/sales/dashboards/sales-db.dash.json", "reports/sales/dashboards/sales.dash.json");
   write({ "reports/sales/dashboards/old.dash.json": null });
   commit("sales-db を sales にして、old を消す (#9)", "2026-11-20T10:00:00+09:00");

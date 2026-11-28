@@ -1943,7 +1943,7 @@ catalog/index.html: プロジェクト 4、ダッシュボード 9、変更 32�
 `--out` のフォルダに、管理画面の `index.html` と、同じ中身の `catalog.json` を書きます。
 
 - `index.html` は 1 つのファイルで、画面のスクリプトとスタイルとデータが中に入っています。ほかのファイルを読まないので、Web サーバーに置いても、ファイル共有に置いても、手元で開いても（`file://`）、同じに見えます。インターネットにはつなぎません
-- 画面は 4 つです。**全体**（数、問題、プロジェクトの一覧、見ておきたいもの、最近の変更）、**プロジェクト**（担当、パッケージの版、接続先と、ダッシュボード・指標ファイル・SQL・データのファイル・行レベル制御・変更の履歴のタブ）、**ダッシュボード**（タイルの並び、つながり、タイル、変更の履歴、直すときの手順）、**変更の履歴**（プロジェクト・人・期間で絞る）。場所は URL の `#/…` に入るので、リンクを貼れます（`#/project?path=examples/sales&tab=sql`、`#/dashboard?project=examples/sales&name=sales`、`#/history?author=山田`）
+- 画面は 4 つです。**全体**（数、問題、プロジェクトの一覧、見ておきたいもの、最近の変更）、**プロジェクト**（担当、本番の場所、パッケージの版、接続先と、ダッシュボード・指標ファイル・SQL・データのファイル・行レベル制御・変更の履歴のタブ）、**ダッシュボード**（タイルの並び、つながり、タイル、変更の履歴、直すときの手順）、**変更の履歴**（プロジェクト・人・期間で絞る）。場所は URL の `#/…` に入るので、リンクを貼れます（`#/project?path=examples/sales&tab=sql`、`#/dashboard?project=examples/sales&name=sales`、`#/history?author=山田`）
 - 日時は、見る人のブラウザの時間帯で出します。期間（「この 30 日」）は、管理画面を作った時から数えます
 - リポジトリの文字（コミットの見出し、ダッシュボードの見出し、SQL）は、いつも文字として出します（HTML として読みません）。`index.html` には Content-Security-Policy を書き、中のスクリプトとスタイル（ハッシュで決めたもの）のほかは動かさず、どこにもつなぎません（`connect-src 'none'`）。リモートや本番へのリンクは新しいタブで開き、どこから来たかを送りません（`rel="noopener noreferrer"`、`referrer` は `no-referrer`）
 
@@ -1971,7 +1971,7 @@ catalog/index.html: プロジェクト 4、ダッシュボード 9、変更 32�
 | `--remote <名前>` | リンクを作るリモート。既定は `origin`（なければリンクなし）。書いたリモートがなければエラー |
 | `--config <ファイル>` | 設定ファイル。既定は、コミットの中のルートの `devbi-catalog.yaml`（なくても動きます） |
 | `--out <フォルダ>` | 書き出すフォルダ。管理画面の `index.html` と、同じ中身の `catalog.json` を書きます。既定は `catalog` |
-| `--open` | 作った `index.html` をブラウザで開く（macOS は `open`、Windows は `explorer.exe`、ほかは `xdg-open`）。開けなければ、そう出して終了コードは 0 のまま。`--json` とは一緒に使えません |
+| `--open` | 作った `index.html` をブラウザで開く（macOS は `open`、Windows は `explorer.exe`、ほかは `xdg-open`）。そのプログラムがない、またはすぐにエラーで終わったら（ブラウザのないサーバー）、そう出します（終了コードは 0 のまま）。`--json` とは一緒に使えません |
 | `--json` | ファイルに書かず、`catalog.json` の中身をそのまま出す |
 | `--no-sql` | SQL のファイルの中身（`datasets[].sql`）を入れない |
 | `--max-commits <数>` | 変更の履歴に入れるコミットの数（プロジェクトのファイルを変えた、main に入った単位のコミットで、新しいほうから）。既定は 5000。`0` で履歴を読まない。プロジェクトの「よく変えた人」もこの範囲で数えます |
@@ -2039,9 +2039,9 @@ URL を書くところ（`links`、`site`、`url`、`dashboards`、`views`）は
 | --- | --- |
 | `title`・`generatedAt` | 見出しと、作った日時（UTC） |
 | `repo` | `ref`、`commit`（40 桁）、`date`（コミットの日時）、`branch`、`remote`（`name`・`kind`・`web`）、`links`（リンクの形。なければ `null`） |
-| `projects[]` | プロジェクトごと: `path`（ルートは `""`）、`title`・`owner`・`description`、`package`（いちばん近い `package.json` の `name` と、`devbi`・`@devbi/*` に書いた版）、`connections`（`variable`・`kind`・`from`・`usedBy`）、`rowLevel`（`on`・`why`）、`access`（`access/` のファイル）、`dashboards`・`metrics`・`datasets`・`data`、`problems`、`history`（ファイルを変えたコミット。`commits` の何番目か、新しい順）、`owners`（コミットの日時から 1 年の間によく変えた人、上から 3 人まで: `name`・`commits`。設定に `owner` がないときに出す）、`deleted`（消したダッシュボード: `name`・`file`・消した `commit`・その前のコミット `before`・ほかの場所へ動かしたなら `movedTo`） |
+| `projects[]` | プロジェクトごと: `path`（ルートは `""`）、`title`・`owner`・`description`、`package`（いちばん近い `package.json` の `name` と、`devbi`・`@devbi/*` に書いた版）、`connections`（`variable`・`kind`・`from`・`usedBy`）、`rowLevel`（`on`・`why`）、`access`（`access/` のファイル）、`dashboards`・`metrics`・`datasets`・`data`、`problems`、`history`（ファイルを変えたコミット。`commits` の何番目か、新しい順）、`owners`（コミットの日時から 1 年の間によく変えた人、上から 3 人まで: `name`・`commits`。設定に `owner` がないときに出す）、`deleted`（消したダッシュボード: `name`・`file`・リポジトリのルートからの `path`・消した `commit`・その前のコミット `before`・ほかの場所へ動かしたなら `movedTo`）、`open`（設定の `site`: `label`・`url`） |
 | `projects[].dashboards[]` | `name`（画面の `#/<名前>`）、`file`、`title`、`description`、`columns`（グリッドの列数。dash.json の `columns`、なければ 12。dash.json を読めたときだけ）、`tiles`（`id`・`type` か `component`・`title`・`x`・`y`・`w`・`h`・`metrics`・`measures`・`dimensions`・`time`・`dataset`・`lang`）、読む `metrics`・`datasets`・`data`・`connections`、自作タイルの `components`、本番の場所 `open`（`label`・`url`）、`problems`、`history`（`commit` と、自分のファイルの変更か `own`）、`renamedFrom`（前の名前: `name`・`file`・`commit`。新しい順）、`added`（足したコミット）。`datasets` は、指標ファイルの `read_api`、データセットのタイル、パラメーターの欄の候補（画面と同じく、dash.json の `params.<名前>.values`、なければ SQL の `values=`）の SQL。`metrics` は、タイルが読むもの（date-range は `options.metrics`、なければダッシュボードの指標ファイル）。自作タイルは、dash.json に書いた `query` の分だけ（`.tsx` の中の `query` は読みません） |
-| `projects[].metrics[]` | `name`、`file`、`label`、`description`、`measures`・`dimensions`（名前）、`time`、`model` が読む `data`・`datasets`（`read_api`）・`urls`、`usedBy`（ダッシュボード）、`problems`、`lastCommit`（最後に変えたコミット） |
+| `projects[].metrics[]` | `name`、`file`、`label`、`description`、`measures`・`dimensions`（名前）、`time`、`model` が読む `data`・`datasets`（`read_api`）・`urls`（ユーザー名・パスワード・クエリ・`#…` を除いたもの。署名付きの URL の鍵を入れないため）、`usedBy`（ダッシュボード）、`problems`、`lastCommit`（最後に変えたコミット） |
 | `projects[].datasets[]` | `name`、`file`、`description`、`connection`（変数）、`snapshot`、`parameters`（`-- param:`）、`user`（`:user.` の属性）、`roles`、`access`、`key`、`values`（候補の一覧の SQL）、`usedBy`（どのダッシュボードも使っていなければ空。API からは読めます）、`valuesOf`、`sql`（中身）、`problems`、`lastCommit` |
 | `projects[].data[]` | `file`、`size`（ファイルを後から取りに行く clone で、まだ取ってきていないものは入りません）、`committed`、`lfs`、`symlink`（リンクか、リンクのフォルダの中）、`usedBy`（指標ファイル）、`lastCommit`（Excel をコミットして新しくしているなら、データを新しくした日） |
 | `excluded` | `exclude` で外したプロジェクトのフォルダ |
@@ -2050,7 +2050,7 @@ URL を書くところ（`links`、`site`、`url`、`dashboards`、`views`）は
 | `commits[]` | 変更の履歴（新しい順）: `sha`、`date`（committer の日時）、`author`、`email`（`--emails` のとき）、`committer`・`committerEmail`（書いた人と違うとき）、`subject`、`pr`、`files`（プロジェクトのファイルの変更: `project`・`status`（`A`・`M`・`D`・`R`・`T`）・`path`・`from`（名前の変更の前）・`fromProject`（ほかのプロジェクトから動かしたとき）） |
 | `problems` | プロジェクトのものでない問題（設定に書いたのにないプロジェクト、浅い clone、履歴を読めないなど） |
 
-ファイルの場所（`file`、`data[].file`、`deleted[].file`）はプロジェクトから、`path` と `package.file` と `connections[].from`、`commits[].files` と `renamedFrom[].file` と `movedTo` はリポジトリのルートからです。リンクは `@devbi/catalog` の `linkTo(links, "file", { sha, path })` で作れます。`catalog.json` から `index.html` を作るのは `renderPage(catalog, await pageAssets())` です（データの JSON は `scriptJson` で、`<` などを `\u003c` にして入れます）。
+ファイルの場所（`file`、`data[].file`、`deleted[].file`）はプロジェクトから、`path`（`deleted[].path` も）と `package.file` と `connections[].from`、`commits[].files` と `renamedFrom[].file` と `movedTo` はリポジトリのルートからです。リンクは `@devbi/catalog` の `linkTo(links, "file", { sha, path })` で作れます。`catalog.json` から `index.html` を作るのは `renderPage(catalog, await pageAssets())` です（データの JSON は `scriptJson` で、`<` などを `\u003c` にして入れます）。
 
 ## @devbi/react
 

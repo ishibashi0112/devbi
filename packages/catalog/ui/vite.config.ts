@@ -2,11 +2,26 @@
 // puts into each index.html it writes, with the catalog's data (no other file, so that it opens from file:// too).
 import react from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
+
+/**
+ * What src/page.ts cannot put inline (design 12.4): `<!--` in the script (no way to write it that means the same
+ * everywhere) and `</style` in the stylesheet. Stop the build here rather than every devbi-catalog later.
+ */
+const inlineSafe: Plugin = {
+  name: "devbi-catalog-inline-safe",
+  generateBundle(_, bundle) {
+    for (const [name, out] of Object.entries(bundle)) {
+      const text = out.type === "chunk" ? out.code : typeof out.source === "string" ? out.source : new TextDecoder().decode(out.source);
+      if (name.endsWith(".js") && text.includes("<!--")) this.error(`${name} に <!-- があります（index.html の <script> の中に書けません）`);
+      if (name.endsWith(".css") && /<\/style/i.test(text)) this.error(`${name} に </style があります（index.html の <style> の中に書けません）`);
+    }
+  },
+};
 
 export default defineConfig({
   root: fileURLToPath(new URL(".", import.meta.url)),
-  plugins: [react()],
+  plugins: [react(), inlineSafe],
   resolve: { conditions: ["source"] },
   define: { "process.env.NODE_ENV": JSON.stringify("production") },
   build: {

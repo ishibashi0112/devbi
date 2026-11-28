@@ -435,6 +435,7 @@ export class HistoryBuilder {
       p.deleted.push({
         name: m[1]!,
         file: rel,
+        path: gone,
         commit: index,
         ...(c.parent ? { before: c.parent } : {}),
         ...(f.status === "R" ? { movedTo: f.path } : {}),

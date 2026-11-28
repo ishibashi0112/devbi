@@ -159,8 +159,9 @@ export interface DashboardEvent {
 export function dashboardEvents(files: readonly CommitFile[]): DashboardEvent[] {
   const out: DashboardEvent[] = [];
   for (const f of files) {
+    // Under its project's folder, or (before the project's folder moved: the file is still where the folder was) anywhere.
     const to = f.project ? (f.path.startsWith(`${f.project}/`) ? f.path.slice(f.project.length + 1) : undefined) : f.path;
-    const name = to === undefined ? undefined : DASH.exec(to)?.[1];
+    const name = to === undefined ? DASH_END.exec(f.path)?.[1] : DASH.exec(to)?.[1];
     if (f.status === "R" && f.from !== undefined) {
       const before = DASH_END.exec(f.from)?.[1];
       if (name !== undefined && before !== undefined) {
@@ -200,7 +201,8 @@ export function EventText({ e }: { e: DashboardEvent }) {
 
 const STATUS: Record<string, string> = { A: "追加", M: "変更", D: "削除", R: "名前の変更", C: "コピー", T: "種類の変更" };
 
-function Files({ c, files }: { c: Catalog; files: readonly CommitFile[] }) {
+/** The files a commit changed, each linked as it was in that commit. */
+function Files({ c, sha, files }: { c: Catalog; sha: string; files: readonly CommitFile[] }) {
   const [all, setAll] = useState(false);
   const shown = all ? files : files.slice(0, 8);
   return (
@@ -214,7 +216,7 @@ function Files({ c, files }: { c: Catalog; files: readonly CommitFile[] }) {
                 {f.from} <span className="muted">→</span>{" "}
               </>
             ) : null}
-            {f.status === "D" ? f.path : <Ext url={fileLink(c, f.path)}>{f.path}</Ext>}
+            {f.status === "D" ? f.path : <Ext url={fileLink(c, f.path, sha)}>{f.path}</Ext>}
           </span>
         </div>
       ))}
@@ -227,11 +229,21 @@ function Files({ c, files }: { c: Catalog; files: readonly CommitFile[] }) {
   );
 }
 
-/** One commit: when, what (its PR), who, and the files it changed (of `project` only, when given). */
-export function CommitRow({ index, project, mark }: { index: number; project?: string; mark?: ReactNode }) {
+/** A project's dashboards' files as they were before they moved there (from the repository's root). */
+export const formerFiles = (p: ProjectEntry | undefined): string[] => p?.dashboards.flatMap((d) => d.renamedFrom.map((r) => r.file)) ?? [];
+
+/**
+ * One commit: when, what (its PR), who, and the files it changed: of `project` only, when given, with the files in
+ * `also` (a dashboard's files under their names and places before; all of them when none is left).
+ */
+export function CommitRow({ index, project, also = [], mark }: { index: number; project?: string; also?: readonly string[]; mark?: ReactNode }) {
   const c = useCatalog();
   const commit = c.commits[index]!;
-  const files = project === undefined ? commit.files : commit.files.filter((f) => f.project === project || f.fromProject === project);
+  const own =
+    project === undefined
+      ? commit.files
+      : commit.files.filter((f) => f.project === project || f.fromProject === project || also.includes(f.path) || (f.from !== undefined && also.includes(f.from)));
+  const files = own.length ? own : commit.files;
   const events = dashboardEvents(files);
   const sha = remoteLink(c, "commit", { sha: commit.sha });
   const pr = commit.pr !== undefined ? remoteLink(c, "pr", { pr: commit.pr }) : undefined;
@@ -264,7 +276,7 @@ export function CommitRow({ index, project, mark }: { index: number; project?: s
             </span>
           )}
           {project === undefined
-            ? [...new Set(commit.files.map((f) => f.project))].map((p) => (
+            ? [...new Set(commit.files.flatMap((f) => (f.fromProject !== undefined ? [f.fromProject, f.project] : [f.project])))].map((p) => (
                 <Link key={p} to={{ page: "project", path: p }} className="tag">
                   {placeOf(p)}
                 </Link>
@@ -280,7 +292,7 @@ export function CommitRow({ index, project, mark }: { index: number; project?: s
             ))}
           </ul>
         ) : null}
-        <Files c={c} files={files} />
+        <Files c={c} sha={commit.sha} files={files} />
       </div>
     </div>
   );

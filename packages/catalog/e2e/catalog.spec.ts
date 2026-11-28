@@ -58,21 +58,24 @@ test("プロジェクト: its tabs, its SQL, its data and its deleted dashboard"
   await expect(page.locator("h1")).toHaveText("売上");
   await expect(page.locator(".meta")).toContainText("営業企画");
   await expect(page.locator(".meta")).toContainText("DEVBI_DB（pg）");
+  await expect(page.locator(".meta").getByRole("link", { name: "本番で開く" })).toHaveAttribute("href", "https://bi.example/sales/");
   const dashboards = page.getByRole("tabpanel");
   await expect(dashboards.getByRole("link", { name: "#/sales" })).toBeVisible();
-  await expect(dashboards.getByRole("link", { name: "本番" })).toHaveAttribute("href", "https://bi.example/sales/#/sales");
+  await expect(dashboards.locator("tr", { hasText: "#/sales" }).getByRole("link", { name: "本番" })).toHaveAttribute("href", "https://bi.example/sales/#/sales");
   await expect(dashboards).toContainText("#/old");
   await expect(dashboards.getByRole("link", { name: "消す前のファイル" })).toHaveAttribute("href", /^https:\/\/github\.com\/acme\/reports\/blob\/[0-9a-f]{40}\/reports\/sales\/dashboards\/old\.dash\.json$/);
 
   await page.getByRole("tab", { name: /SQL/ }).click();
   await expect(page).toHaveURL(/#\/project\?path=reports%2Fsales&tab=sql$/);
   await expect(page.getByRole("tabpanel")).toContainText("受注の明細");
-  await page.getByText("SQL を見る").click();
-  await expect(page.locator("pre.code")).toContainText("SELECT * FROM orders WHERE region = :region");
+  await expect(page.getByRole("tabpanel")).toContainText("api/orders.sql");
+  await noOverflow(page);
+  await page.getByText("SQL を見る").first().click();
+  await expect(page.locator("pre.code").first()).toContainText("SELECT * FROM orders WHERE region = :region");
 
   await page.getByRole("tab", { name: /データのファイル/ }).click();
   await expect(page.getByRole("tabpanel")).toContainText("data/sales.csv");
-  await expect(page.getByRole("tabpanel").locator("tbody tr").first()).toContainText("2026/11/10");
+  await expect(page.getByRole("tabpanel").locator("tbody tr", { hasText: "data/sales.csv" })).toContainText("2026/11/10");
 
   await page.goBack();
   await expect(page).toHaveURL(/tab=sql$/);
@@ -94,6 +97,11 @@ test("ダッシュボード: its tiles, what it reads, its old name, and its his
   await expect(history.locator(".commit")).toHaveCount(3);
   await expect(history.locator(".tag.own")).toHaveCount(2);
   await expect(history).toContainText("ダッシュボード sales-db を sales に名前を変えました（前の URL #/sales-db は開けなくなりました）");
+  // A file as it was in that commit: the first commit's dash.json had its old name.
+  await expect(history.locator(".commit").last().getByRole("link", { name: "reports/sales/dashboards/sales-db.dash.json" })).toHaveAttribute(
+    "href",
+    /^https:\/\/github\.com\/acme\/reports\/blob\/[0-9a-f]{40}\/reports\/sales\/dashboards\/sales-db\.dash\.json$/,
+  );
   const sha = history.locator(".commit .by a.ext").first();
   await expect(sha).toHaveAttribute("href", /^https:\/\/github\.com\/acme\/reports\/commit\/[0-9a-f]{40}$/);
   await expect(sha).toHaveAttribute("target", "_blank");
@@ -103,6 +111,17 @@ test("ダッシュボード: its tiles, what it reads, its old name, and its his
   // The old name: where it went.
   await page.goto(url("#/dashboard?project=reports%2Fsales&name=sales-db"));
   await expect(page.getByRole("link", { name: "#/sales" })).toBeVisible();
+
+  // A dashboard moved from another project: where it was, its history from there, and its old place's URL.
+  await page.goto(url("#/dashboard?project=reports%2Fsales&name=team"));
+  await expect(page.locator(".kv")).toContainText("reports/hr/dashboards/team.dash.json から動かしました");
+  await expect(page.locator(".kv")).not.toContainText("名前を変えました");
+  const moved = page.locator("section", { has: page.locator("h2#history") });
+  await expect(moved.locator(".commit")).toHaveCount(3);
+  await expect(moved.locator(".commit", { hasText: "team を直す" })).toContainText("reports/hr/dashboards/team.dash.json");
+  await expect(moved.locator(".commit", { hasText: "team を売上へ動かす" })).toContainText("ダッシュボード team を reports/hr から reports/sales に動かしました");
+  await page.goto(url("#/dashboard?project=reports%2Fhr&name=team"));
+  await expect(page.getByRole("link", { name: "#/team" })).toHaveAttribute("href", "#/dashboard?project=reports%2Fsales&name=team");
   await noOverflow(page);
   expect(errors).toEqual([]);
 });
@@ -110,10 +129,15 @@ test("ダッシュボード: its tiles, what it reads, its old name, and its his
 test("変更の履歴: narrowed by project and person, in the URL", async ({ page }) => {
   const errors = errorsOf(page);
   await page.goto(url("#/history"));
-  await expect(page.locator(".commit")).toHaveCount(3);
+  await expect(page.locator(".top .asof")).toContainText("main に入った単位");
+  await expect(page.locator(".commit")).toHaveCount(5);
   await page.getByLabel("プロジェクト").selectOption("reports/hr");
   await expect(page).toHaveURL(/#\/history\?project=reports%2Fhr$/);
-  await expect(page.locator(".commit")).toHaveCount(1);
+  await expect(page.locator(".commit")).toHaveCount(3);
+  // sales: its own commits and team's from before it moved there
+  await page.getByLabel("プロジェクト").selectOption("reports/sales");
+  await expect(page.locator(".commit")).toHaveCount(5);
+  await expect(page.locator(".commit", { hasText: "team を直す" }).locator(".files")).toContainText("reports/hr/dashboards/team.dash.json");
   await page.getByLabel("プロジェクト").selectOption({ label: "すべて" });
   await page.getByLabel("人").selectOption("鈴木 花子");
   await expect(page.locator(".commit")).toHaveCount(1);

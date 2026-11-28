@@ -1,8 +1,8 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import Ajv from "ajv";
 import { describe, expect, it } from "vitest";
-import { configJsonSchema, excluded, parseConfig, projectKey, runCatalogCommand } from "../src/index.js";
+import { configJsonSchema, excluded, openFile, parseConfig, projectKey, runCatalogCommand } from "../src/index.js";
 import { dash, repo, tempDir } from "./repo.js";
 
 
@@ -140,6 +140,27 @@ describe("devbi-catalog", () => {
     const json = await runCli(dir, "--json", "--no-sql");
     expect(JSON.parse(json.stdout).repo.commit).toBe(written.repo.commit);
     expect((await runCli(dir, "--json", "--strict")).status).toBe(1);
+  });
+
+  it.skipIf(process.platform !== "linux")("--open says so when the browser cannot be opened (xdg-open fails at once)", async () => {
+    const bin = tempDir();
+    const saved = process.env.PATH;
+    const opener = (code: number) => {
+      writeFileSync(path.join(bin, "xdg-open"), `#!/bin/sh\necho "$1" > "${bin}/opened"\nexit ${code}\n`, { mode: 0o755 });
+    };
+    try {
+      process.env.PATH = `${bin}${path.delimiter}${saved}`;
+      opener(0);
+      await expect(openFile("/a b/index.html")).resolves.toBeUndefined();
+      expect(readFileSync(path.join(bin, "opened"), "utf8")).toBe("/a b/index.html\n");
+      opener(3);
+      await expect(openFile("/x/index.html")).rejects.toThrow("終了コード 3");
+      process.env.PATH = bin;
+      rmSync(path.join(bin, "xdg-open"));
+      await expect(openFile("/x/index.html")).rejects.toThrow();
+    } finally {
+      process.env.PATH = saved;
+    }
   });
 
   it("says what is wrong with the arguments, the repository and the config", async () => {
