@@ -1,26 +1,21 @@
 import { existsSync, realpathSync } from "node:fs";
-import { copyFile, mkdir, readdir, readFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { isIP } from "node:net";
 import path from "node:path";
-import {
-  DashboardError,
-  MetricsError,
-  componentProblem,
-  dashboardParams,
-  defineDashboard,
-  defineMetricsView,
-  hasUrlScheme,
-  resolveComponent,
-  scanSources,
-  type Dashboard,
-  type DatasetInfo,
-  type MetricsView,
-} from "devbi";
+import type { Dashboard, DatasetInfo, MetricsView } from "devbi";
 import { loadEnv, version as viteVersion, type Connect, type Plugin, type PreviewServer, type ResolvedConfig, type UserConfig, type ViteDevServer } from "vite";
-import { parse as parseYaml } from "yaml";
 import type { IncomingMessage } from "node:http";
 import type { ApiHandler, RequestOptions } from "@devbi/server";
+import {
+  dashboardProblems as filesOfDashboard,
+  datasetProblems,
+  folderSource,
+  modelSources as sourcesOfModel,
+  readDatasetFiles,
+  readProjectFiles,
+  type DatasetFiles,
+} from "@devbi/server/project";
 import { checkDevUsers, devUserOf, type DevbiPluginApi } from "./dev-users.js";
 import { createEditorHandler, sameMachine, versionOf } from "./editor.js";
 import { generate } from "./gen.js";
@@ -166,45 +161,11 @@ export async function readSnapshots(dir: string): Promise<Record<string, string[
   return out;
 }
 
-/** The datasets (api/*.sql) as the page knows them, and the files that do not parse (name → message). */
-export interface DatasetFiles {
-  datasets: Record<string, DatasetInfo>;
-  errors: Record<string, string>;
-}
+export { datasetProblems, type DatasetFiles };
 
-/**
- * What the page knows of each dataset (api/<name>.sql): its parameters (`-- param:`) and key (`-- key:`), not the SQL.
- * The same as the API's `api/schema` lists. Each file is read with the quoting rules of its database when `env` names
- * its URL (DEVBI_DB…), and of all of them otherwise. A file that does not parse is in `errors`: a problem only for the
- * dashboards that read it (the API reports it too).
- */
+/** What the page knows of each dataset (api/<name>.sql) in a folder: `readDatasetFiles` (@devbi/server/project). */
 export async function readDatasets(dir: string, env: Record<string, string | undefined> = process.env): Promise<DatasetFiles> {
-  const out: DatasetFiles = { datasets: {}, errors: {} };
-  if (!existsSync(path.join(dir, "api"))) return out;
-  const { listDatasets, readDatasetText, parseDataset, connectionOf, connectionVariable, dialectOf } = await import("@devbi/server");
-  for (const name of await listDatasets(dir)) {
-    try {
-      const text = await readDatasetText(dir, name);
-      const d = parseDataset(name, text, dialectOf(env[connectionVariable(connectionOf(text))] ?? ""));
-      out.datasets[name] = { parameters: d.parameters, ...(d.key ? { key: d.key } : {}) };
-    } catch (e) {
-      out.errors[name] = (e as Error).message;
-    }
-  }
-  return out;
-}
-
-/**
- * Problems with a dashboard's datasets and parameters: a tile's `query.dataset` with no file (or one that does not
- * parse), `query.params` the dataset does not have, and parameters that do not merge (`dashboardParams`).
- */
-export function datasetProblems(rel: string, d: Dashboard, files: DatasetFiles): string[] {
-  const out = new Set<string>();
-  for (const p of dashboardParams(d, files.datasets).problems) {
-    // A file that is there but does not parse: its own message, not "がありません".
-    out.add(`${rel}: ${p.replace(/データセット (\S+) がありません（api\/\S+\.sql）/, (all, n: string) => (Object.hasOwn(files.errors, n) ? files.errors[n]! : all))}`);
-  }
-  return [...out];
+  return readDatasetFiles(folderSource(dir), env);
 }
 
 interface ProjectFiles {
@@ -221,93 +182,33 @@ function posix(p: string): string {
   return p.split(path.sep).join("/");
 }
 
-async function list(dir: string, suffix: string): Promise<string[]> {
-  if (!existsSync(dir)) return [];
-  return (await readdir(dir)).filter((f) => f.endsWith(suffix)).sort();
-}
-
-/** Problems with the files a dashboard points at: its metrics files and promoted tiles. */
+/** Problems with the files a dashboard in a folder points at: its metrics files and promoted tiles. */
 export function dashboardProblems(dir: string, rel: string, d: Dashboard): string[] {
-  const problems: string[] = [];
-  const metricsNames = new Set([d.metrics, ...d.tiles.map((t) => t.query?.metrics)].filter((x): x is string => !!x));
-  for (const m of metricsNames) {
-    if (!existsSync(path.join(dir, "models", `${m}.metrics.yaml`))) problems.push(`${rel}: 指標ファイル models/${m}.metrics.yaml がありません`);
-  }
-  for (const t of d.tiles) {
-    if (!t.component) continue;
-    // Same resolution as the runtime, so what passes here is what import.meta.glob below bundles.
-    const resolved = resolveComponent(`/${rel}`, t.component);
-    const problem = componentProblem(resolved);
-    if (problem) problems.push(`${rel}: タイル ${t.id} の ${t.component}: ${problem}`);
-    else if (!existsSync(path.join(dir, resolved))) problems.push(`${rel}: タイル ${t.id} のファイル ${t.component} がありません`);
-  }
-  return problems;
+  return filesOfDashboard(folderSource(dir).exists, rel, d);
 }
 
-/** The data files a metrics view's model reads (relative to the project), and problems with them. */
+/** The data files a metrics view's model reads (relative to the project folder), and problems with them. */
 export function modelSources(dir: string, rel: string, view: MetricsView): { data: string[]; problems: string[] } {
-  const data: string[] = [];
-  const problems: string[] = [];
-  for (const s of scanSources(view.model)) {
-    if (s.format === "api") {
-      // Rows from the read-only API: the SQL file stays on the server (never copied into the build).
-      if (!existsSync(path.join(dir, "api", `${s.path}.sql`))) problems.push(`${rel}: API の SQL ファイル api/${s.path}.sql がありません`);
-      continue;
-    }
-    if (hasUrlScheme(s.path)) continue;
-    const p = posix(path.normalize(s.path));
-    if (p.startsWith("..") || path.isAbsolute(s.path)) {
-      problems.push(`${rel}: データのパスはプロジェクトの中を相対パスで書いてください: ${s.path}`);
-    } else if (!existsSync(path.join(dir, p))) {
-      problems.push(`${rel}: データファイル ${s.path} がありません`);
-    } else if (!data.includes(p)) {
-      data.push(p);
-    }
-  }
-  return { data, problems };
+  return sourcesOfModel(folderSource(dir).exists, rel, view);
 }
 
 /**
  * Read and validate every dashboard and metrics file, and the datasets' parameters. Throws one error listing all
  * problems. `env`: where the datasets' connection URLs are (to read each SQL file with its database's rules).
+ * The checks are @devbi/server/project's (devbi-catalog reads a commit with them too).
  */
 export async function readProject(dir: string, env?: Record<string, string | undefined>): Promise<ProjectFiles> {
-  const problems: string[] = [];
-  const files = await readDatasets(dir, env);
-  const out: ProjectFiles = { dashboards: {}, metrics: {}, datasets: files.datasets, data: [], watched: [] };
-  const modelsDir = path.join(dir, "models");
-  for (const f of await list(modelsDir, ".metrics.yaml")) {
-    const file = path.join(modelsDir, f);
-    const name = f.slice(0, -".metrics.yaml".length);
-    const rel = `models/${f}`;
-    out.watched.push(file);
-    try {
-      const spec = parseYaml(await readFile(file, "utf8"));
-      const view = defineMetricsView(spec, name, rel);
-      out.metrics[name] = { path: `/${rel}`, spec };
-      const sources = modelSources(dir, rel, view);
-      problems.push(...sources.problems);
-      for (const p of sources.data) if (!out.data.includes(p)) out.data.push(p);
-    } catch (e) {
-      problems.push(e instanceof MetricsError ? e.message : `${rel}: ${(e as Error).message}`);
-    }
+  const read = await readProjectFiles(folderSource(dir), env);
+  if (read.problems.length) throw new Error(read.problems.join("\n"));
+  const out: ProjectFiles = { dashboards: {}, metrics: {}, datasets: read.datasets.datasets, data: read.data, watched: [] };
+  for (const [name, m] of Object.entries(read.metrics)) {
+    out.watched.push(path.join(dir, m.file));
+    out.metrics[name] = { path: `/${m.file}`, spec: m.spec };
   }
-  const dashDir = path.join(dir, "dashboards");
-  for (const f of await list(dashDir, ".dash.json")) {
-    const file = path.join(dashDir, f);
-    const name = f.slice(0, -".dash.json".length);
-    const rel = `dashboards/${f}`;
-    out.watched.push(file);
-    try {
-      const spec = JSON.parse(await readFile(file, "utf8"));
-      const d = defineDashboard(spec, name, rel);
-      problems.push(...dashboardProblems(dir, rel, d), ...datasetProblems(rel, d, files));
-      out.dashboards[name] = { path: `/${rel}`, spec };
-    } catch (e) {
-      problems.push(e instanceof DashboardError ? e.message : `${rel}: ${(e as Error).message}`);
-    }
+  for (const [name, d] of Object.entries(read.dashboards)) {
+    out.watched.push(path.join(dir, d.file));
+    out.dashboards[name] = { path: `/${d.file}`, spec: d.spec };
   }
-  if (problems.length) throw new Error(problems.join("\n"));
   return out;
 }
 

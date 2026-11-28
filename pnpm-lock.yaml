@@ -263,6 +263,9 @@ importers:
       devbi:
         specifier: workspace:^
         version: link:../devbi
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
     devDependencies:
       '@types/mssql':
         specifier: ^12.3.0
