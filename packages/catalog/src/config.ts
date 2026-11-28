@@ -2,16 +2,13 @@
 import { z } from "zod";
 import { parse as parseYaml } from "yaml";
 import { LINK_KINDS, LINK_NEEDS, type LinkTemplates } from "./remote.js";
+import { URL_MESSAGE, URL_PATTERN } from "./url.js";
+
+export { isSafeUrl } from "./url.js";
 
 /** The kinds of database a connection can be (`connections.<変数>`): as the URL of DEVBI_DB begins. */
 export const DATABASE_KINDS = ["mssql", "oracle", "mysql", "pg", "sqlite"] as const;
 export type DatabaseKind = (typeof DATABASE_KINDS)[number];
-
-// Only http(s) or a relative place: never `javascript:` or any other scheme a link could run. Browsers drop tabs and
-// line breaks inside a URL and spaces before it (`java\tscript:`), so none of those either.
-// (No `i` flag: the JSON Schema's pattern has none, and it must refuse `JavaScript:` too.)
-const URL_PATTERN = /^(?:[Hh][Tt][Tt][Pp][Ss]?:\/\/[^\s\u0000-\u001f\u007f]+|(?![A-Za-z][A-Za-z0-9+.-]*:)(?!\/\/)[^\s\u0000-\u001f\u007f\\]*)$/;
-const URL_MESSAGE = "URL は https:// か http:// で始まるもの、または相対の場所だけ書けます";
 
 const url = z.string().regex(URL_PATTERN, URL_MESSAGE);
 /** One place, or several by label (`本番`, `検証`). */

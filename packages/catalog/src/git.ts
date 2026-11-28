@@ -64,8 +64,8 @@ export interface TreeEntry {
   mode: string;
   /** The blob's id (a submodule's: the commit it points at). */
   oid: string;
-  /** In bytes; 0 for a submodule. */
-  size: number;
+  /** In bytes, once `GitTree.sizes` has read it. */
+  size?: number;
 }
 
 export const isFile = (e: TreeEntry) => e.mode === "100644" || e.mode === "100755";
@@ -78,6 +78,11 @@ export class GitTree {
   /** Folder ("" for the root) → the names directly in it (files and folders). */
   readonly folders = new Map<string, Set<string>>([["", new Set()]]);
   private readonly texts = new Map<string, Promise<string>>();
+  /**
+   * In a partial clone (`--filter=blob:none`, Azure Pipelines' fetchFilter): the files whose content is not here yet.
+   * Asking git about them fetches each one from the remote, so their sizes are not read.
+   */
+  readonly notHere = new Set<string>();
 
   private constructor(
     readonly repo: string,
@@ -87,13 +92,26 @@ export class GitTree {
   /** The files of `commit` (a full id) in `repo`. */
   static async read(repo: string, commit: string): Promise<GitTree> {
     const tree = new GitTree(repo, commit);
-    // -z: names as they are (日本語 too), not quoted as "\346…". -l: sizes. --full-tree: from the root wherever git runs.
-    const out = (await git(repo, ["ls-tree", "-r", "-l", "-z", "--full-tree", commit])).toString("utf8");
+    // -z: names as they are (日本語 too), not quoted as "\346…". --full-tree: from the root wherever git runs. Not -l
+    // (sizes): in a partial clone (--filter=blob:none) it would fetch every file of the commit, one at a time.
+    const out = (await git(repo, ["ls-tree", "-r", "-z", "--full-tree", commit])).toString("utf8");
     for (const line of out.split("\0")) {
       if (!line) continue;
       const tab = line.indexOf("\t");
-      const [mode, , oid, size] = line.slice(0, tab).split(/\s+/);
-      tree.add(line.slice(tab + 1), { mode: mode!, oid: oid!, size: size === "-" ? 0 : Number(size) });
+      const [mode, , oid] = line.slice(0, tab).split(" ");
+      tree.add(line.slice(tab + 1), { mode: mode!, oid: oid! });
+    }
+    // A partial clone: a remote that is a promisor (it gives what is not here when asked), as git clone --filter sets.
+    const promisor = (await gitTry(repo, ["config", "--get-regexp", "^remote\\..*\\.promisor$"])) ?? "";
+    if (/ true$/im.test(promisor) || (await gitTry(repo, ["config", "--get", "extensions.partialClone"]))) {
+      // --missing=print lists what is not here without fetching it ("?<id>").
+      const missing = new Set(
+        (await gitText(repo, ["rev-list", "--objects", "--no-walk", "--missing=print", commit]))
+          .split("\n")
+          .filter((l) => l.startsWith("?"))
+          .map((l) => l.slice(1)),
+      );
+      for (const [file, e] of tree.files) if (missing.has(e.oid)) tree.notHere.add(file);
     }
     return tree;
   }
@@ -132,25 +150,58 @@ export class GitTree {
     const wanted = [...new Set(files)].filter((f) => !this.texts.has(f) && this.files.has(f) && isFile(this.files.get(f)!));
     if (!wanted.length) return;
     const batch = git(this.repo, ["cat-file", "--batch"], wanted.map((f) => `${this.files.get(f)!.oid}\n`).join("")).then((out) => {
-      const texts = new Map<string, string>();
+      const texts = new Map<string, string | Error>();
       let at = 0;
       for (const f of wanted) {
         const eol = out.indexOf(0x0a, at);
         const header = out.subarray(at, eol).toString("utf8").split(" ");
-        if (header[1] === "missing" || header.length < 3) throw new Error(`${f}: git のオブジェクト ${header[0]} がありません`);
+        if (header.length < 3) {
+          // `<id> missing`: this one is not there (the others still are)
+          texts.set(f, new Error(`git のオブジェクト ${header[0]} がありません`));
+          at = eol + 1;
+          continue;
+        }
         const size = Number(header[2]);
+        this.files.get(f)!.size = size;
         texts.set(f, out.subarray(eol + 1, eol + 1 + size).toString("utf8"));
         at = eol + 1 + size + 1;
       }
       return texts;
     });
     for (const f of wanted) {
-      const text = batch.then((texts) => texts.get(f)!);
+      const text = batch.then((texts) => {
+        const t = texts.get(f)!;
+        if (t instanceof Error) throw t;
+        return t;
+      });
       // Read or not, a file's text must not be an unhandled rejection when git fails: reading it rejects then.
       text.catch(() => {});
       this.texts.set(f, text);
     }
     await batch.catch(() => {});
+  }
+
+  /**
+   * Read these files' sizes (`entry.size`), with one `git cat-file --batch-check`. Only for the files that need them
+   * (data files): in a partial clone, git fetches each one it does not have.
+   */
+  async sizes(files: Iterable<string>): Promise<void> {
+    const wanted = [...new Set(files)].filter((f) => {
+      const e = this.files.get(f);
+      return e !== undefined && e.size === undefined && isFile(e) && !this.notHere.has(f);
+    });
+    if (!wanted.length) return;
+    let out: string;
+    try {
+      out = (await git(this.repo, ["cat-file", "--batch-check=%(objectsize)"], wanted.map((f) => `${this.files.get(f)!.oid}\n`).join(""))).toString("utf8");
+    } catch {
+      // Sizes are something to show, not something to stop for.
+      return;
+    }
+    out.split("\n").forEach((line, i) => {
+      const f = wanted[i];
+      if (f !== undefined && /^\d+$/.test(line)) this.files.get(f)!.size = Number(line);
+    });
   }
 
   /**

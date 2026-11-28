@@ -137,6 +137,8 @@ describe("devbi-catalog", () => {
     const n = await runCli(path.join(notRepo, "x"), "--json");
     expect([n.status, n.stderr]).toEqual([2, expect.stringContaining("not a git repository")]);
     const config = path.join(tempDir(), "c.yaml");
+    const gone = await runCli(dir, "--json", "--config", "no-such.yaml");
+    expect([gone.status, gone.stderr]).toEqual([2, expect.stringMatching(/no-such\.yaml: 読めません: ENOENT/)]);
     writeFileSync(config, 'views: "javascript:x"\n');
     const c = await runCli(dir, "--json", "--config", config);
     expect([c.status, c.stderr]).toEqual([2, expect.stringContaining("views: URL は")]);

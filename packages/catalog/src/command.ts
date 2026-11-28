@@ -91,10 +91,8 @@ export async function runCatalogCommand(args: string[], io: CommandIo): Promise<
     for (const project of catalog.projects) for (const p of project.problems) io.stderr(`${project.path ? `${project.path}/` : ""}${p}\n`);
     return values.strict && count > 0 ? 1 : 0;
   } catch (e) {
-    if (e instanceof GitError || e instanceof ConfigError) {
-      io.stderr(`${e.message}\n`);
-      return 2;
-    }
-    throw e;
+    // Exit code 2, never 1 (which is --strict's: CI must tell a problem in the files from a run that failed).
+    io.stderr(`${e instanceof GitError || e instanceof ConfigError ? e.message : ((e as Error).stack ?? String(e))}\n`);
+    return 2;
   }
 }

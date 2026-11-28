@@ -7,6 +7,7 @@ import {
   componentProblem,
   customQuery,
   customViews,
+  dashboardParams,
   hasUrlScheme,
   resolveComponent,
   scanSources,
@@ -25,7 +26,7 @@ import {
   type Dialect,
   type ProjectSource,
 } from "@devbi/server/project";
-import { excluded, parseConfig, type CatalogConfig, type DatabaseKind, type ProjectConfig } from "./config.js";
+import { ConfigError, excluded, isSafeUrl, parseConfig, type CatalogConfig, type DatabaseKind, type ProjectConfig } from "./config.js";
 import { GitError, GitTree, commitSource, gitText, gitTry, isFile, isSymlink, joinPath } from "./git.js";
 import { parseRemote, remoteLinks } from "./remote.js";
 import {
@@ -127,7 +128,8 @@ export function placesOfDashboard(config: ProjectConfig | undefined, name: strin
   return [
     ...placesOf(config.site).map((p) => ({ label: p.label, url: `${p.url}#/${encoded}` })),
     ...placesOf(config.url).map((p) => ({ label: p.label, url: p.url.replaceAll("{dashboard}", encoded) })),
-  ];
+    // Checked again with the name in it: `{dashboard}:…` with a dashboard named javascript would be a script.
+  ].filter((p) => isSafeUrl(p.url));
 }
 
 /** The branch's name for the links (design 8.2): `--branch`, the ref's, the CI's, then HEAD's. */
@@ -188,7 +190,7 @@ interface ProjectContext {
 }
 
 /** The files a project's catalog reads, to read them all with one git (GitTree.preload). */
-function filesToRead(tree: GitTree, folder: string, projects: readonly string[]): string[] {
+function filesToRead(tree: GitTree, folder: string): string[] {
   const at = (f: string) => inFolder(folder, f);
   const out: string[] = [];
   for (const [sub, suffix] of [
@@ -199,10 +201,6 @@ function filesToRead(tree: GitTree, folder: string, projects: readonly string[])
     for (const name of tree.list(at(sub))) if (name.endsWith(suffix)) out.push(at(`${sub}/${name}`));
   }
   for (const dir of upward(folder)) out.push(inFolder(dir, "package.json"), inFolder(dir, ".env"));
-  // Small files in data/, to tell a Git LFS stand-in from the file.
-  for (const [file, entry] of tree.files) {
-    if (entry.size < 1024 && file.startsWith(at("data/")) && ownerOf(file, projects) === folder) out.push(file);
-  }
   return out;
 }
 
@@ -237,11 +235,13 @@ function tileMetrics(d: Dashboard, t: Dashboard["tiles"][number], names: readonl
   const q = t.query;
   if (q?.dataset !== undefined) return [];
   if (q && customQuery(q)) return customViews(q, names);
-  // A built-in tile that reads no query (date-range, markdown), and a custom tile with none in dash.json (it may have
-  // one in its .tsx, which is not read here): none that are known.
+  const own = (q?.metrics ?? (t.type === "date-range" && typeof t.options?.metrics === "string" ? t.options.metrics : undefined)) as string | undefined;
+  // A built-in tile that reads no query (markdown; date-range reads the time column of its `metrics`, or of the
+  // dashboard's), and a custom tile with none in dash.json (it may have one in its .tsx, which is not read here):
+  // none that are known.
   const info = t.type ? (TILE_TYPES as Record<string, { query: boolean }>)[t.type] : undefined;
-  if (t.component ? !q : !info?.query) return [];
-  const name = q?.metrics ?? d.metrics ?? (names.length === 1 ? names[0] : undefined);
+  if (t.component ? !q : !info?.query && t.type !== "date-range") return [];
+  const name = own ?? d.metrics ?? (names.length === 1 ? names[0] : undefined);
   return name && names.includes(name) ? [name] : [];
 }
 
@@ -331,7 +331,8 @@ async function projectEntry(ctx: ProjectContext): Promise<ProjectEntry> {
     const e = tree.files.get(f);
     return e && isFile(e);
   });
-  const kinds = connectionKinds(envFile, envFile === undefined ? undefined : await tree.text(envFile), config);
+  const envText = envFile === undefined ? undefined : await tree.text(envFile).catch(() => undefined);
+  const kinds = connectionKinds(envFile, envText, config);
   const env: Record<string, string> = {};
   for (const [name, k] of kinds) if (k.kind) env[name] = SCHEME_OF_KIND[k.kind];
 
@@ -354,17 +355,11 @@ async function projectEntry(ctx: ProjectContext): Promise<ProjectEntry> {
   for (const name of datasetNames(source)) datasets.push(await datasetEntry(source, name, kinds, ctx.sql));
   const datasetBy = new Map(datasets.map((d) => [d.name, d]));
   for (const d of datasets) for (const v of d.values) datasetBy.get(v)?.valuesOf.push(d.name);
-  /** The SQL files these read, and those their lists of choices are from (values=), each once. */
-  const withValues = (names: string[]) => {
-    const out: string[] = [];
-    const visit = (n: string) => {
-      if (out.includes(n)) return;
-      out.push(n);
-      for (const v of datasetBy.get(n)?.values ?? []) visit(v);
-    };
-    names.forEach(visit);
-    return out;
-  };
+  /**
+   * The SQL files a dashboard's parameter bar takes its choices from: as the page decides them (dash.json's
+   * `params.<name>.values` first, else the SQL's `-- param: … values=`, and the choices' own parameters' choices).
+   */
+  const choicesOf = (d: Dashboard) => dashboardParams(d, read.datasets.datasets).params.flatMap((p) => (p.values ? [p.values] : []));
 
   const dashboards: DashboardEntry[] = Object.entries(read.dashboards).map(([name, r]) => {
     const d = r.dashboard;
@@ -373,9 +368,11 @@ async function projectEntry(ctx: ProjectContext): Promise<ProjectEntry> {
     const description = d?.description;
     const tiles = d ? d.tiles.map((t) => tileEntry(r.file, d, t, metricsNames)) : [];
     const usesMetrics = unique([...(d?.metrics && metricsBy.has(d.metrics) ? [d.metrics] : []), ...tiles.flatMap((t) => t.metrics ?? [])]);
-    const sql = withValues(
-      unique([...usesMetrics.flatMap((m) => metricsBy.get(m)?.datasets ?? []), ...tiles.flatMap((t) => (t.dataset !== undefined ? [t.dataset] : []))]),
-    ).filter((n) => datasetBy.has(n));
+    const sql = unique([
+      ...usesMetrics.flatMap((m) => metricsBy.get(m)?.datasets ?? []),
+      ...tiles.flatMap((t) => (t.dataset !== undefined ? [t.dataset] : [])),
+      ...(d ? choicesOf(d) : []),
+    ]).filter((n) => datasetBy.has(n));
     return {
       name,
       file: r.file,
@@ -409,7 +406,7 @@ async function projectEntry(ctx: ProjectContext): Promise<ProjectEntry> {
       };
     });
 
-  const data = dataEntries(tree, folder, projects, metrics);
+  const data = await dataEntries(tree, folder, projects, metrics);
   const access = tree
     .list(inFolder(folder, "access"))
     .sort(byName)
@@ -438,33 +435,49 @@ async function projectEntry(ctx: ProjectContext): Promise<ProjectEntry> {
   };
 }
 
+/** The symbolic link a path goes through (`data` for `data/a.csv` when data/ is a link), or undefined. */
+function linkAbove(tree: GitTree, file: string): string | undefined {
+  for (let slash = file.indexOf("/"); slash > 0; slash = file.indexOf("/", slash + 1)) {
+    const e = tree.files.get(file.slice(0, slash));
+    if (e && isSymlink(e)) return file.slice(0, slash);
+  }
+  return undefined;
+}
+
 /** The project's data files: what is committed in data/, and what its metrics files read (committed or not). */
-function dataEntries(tree: GitTree, folder: string, projects: readonly string[], metrics: MetricsEntry[]): DataEntry[] {
+async function dataEntries(tree: GitTree, folder: string, projects: readonly string[], metrics: MetricsEntry[]): Promise<DataEntry[]> {
   const prefix = inFolder(folder, "");
   const files = new Set<string>();
   for (const [file] of tree.files) {
     if (file.startsWith(inFolder(folder, "data/")) && ownerOf(file, projects) === folder) files.add(file.slice(prefix.length));
   }
   for (const m of metrics) for (const f of m.data) files.add(f);
-  return [...files].sort(byName).map((file) => {
-    const p = joinPath(folder, file);
+  const inRepo = (file: string) => joinPath(folder, file);
+  // Sizes only now, and only of these (a partial clone fetches each file it is asked about).
+  await tree.sizes([...files].flatMap((f) => inRepo(f) ?? []));
+  // Small files may be Git LFS's stand-ins: read them to tell.
+  const small = [...files].flatMap((f) => {
+    const p = inRepo(f);
+    const e = p === undefined ? undefined : tree.files.get(p);
+    return p !== undefined && e && isFile(e) && e.size !== undefined && e.size < 1024 ? [p] : [];
+  });
+  await tree.preload(small);
+  const out: DataEntry[] = [];
+  for (const file of [...files].sort(byName)) {
+    const p = inRepo(file);
     const e = p === undefined ? undefined : tree.files.get(p);
     const entry: DataEntry = { file, committed: !!e, usedBy: metrics.filter((m) => m.data.includes(file)).map((m) => m.name) };
     if (e) {
-      entry.size = e.size;
+      if (e.size !== undefined) entry.size = e.size;
       if (isSymlink(e)) entry.symlink = true;
+      else if (p !== undefined && small.includes(p) && (await tree.text(p).catch(() => "")).startsWith(LFS)) entry.lfs = true;
+    } else if (p !== undefined && linkAbove(tree, p) !== undefined) {
+      // Behind a link in the commit (data/ itself is a link): the file is not in this repository's commit.
+      entry.symlink = true;
     }
-    return entry;
-  });
-}
-
-/** Mark the Git LFS stand-ins (read with the rest: GitTree.preload). */
-async function markLfs(tree: GitTree, project: ProjectEntry): Promise<void> {
-  for (const d of project.data) {
-    const e = tree.files.get(inFolder(project.path, d.file));
-    if (!e || !isFile(e) || e.size >= 1024) continue;
-    if ((await tree.text(inFolder(project.path, d.file))).startsWith(LFS)) d.lfs = true;
+    out.push(entry);
   }
+  return out;
 }
 
 /** Read a commit and make its catalog. Throws GitError (git failed) and ConfigError (devbi-catalog.yaml is wrong). */
@@ -472,33 +485,44 @@ export async function buildCatalog(options: CatalogOptions = {}): Promise<Catalo
   const repo = options.repo ?? ".";
   const ref = options.ref ?? "HEAD";
   const env = options.env ?? process.env;
+  const noCommit = (args: string[], code: number | null) =>
+    new GitError(args, `${ref} というコミットがありません（--ref に、ブランチの名前かコミットの番号を書いてください）`, code);
+  // Not a name git would read as one of its options (`--output=…`). (Not --end-of-options: rev-parse has it only
+  // from Git 2.30.)
+  if (ref.startsWith("-") || !ref) throw noCommit(["rev-parse"], 2);
   let commit: string;
   try {
-    commit = await gitText(repo, ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`]);
+    commit = await gitText(repo, ["rev-parse", "--verify", `${ref}^{commit}`]);
   } catch (e) {
-    if (e instanceof GitError && /Needed a single revision|unknown revision|bad revision/i.test(e.stderr)) {
-      throw new GitError(e.args, `${ref} というコミットがありません（--ref に、ブランチの名前かコミットの番号を書いてください）`, e.code);
-    }
+    if (e instanceof GitError && /Needed a single revision|unknown revision|bad revision/i.test(e.stderr)) throw noCommit([...e.args], e.code);
     throw e;
   }
   const date = await gitText(repo, ["show", "-s", "--format=%cI", commit]);
   const tree = await GitTree.read(repo, commit);
 
   let config: CatalogConfig;
+  /** A config file's text, or a ConfigError that says why it cannot be read. */
+  const configText = async (file: string, read: () => Promise<string>) => {
+    try {
+      return await read();
+    } catch (e) {
+      throw new ConfigError(file, [`読めません: ${(e as Error).message}`]);
+    }
+  };
   if (typeof options.config === "object") config = options.config;
-  else if (typeof options.config === "string") config = parseConfig(await readFile(options.config, "utf8"), options.config);
-  else if (tree.files.has(CONFIG_FILE)) config = parseConfig(await tree.text(CONFIG_FILE), CONFIG_FILE);
+  else if (typeof options.config === "string") {
+    const file = options.config;
+    config = parseConfig(await configText(file, () => readFile(file, "utf8")), file);
+  } else if (tree.files.has(CONFIG_FILE)) config = parseConfig(await configText(CONFIG_FILE, () => tree.text(CONFIG_FILE)), CONFIG_FILE);
   else config = parseConfig("");
 
   const found = findProjects(tree);
   const projects = found.filter((p) => !excluded(p, config.exclude));
-  await tree.preload(projects.flatMap((p) => filesToRead(tree, p, projects)));
+  await tree.preload(projects.flatMap((p) => filesToRead(tree, p)));
 
   const entries: ProjectEntry[] = [];
   for (const folder of projects) {
-    const entry = await projectEntry({ tree, folder, projects, config, sql: options.sql !== false });
-    await markLfs(tree, entry);
-    entries.push(entry);
+    entries.push(await projectEntry({ tree, folder, projects, config, sql: options.sql !== false }));
   }
 
   const problems: string[] = [];

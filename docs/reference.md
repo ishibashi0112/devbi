@@ -1958,7 +1958,7 @@ catalog/catalog.json: プロジェクト 4、ダッシュボード 9、問題 0�
 | `--out <フォルダ>` | 書き出すフォルダ。`catalog.json` を書きます（画面ができたら `index.html` も）。既定は `catalog` |
 | `--json` | ファイルに書かず、`catalog.json` の中身をそのまま出す |
 | `--no-sql` | SQL のファイルの中身（`datasets[].sql`）を入れない |
-| `--strict` | 問題（読めないファイル、設定に書いたのにないプロジェクトなど）があれば、終了コード 1。git や設定ファイルのエラーは、いつも 2 |
+| `--strict` | 問題（読めないファイル、設定に書いたのにないプロジェクトなど）があれば、終了コード 1。作れなかったとき（git や設定ファイルのエラー）は、いつも 2 |
 
 ### 設定ファイル（devbi-catalog.yaml）
 
@@ -1999,7 +1999,7 @@ views: ../catalog-views/views.json
 | `projects.<フォルダ>.dashboards.<名前>` | ダッシュボードごとの本番の場所。書いたダッシュボードは、`site`・`url` ではなくこれを使います。ないダッシュボードを書くと、問題として出します |
 | `views` | 管理画面から見た `views.json` の場所（閲覧数。これから作ります） |
 
-URL を書くところ（`links`、`site`、`url`、`dashboards`、`views`）は、`https://`・`http://` で始まるものか、相対の場所だけです。ほかの形（`javascript:` など。空白や制御文字の入ったものも）は、設定を読むときにエラーにします。
+URL を書くところ（`links`、`site`、`url`、`dashboards`、`views`）は、`https://`・`http://` で始まるものか、相対の場所だけです。ほかの形（`javascript:` など。空白や制御文字の入ったものも）は、設定を読むときにエラーにします。`{dashboard}` や `{branch}` を入れたあとの URL ももう一度確かめ、通らないリンク（`{dashboard}:…` に `javascript` という名前のダッシュボードなど）は出しません。
 
 リモートの URL（`git remote get-url origin`）から、次のリンクを作ります。
 
@@ -2008,8 +2008,8 @@ URL を書くところ（`links`、`site`、`url`、`dashboards`、`views`）は
 | GitHub | `github.com` | `/commit/{sha}`、`/blob/{sha}/{path}`、`/tree/{sha}/{path}`、`/pull/{pr}` |
 | Azure DevOps | `dev.azure.com`、`ssh.dev.azure.com`、`*.visualstudio.com`、パスに `/_git/` のある URL（社内に置く Azure DevOps Server） | `/commit/{sha}`、`?path=/{path}&version=GC{sha}`、`/pullrequest/{pr}` |
 | GitLab | `gitlab.com` | `/-/commit/{sha}`、`/-/blob/{sha}/{path}`、`/-/tree/{sha}/{path}`、`/-/merge_requests/{pr}` |
-| bare リポジトリ | フォルダ、ファイル共有、`file://`、`ssh://`（GitHub・GitLab でないもの） | なし |
-| そのほか | GitHub Enterprise Server、社内の GitLab、Gitea など | なし（`links` に書く） |
+| bare リポジトリ | フォルダ、ファイル共有、`file://`、`ssh://server/…` や `user@server:/…`（`git@` でない SSH） | なし |
+| そのほか | GitHub Enterprise Server、社内の GitLab、Gitea、Bitbucket など（SSH の `git@…` も） | なし（`links` に書く） |
 
 ブランチの今の中身へのリンク（`branchFile`・`branchFolder`）は、`{sha}` の代わりに `{branch}` を入れたものです（Azure DevOps は `version=GB{branch}`）。`{path}` と `{branch}` は、`/` で区切った 1 つずつを URL の形にします（日本語のファイル名のため）。
 
@@ -2022,10 +2022,10 @@ URL を書くところ（`links`、`site`、`url`、`dashboards`、`views`）は
 | `title`・`generatedAt` | 見出しと、作った日時（UTC） |
 | `repo` | `ref`、`commit`（40 桁）、`date`（コミットの日時）、`branch`、`remote`（`name`・`kind`・`web`）、`links`（リンクの形。なければ `null`） |
 | `projects[]` | プロジェクトごと: `path`（ルートは `""`）、`title`・`owner`・`description`、`package`（いちばん近い `package.json` の `name` と、`devbi`・`@devbi/*` に書いた版）、`connections`（`variable`・`kind`・`from`・`usedBy`）、`rowLevel`（`on`・`why`）、`access`（`access/` のファイル）、`dashboards`・`metrics`・`datasets`・`data`、`problems` |
-| `projects[].dashboards[]` | `name`（画面の `#/<名前>`）、`file`、`title`、`description`、`tiles`（`id`・`type` か `component`・`title`・`x`・`y`・`w`・`h`・`metrics`・`measures`・`dimensions`・`time`・`dataset`・`lang`）、読む `metrics`・`datasets`（`values=` の SQL も）・`data`・`connections`、自作タイルの `components`、本番の場所 `open`（`label`・`url`）、`problems` |
-| `projects[].metrics[]` | `name`、`file`、`label`、`measures`・`dimensions`（名前）、`time`、`model` が読む `data`・`datasets`（`read_api`）・`urls`、`usedBy`（ダッシュボード）、`problems` |
+| `projects[].dashboards[]` | `name`（画面の `#/<名前>`）、`file`、`title`、`description`、`tiles`（`id`・`type` か `component`・`title`・`x`・`y`・`w`・`h`・`metrics`・`measures`・`dimensions`・`time`・`dataset`・`lang`）、読む `metrics`・`datasets`・`data`・`connections`、自作タイルの `components`、本番の場所 `open`（`label`・`url`）、`problems`。`datasets` は、指標ファイルの `read_api`、データセットのタイル、パラメーターの欄の候補（画面と同じく、dash.json の `params.<名前>.values`、なければ SQL の `values=`）の SQL。`metrics` は、タイルが読むもの（date-range は `options.metrics`、なければダッシュボードの指標ファイル）。自作タイルは、dash.json に書いた `query` の分だけ（`.tsx` の中の `query` は読みません） |
+| `projects[].metrics[]` | `name`、`file`、`label`、`description`、`measures`・`dimensions`（名前）、`time`、`model` が読む `data`・`datasets`（`read_api`）・`urls`、`usedBy`（ダッシュボード）、`problems` |
 | `projects[].datasets[]` | `name`、`file`、`description`、`connection`（変数）、`snapshot`、`parameters`（`-- param:`）、`user`（`:user.` の属性）、`roles`、`access`、`key`、`values`（候補の一覧の SQL）、`usedBy`（どのダッシュボードも使っていなければ空。API からは読めます）、`valuesOf`、`sql`（中身）、`problems` |
-| `projects[].data[]` | `file`、`size`、`committed`、`lfs`、`symlink`、`usedBy`（指標ファイル） |
+| `projects[].data[]` | `file`、`size`（ファイルを後から取りに行く clone で、まだ取ってきていないものは入りません）、`committed`、`lfs`、`symlink`（リンクか、リンクのフォルダの中）、`usedBy`（指標ファイル） |
 | `excluded` | `exclude` で外したプロジェクトのフォルダ |
 | `views` | 設定の `views` |
 | `problems` | プロジェクトのものでない問題（設定に書いたのにないプロジェクトなど） |

@@ -1,5 +1,6 @@
 // Links to the remote's web pages (design 8): which kind of remote it is, from its URL, and the shape of its links.
 // The remote's URL itself never goes into the catalog: in CI it may hold a token (https://user:token@…).
+import { isSafeUrl } from "./url.js";
 
 /** The kinds of remote DevBI makes links for. `bare`: a repository with no web pages (a folder, a share, ssh). */
 export type RemoteKind = "github" | "azure-devops" | "gitlab" | "bare" | "unknown";
@@ -38,10 +39,10 @@ export const LINK_NEEDS: Record<LinkKind, readonly string[]> = {
 };
 
 /** `host[:port]` and the path of a URL-like remote (`https://…`, `ssh://…`, `git@host:path`), or undefined. */
-function hostAndPath(url: string): { scheme: string; host: string; port: string; path: string } | undefined {
+function hostAndPath(url: string): { scheme: string; user: string; host: string; port: string; path: string } | undefined {
   // scp-like: git@github.com:o/r.git (no scheme, a colon before the first slash)
-  const scp = /^(?:[^@/\\\s]+@)?([^:/\\\s]+):(?!\/\/)(.+)$/.exec(url);
-  if (scp && !/^[a-z]:[\\/]/i.test(url)) return { scheme: "ssh", host: scp[1]!.toLowerCase(), port: "", path: scp[2]!.replace(/^\/+/, "") };
+  const scp = /^(?:([^@/\\\s]+)@)?([^:/\\\s]+):(?!\/\/)(.+)$/.exec(url);
+  if (scp && !/^[a-z]:[\\/]/i.test(url)) return { scheme: "ssh", user: scp[1] ?? "", host: scp[2]!.toLowerCase(), port: "", path: scp[3]!.replace(/^\/+/, "") };
   let u: URL;
   try {
     u = new URL(url);
@@ -50,7 +51,7 @@ function hostAndPath(url: string): { scheme: string; host: string; port: string;
   }
   const scheme = u.protocol.slice(0, -1).toLowerCase();
   if (!["https", "http", "ssh", "git"].includes(scheme)) return undefined;
-  return { scheme, host: u.hostname.toLowerCase(), port: u.port, path: u.pathname.replace(/^\/+/, "") };
+  return { scheme, user: u.username, host: u.hostname.toLowerCase(), port: u.port, path: u.pathname.replace(/^\/+/, "") };
 }
 
 const withoutGit = (p: string) => p.replace(/\/+$/, "").replace(/\.git$/, "");
@@ -89,8 +90,10 @@ export function parseRemote(url: string): Remote {
     return { kind: "azure-devops", web: `${u.scheme}://${host}/${segments.join("/")}` };
   }
   if (u.scheme === "https" || u.scheme === "http") return { kind: "unknown" };
-  // ssh://server/srv/git/reports.git, git://…: a bare repository on a server (no web pages that DevBI knows of)
-  return { kind: u.host === "github.com" || u.host === "gitlab.com" ? "unknown" : "bare" };
+  // SSH as the user `git` is how hosting services take pushes (GitHub Enterprise Server, a company's GitLab, Gitea,
+  // Bitbucket): one with web pages DevBI does not know. Otherwise (ssh://server/srv/git/reports.git, a person's own
+  // account, git://…): a bare repository on a server.
+  return { kind: u.user === "git" || u.host === "github.com" || u.host === "gitlab.com" ? "unknown" : "bare" };
 }
 
 /** The links of a kind of remote (design 8.2), or undefined when DevBI does not know its pages. */
@@ -153,5 +156,6 @@ export function linkTo(
     }
     return key === "path" || key === "branch" ? encodePath(String(v)) : encodeURIComponent(String(v));
   });
-  return missing ? undefined : url;
+  // Checked again with the values in it: `{branch}:…` with a branch named javascript would be a script.
+  return missing || !isSafeUrl(url) ? undefined : url;
 }

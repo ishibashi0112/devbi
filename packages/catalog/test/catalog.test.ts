@@ -147,7 +147,8 @@ describe("a project's contents", () => {
       problems: [],
     });
     expect(sales.tiles).toEqual([
-      { id: "period", type: "date-range", x: 0, y: 0, w: 12, h: 1 },
+      // the time column of the dashboard's metrics file
+      { id: "period", type: "date-range", x: 0, y: 0, w: 12, h: 1, metrics: ["sales"] },
       { id: "kpi", type: "kpi", title: "売上", x: 0, y: 1, w: 4, h: 2, metrics: ["sales"], measures: ["revenue"] },
       { id: "top", component: "dashboards/sales/Top.tsx", x: 4, y: 1, w: 4, h: 2 },
       { id: "orders", type: "table", x: 8, y: 1, w: 4, h: 4, dataset: "orders" },
@@ -200,6 +201,72 @@ describe("a project's contents", () => {
     // The .env's URLs (servers, users, passwords) are not in the catalog: only the variables' names and kinds.
     const json = JSON.stringify(c);
     for (const secret of ["secret-pass", "db01", "report:", "pw2", "hr01", "OTHER"]) expect(json).not.toContain(secret);
+  });
+
+  it("takes a parameter's choices from dash.json's params before the SQL's values=, as the page does", async () => {
+    const table = (id: string, dataset: string) => ({ id, x: 0, y: 0, w: 6, h: 4, type: "table", query: { dataset } });
+    const dir = repo({
+      "p/api/orders.sql": "-- param: region text values=regions\n-- param: from date\nSELECT * FROM orders WHERE region = :region AND d >= :from\n",
+      "p/api/regions.sql": "SELECT DISTINCT region FROM customers\n",
+      "p/api/regions2.sql": "-- param: from date\nSELECT DISTINCT region FROM customers2 WHERE d >= :from\n",
+      "p/api/days.sql": "SELECT d FROM days\n",
+      // dash.json says where region's choices are (regions2), and gives from choices too (whose parameter is the same from)
+      "p/dashboards/own.dash.json": dash({ title: "own", params: { region: { values: "regions2" }, from: { values: "days" } }, tiles: [table("t", "orders")] }),
+      "p/dashboards/sql.dash.json": dash({ title: "sql", tiles: [table("t", "orders")] }),
+    });
+    const p = project(await buildCatalog({ repo: dir, env }), "p");
+    expect(p.dashboards.map((d) => [d.name, d.datasets, d.problems])).toEqual([
+      ["own", ["orders", "regions2", "days"], []],
+      ["sql", ["orders", "regions"], []],
+    ]);
+    expect(p.datasets.map((d) => [d.name, d.usedBy, d.valuesOf])).toEqual([
+      ["days", ["own"], []],
+      ["orders", ["own", "sql"], []],
+      ["regions", ["sql"], ["orders"]],
+      ["regions2", ["own"], []],
+    ]);
+  });
+
+  it("follows a date-range tile to its own metrics file", async () => {
+    const dir = repo({
+      "p/models/a.metrics.yaml": DB_METRICS.replace("read_api('orders')", "read_csv('data/a.csv')"),
+      "p/models/b.metrics.yaml": DB_METRICS.replace("read_api('orders')", "read_csv('data/b.csv')"),
+      "p/data/a.csv": "x\n",
+      "p/data/b.csv": "x\n",
+      "p/dashboards/d.dash.json": dash({
+        title: "d",
+        metrics: "a",
+        tiles: [
+          { id: "period", x: 0, y: 0, w: 12, h: 1, type: "date-range", options: { metrics: "b" } },
+          { id: "note", x: 0, y: 1, w: 12, h: 1, type: "markdown", options: { text: "x" } },
+        ],
+      }),
+    });
+    const d = project(await buildCatalog({ repo: dir, env }), "p").dashboards[0]!;
+    expect(d.tiles.map((t) => [t.id, t.metrics])).toEqual([
+      ["period", ["b"]],
+      ["note", undefined],
+    ]);
+    expect([d.metrics, d.data]).toEqual([["a", "b"], ["data/a.csv", "data/b.csv"]]);
+  });
+
+  it("reads a partial clone without fetching its data files, and says what is behind a link", async () => {
+    const dir = repo({ ...reports, "q/dashboards/d.dash.json": dash({ title: "d", tiles: [] }), "q/models/m.metrics.yaml": DB_METRICS.replace("read_api('orders')", "read_csv('data/x.csv')"), "shared/x.csv": "x\n", "q/data": new Link("../shared") });
+    run(dir, "config", "uploadpack.allowFilter", "true");
+    const clone = tempDir();
+    execFileSync("git", ["clone", "-q", "--bare", "--filter=blob:none", `file://${dir}`, clone]);
+    const xlsx = run(dir, "rev-parse", "HEAD:reports/sales/data/売上.xlsx").trim();
+    const missing = () => run(clone, "rev-list", "--objects", "--no-walk", "--missing=print", "HEAD").includes(`?${xlsx}`);
+    expect(missing()).toBe(true);
+    const c = await buildCatalog({ repo: clone, env });
+    const p = project(c, "reports/sales");
+    // what the catalog reads is fetched; the data files are not (so their sizes are not known)
+    expect(p.dashboards.map((d) => d.title)).toEqual(["壊れた", "売上"]);
+    expect(p.data.find((d) => d.file === "data/売上.xlsx")).toEqual({ file: "data/売上.xlsx", committed: true, usedBy: ["sales"] });
+    expect(missing()).toBe(true);
+    // q/data is a link: the dev server would follow it, a commit does not
+    expect(project(c, "q").data).toEqual([{ file: "data/x.csv", committed: false, symlink: true, usedBy: ["m"] }]);
+    expect(project(c, "q").problems).toEqual([]);
   });
 
   it("leaves the SQL text out with sql: false", async () => {

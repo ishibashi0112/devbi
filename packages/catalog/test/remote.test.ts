@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCatalog, linkTo, parseRemote, remoteLinks } from "../src/index.js";
+import { buildCatalog, linkTo, parseRemote, placesOfDashboard, remoteLinks } from "../src/index.js";
 import { commit, dash, repo, run, write } from "./repo.js";
 
 describe("parseRemote (design 8.1)", () => {
@@ -28,6 +28,9 @@ describe("parseRemote (design 8.1)", () => {
     ["ssh://server/srv/git/reports.git", "bare", undefined],
     ["user@server:/srv/git/reports.git", "bare", undefined],
     ["../reports.git", "bare", undefined],
+    ["git@github.corp.local:o/r.git", "unknown", undefined],
+    ["ssh://git@gitlab.corp.local:2222/g/p.git", "unknown", undefined],
+    ["git@bitbucket.org:o/r.git", "unknown", undefined],
     ["https://github.corp.local/o/r.git", "unknown", undefined],
     ["https://gitlab.corp.local/g/p.git", "unknown", undefined],
     ["https://gitea.corp.local/o/r.git", "unknown", undefined],
@@ -73,6 +76,19 @@ describe("links (design 8.2)", () => {
   ] as const)("%s", (kind, web, expected) => {
     const links = remoteLinks({ kind, web });
     expect((["commit", "file", "folder", "branchFile", "branchFolder", "pr"] as const).map((k) => linkTo(links, k, values))).toEqual(expected);
+  });
+
+  it("never makes a link that a browser would run, whatever is put in a template", () => {
+    const links = { folder: "{path}:alert(2)//{sha}", branchFile: "{branch}:alert(1)//{path}", pr: "{pr}" };
+    expect(linkTo(links, "folder", { sha: "abc", path: "javascript" })).toBeUndefined();
+    expect(linkTo(links, "branchFile", { branch: "javascript", path: "p/x" })).toBeUndefined();
+    expect(linkTo(links, "folder", { sha: "abc", path: "reports" })).toBeUndefined();
+    expect(linkTo(links, "branchFile", { branch: "main", path: "a" })).toBeUndefined();
+    expect(linkTo(links, "pr", { pr: 41 })).toBe("41");
+    expect(linkTo({ file: "../src/{sha}/{path}" }, "file", { sha: "abc", path: "a/b.sql" })).toBe("../src/abc/a/b.sql");
+    expect(
+      placesOfDashboard({ url: "{dashboard}:alert(document.domain)//", site: "../sales/" }, "javascript"),
+    ).toEqual([{ label: "本番", url: "../sales/#/javascript" }]);
   });
 
   it("has no link without what it needs, and none for a remote with no web pages", () => {

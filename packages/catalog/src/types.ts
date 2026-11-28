@@ -29,7 +29,7 @@ export interface RepoInfo {
   commit: string;
   /** The commit's committer date (ISO 8601, with its offset). */
   date: string;
-  /** The branch's name (`--branch`, the ref's, or the CI's), when known: for the links to a file as it is now. */
+  /** The branch's name (`--branch`, the ref's, the CI's, or HEAD's), when known: for the links to a file as it is now. */
   branch?: string;
   /** The remote the links are to, by its kind and web page: never its URL as configured (it may hold a token). */
   remote?: { name: string; kind: RemoteKind; web?: string };
@@ -69,7 +69,7 @@ export interface ConnectionEntry {
   /** `DEVBI_DB`, `DEVBI_DB_HR`. */
   variable: string;
   kind?: DatabaseKind;
-  /** Where the kind is from: the config's `connections`, or the committed .env (the file, from the project). */
+  /** Where the kind is from: `config` (the config's `connections`), or the committed .env (from the repository's root). */
   from?: "config" | string;
   /** The datasets that use it. */
   usedBy: string[];
@@ -85,7 +85,10 @@ export interface DashboardEntry {
   tiles: TileEntry[];
   /** The metrics files it reads (by name). */
   metrics: string[];
-  /** The SQL files it reads: through its metrics (`read_api`), its tiles (`query.dataset`), and their lists of choices (`values=`). */
+  /**
+   * The SQL files it reads: through its metrics (`read_api`), its tiles (`query.dataset`), and its parameters' lists of
+   * choices (dash.json's `params.<name>.values`, else the SQL's `values=`).
+   */
   datasets: string[];
   /** The data files it reads, through its metrics. */
   data: string[];
@@ -178,7 +181,7 @@ export interface DataEntry {
   committed: boolean;
   /** A Git LFS pointer: the commit has a small stand-in, not the file. */
   lfs?: true;
-  /** A symbolic link (not followed in a commit). */
+  /** A symbolic link, or behind one (data/ is a link): not followed in a commit. */
   symlink?: true;
   /** The metrics files that read it. */
   usedBy: string[];
