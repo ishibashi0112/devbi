@@ -1,0 +1,270 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "devbi-catalog.yaml",
+  "type": "object",
+  "properties": {
+    "title": {
+      "description": "管理画面の見出し。既定は「DevBI 管理画面」",
+      "type": "string",
+      "minLength": 1
+    },
+    "exclude": {
+      "description": "プロジェクトにしないフォルダ（雛形、テストの材料など）。* と ** が使える",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "links": {
+      "description": "リモートへのリンクの形: auto（既定。リモートの URL から）、none、または { commit, file, folder, branchFile, branchFolder, pr }",
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "auto"
+        },
+        {
+          "type": "string",
+          "const": "none"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "commit": {
+              "type": "string",
+              "allOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(?:[Hh][Tt][Tt][Pp][Ss]?:\\/\\/[^\\s\\u0000-\\u001f\\u007f]+|(?![A-Za-z][A-Za-z0-9+.-]*:)(?!\\/\\/)[^\\s\\u0000-\\u001f\\u007f\\\\]*)$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "\\{sha\\}"
+                }
+              ]
+            },
+            "file": {
+              "type": "string",
+              "allOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(?:[Hh][Tt][Tt][Pp][Ss]?:\\/\\/[^\\s\\u0000-\\u001f\\u007f]+|(?![A-Za-z][A-Za-z0-9+.-]*:)(?!\\/\\/)[^\\s\\u0000-\\u001f\\u007f\\\\]*)$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "\\{sha\\}"
+                },
+                {
+                  "type": "string",
+                  "pattern": "\\{path\\}"
+                }
+              ]
+            },
+            "folder": {
+              "type": "string",
+              "allOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(?:[Hh][Tt][Tt][Pp][Ss]?:\\/\\/[^\\s\\u0000-\\u001f\\u007f]+|(?![A-Za-z][A-Za-z0-9+.-]*:)(?!\\/\\/)[^\\s\\u0000-\\u001f\\u007f\\\\]*)$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "\\{sha\\}"
+                },
+                {
+                  "type": "string",
+                  "pattern": "\\{path\\}"
+                }
+              ]
+            },
+            "branchFile": {
+              "type": "string",
+              "allOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(?:[Hh][Tt][Tt][Pp][Ss]?:\\/\\/[^\\s\\u0000-\\u001f\\u007f]+|(?![A-Za-z][A-Za-z0-9+.-]*:)(?!\\/\\/)[^\\s\\u0000-\\u001f\\u007f\\\\]*)$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "\\{branch\\}"
+                },
+                {
+                  "type": "string",
+                  "pattern": "\\{path\\}"
+                }
+              ]
+            },
+            "branchFolder": {
+              "type": "string",
+              "allOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(?:[Hh][Tt][Tt][Pp][Ss]?:\\/\\/[^\\s\\u0000-\\u001f\\u007f]+|(?![A-Za-z][A-Za-z0-9+.-]*:)(?!\\/\\/)[^\\s\\u0000-\\u001f\\u007f\\\\]*)$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "\\{branch\\}"
+                },
+                {
+                  "type": "string",
+                  "pattern": "\\{path\\}"
+                }
+              ]
+            },
+            "pr": {
+              "type": "string",
+              "allOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(?:[Hh][Tt][Tt][Pp][Ss]?:\\/\\/[^\\s\\u0000-\\u001f\\u007f]+|(?![A-Za-z][A-Za-z0-9+.-]*:)(?!\\/\\/)[^\\s\\u0000-\\u001f\\u007f\\\\]*)$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "\\{pr\\}"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "connections": {
+      "description": "接続先のデータベースの種類（本物の URL は .env.local にあって読めないため）",
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^DEVBI_DB(?:_[A-Z0-9_]+)?$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "enum": [
+          "mssql",
+          "oracle",
+          "mysql",
+          "pg",
+          "sqlite"
+        ]
+      }
+    },
+    "projects": {
+      "description": "プロジェクトごとの設定。キーはリポジトリのルートから見たフォルダ（ルートは .）",
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "description": "プロジェクトの名前。既定はフォルダの名前",
+            "type": "string",
+            "minLength": 1
+          },
+          "owner": {
+            "description": "担当",
+            "type": "string",
+            "minLength": 1
+          },
+          "description": {
+            "description": "説明",
+            "type": "string"
+          },
+          "site": {
+            "description": "dist/ をそのまま置いた場所。ダッシュボードは <site>#/<名前>",
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?:[Hh][Tt][Tt][Pp][Ss]?:\\/\\/[^\\s\\u0000-\\u001f\\u007f]+|(?![A-Za-z][A-Za-z0-9+.-]*:)(?!\\/\\/)[^\\s\\u0000-\\u001f\\u007f\\\\]*)$"
+              },
+              {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "pattern": "^(?:[Hh][Tt][Tt][Pp][Ss]?:\\/\\/[^\\s\\u0000-\\u001f\\u007f]+|(?![A-Za-z][A-Za-z0-9+.-]*:)(?!\\/\\/)[^\\s\\u0000-\\u001f\\u007f\\\\]*)$"
+                }
+              }
+            ]
+          },
+          "url": {
+            "description": "埋め込んだ画面の URL。{dashboard} をダッシュボードの名前に置き換える",
+            "anyOf": [
+              {
+                "type": "string",
+                "allOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^(?:[Hh][Tt][Tt][Pp][Ss]?:\\/\\/[^\\s\\u0000-\\u001f\\u007f]+|(?![A-Za-z][A-Za-z0-9+.-]*:)(?!\\/\\/)[^\\s\\u0000-\\u001f\\u007f\\\\]*)$"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "\\{dashboard\\}"
+                  }
+                ]
+              },
+              {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "allOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^(?:[Hh][Tt][Tt][Pp][Ss]?:\\/\\/[^\\s\\u0000-\\u001f\\u007f]+|(?![A-Za-z][A-Za-z0-9+.-]*:)(?!\\/\\/)[^\\s\\u0000-\\u001f\\u007f\\\\]*)$"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "\\{dashboard\\}"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "dashboards": {
+            "description": "ダッシュボードごとの本番の場所（site・url より先に使う）",
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1
+            },
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(?:[Hh][Tt][Tt][Pp][Ss]?:\\/\\/[^\\s\\u0000-\\u001f\\u007f]+|(?![A-Za-z][A-Za-z0-9+.-]*:)(?!\\/\\/)[^\\s\\u0000-\\u001f\\u007f\\\\]*)$"
+                },
+                {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "pattern": "^(?:[Hh][Tt][Tt][Pp][Ss]?:\\/\\/[^\\s\\u0000-\\u001f\\u007f]+|(?![A-Za-z][A-Za-z0-9+.-]*:)(?!\\/\\/)[^\\s\\u0000-\\u001f\\u007f\\\\]*)$"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "views": {
+      "description": "管理画面から見た views.json の場所",
+      "type": "string",
+      "pattern": "^(?:[Hh][Tt][Tt][Pp][Ss]?:\\/\\/[^\\s\\u0000-\\u001f\\u007f]+|(?![A-Za-z][A-Za-z0-9+.-]*:)(?!\\/\\/)[^\\s\\u0000-\\u001f\\u007f\\\\]*)$"
+    }
+  },
+  "additionalProperties": false
+}

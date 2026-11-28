@@ -23,6 +23,7 @@
     "e2e": "pnpm build && pnpm --filter devbi-example-sales e2e",
     "e2e:nextjs": "pnpm example:build && pnpm --filter devbi-example-nextjs e2e",
     "check:packed": "pnpm build && node scripts/check-packed.mjs",
+    "catalog": "pnpm build && node packages/catalog/bin/devbi-catalog.js",
     "release": "node scripts/publish.mjs",
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs",

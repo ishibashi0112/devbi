@@ -1,0 +1,57 @@
+{
+  "name": "@devbi/catalog",
+  "version": "0.1.1",
+  "private": true,
+  "description": "DevBI's admin console: what is in a repository's DevBI projects (dashboards, SQL, data, who changed what), read from a commit in git.",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ishibashi0112/devbi.git",
+    "directory": "packages/catalog"
+  },
+  "homepage": "https://ishibashi0112.github.io/devbi/",
+  "bugs": "https://github.com/ishibashi0112/devbi/issues",
+  "keywords": [
+    "devbi",
+    "bi",
+    "catalog",
+    "git"
+  ],
+  "engines": {
+    "node": ">=22.16"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./catalog.schema.json": "./catalog.schema.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "bin",
+    "catalog.schema.json"
+  ],
+  "bin": {
+    "devbi-catalog": "./bin/devbi-catalog.js"
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@devbi/server": "workspace:^",
+    "devbi": "workspace:^",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "tsup": "^9.0.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

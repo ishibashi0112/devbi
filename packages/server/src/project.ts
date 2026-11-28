@@ -22,8 +22,14 @@ import {
   type MetricsView,
 } from "devbi";
 import { parse as parseYaml } from "yaml";
+import { rowLevelSignal } from "./access.js";
 import { dialectOf } from "./connect.js";
 import { connectionOf, connectionVariable, datasetNamesOf, parseDataset } from "./datasets.js";
+
+export { accessLines, rowLevelSignal } from "./access.js";
+export { dialectOf, type Dialect } from "./connect.js";
+export { connectionOf, connectionVariable, parseDataset, snapshotOf, DatasetError, type Dataset } from "./datasets.js";
+export type { DatasetParameter, ParamType } from "./params.js";
 
 /**
  * A project's files. Paths are relative to the project folder and written with "/". What a source must do to read a
@@ -69,7 +75,20 @@ export interface MetricsFileRead {
   view?: MetricsView;
   /** The data files its model reads that are there (relative to the project). */
   data: string[];
+  /**
+   * The data files its model reads that are not there, each with its line in `problems`. Kept apart because some are
+   * made as the site is built (a file in `.gitignore`), which is not a problem where only committed files are read.
+   */
+  missing: MissingData[];
   problems: string[];
+}
+
+/** A data file a model reads that is not there. */
+export interface MissingData {
+  /** Relative to the project, normalized (`data/a.csv`). */
+  file: string;
+  /** Its line in `problems`. */
+  problem: string;
 }
 
 /** A dashboard file (dashboards/<name>.dash.json) as read. */
@@ -163,9 +182,13 @@ export function dashboardProblems(exists: ProjectSource["exists"], rel: string, 
   return problems;
 }
 
-/** The data files a metrics view's model reads (relative to the project), and problems with them. */
-export function modelSources(exists: ProjectSource["exists"], rel: string, view: MetricsView): { data: string[]; problems: string[] } {
+/**
+ * The data files a metrics view's model reads (relative to the project), and problems with them. `missing`: the files
+ * that are not there (their lines are in `problems` too).
+ */
+export function modelSources(exists: ProjectSource["exists"], rel: string, view: MetricsView): { data: string[]; missing: MissingData[]; problems: string[] } {
   const data: string[] = [];
+  const missing: MissingData[] = [];
   const problems: string[] = [];
   for (const s of scanSources(view.model)) {
     if (s.format === "api") {
@@ -178,12 +201,14 @@ export function modelSources(exists: ProjectSource["exists"], rel: string, view:
     if (p.startsWith("..") || path.isAbsolute(s.path)) {
       problems.push(`${rel}: データのパスはプロジェクトの中を相対パスで書いてください: ${s.path}`);
     } else if (!exists(p)) {
-      problems.push(`${rel}: データファイル ${s.path} がありません`);
+      const problem = `${rel}: データファイル ${s.path} がありません`;
+      problems.push(problem);
+      missing.push({ file: p, problem });
     } else if (!data.includes(p)) {
       data.push(p);
     }
   }
-  return { data, problems };
+  return { data, missing, problems };
 }
 
 /**
@@ -199,13 +224,14 @@ export async function readProjectFiles(source: ProjectSource, env?: Record<strin
   for (const f of namesEnding(source, "models", ".metrics.yaml")) {
     const name = f.slice(0, -".metrics.yaml".length);
     const file = `models/${f}`;
-    const read: MetricsFileRead = { file, data: [], problems: [] };
+    const read: MetricsFileRead = { file, data: [], missing: [], problems: [] };
     out.metrics[name] = read;
     try {
       read.spec = parseYaml(await source.read(file));
       read.view = defineMetricsView(read.spec, name, file);
       const sources = modelSources(exists, file, read.view);
       read.data = sources.data;
+      read.missing = sources.missing;
       read.problems.push(...sources.problems);
       for (const p of sources.data) if (!out.data.includes(p)) out.data.push(p);
     } catch (e) {
@@ -229,4 +255,31 @@ export async function readProjectFiles(source: ProjectSource, env?: Record<strin
     out.problems.push(...read.problems);
   }
   return out;
+}
+
+/** Whether a project's API filters rows by the signed-in user, and why. */
+export interface RowLevelMode {
+  on: boolean;
+  why?: string;
+}
+
+/**
+ * Row-level mode as the project's files say it (row-level-security.md 6.4): on when there is an access/ folder, or a
+ * SQL file in api/ uses `:user.` or has a `-- roles:` / `-- access:` line (or cannot be read: it may be one that
+ * filters). Not the host's `requireUser`, which is not in the files.
+ */
+export async function rowLevelModeOf(source: ProjectSource): Promise<RowLevelMode> {
+  if (source.exists("access")) return { on: true, why: "access/ フォルダがあるため" };
+  for (const name of datasetNames(source)) {
+    let text: string;
+    try {
+      text = await source.read(`api/${name}.sql`);
+    } catch {
+      // a file that cannot be read now may be one that filters: on, rather than off
+      return { on: true, why: `api/${name}.sql を読めないため` };
+    }
+    const signal = rowLevelSignal(text);
+    if (signal) return { on: true, why: `api/${name}.sql に ${signal} があるため` };
+  }
+  return { on: false };
 }

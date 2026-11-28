@@ -1,10 +1,9 @@
-import { existsSync } from "node:fs";
 import { open as openFile, readFile, type FileHandle } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { AccessLineError, accessLines, isBareUser, logSafe, mergeViewer, rowLevelSignal, tableUserOf, viewerOf, type DevBIUser, type TableUser, type Viewer } from "./access.js";
+import { AccessLineError, accessLines, isBareUser, logSafe, mergeViewer, tableUserOf, viewerOf, type DevBIUser, type TableUser, type Viewer } from "./access.js";
 import { toArrowStream } from "./arrow.js";
 import { connect, dialectOf, type Connection, type DescribedColumn } from "./connect.js";
 import {
@@ -20,6 +19,7 @@ import {
   type BindUser,
   type Dataset,
 } from "./datasets.js";
+import { folderSource, rowLevelModeOf, type RowLevelMode } from "./project.js";
 import { errorText } from "./result.js";
 import { createSnapshots, type Snapshots } from "./snapshot.js";
 import { promisify } from "node:util";
@@ -207,10 +207,7 @@ export function apiPathPattern(describe?: boolean): RegExp {
 }
 
 /** Row-level mode, and why it is on (for the messages). */
-export interface RowLevelMode {
-  on: boolean;
-  why?: string;
-}
+export type { RowLevelMode };
 type Mode = RowLevelMode;
 
 /**
@@ -219,19 +216,7 @@ type Mode = RowLevelMode;
  */
 export async function rowLevelMode(dir: string, options: { requireUser?: boolean } = {}): Promise<RowLevelMode> {
   if (options.requireUser) return { on: true, why: "ホストの設定 requireUser" };
-  if (existsSync(path.join(dir, "access"))) return { on: true, why: "access/ フォルダがあるため" };
-  for (const name of await listDatasets(dir)) {
-    let text: string;
-    try {
-      text = await readDatasetText(dir, name);
-    } catch {
-      // a file that cannot be read now may be one that filters: on, rather than off
-      return { on: true, why: `api/${name}.sql を読めないため` };
-    }
-    const signal = rowLevelSignal(text);
-    if (signal) return { on: true, why: `api/${name}.sql に ${signal} があるため` };
-  }
-  return { on: false };
+  return rowLevelModeOf(folderSource(dir));
 }
 
 /** What row-level mode refuses in a file (it does not say who sees which rows, or has a bare `:user`), or undefined. */

@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { folderSource, readProjectFiles, type ProjectSource } from "../src/project.js";
+import { rowLevelMode } from "../src/handler.js";
+import { folderSource, readProjectFiles, rowLevelModeOf, type ProjectSource } from "../src/project.js";
 
 /**
  * A project held in memory, as devbi-catalog gives one from a commit: paths with "/", folders from the files. A class,
@@ -49,6 +50,9 @@ describe("readProjectFiles", () => {
     expect(read.metrics.sales).toMatchObject({ file: "models/sales.metrics.yaml", data: ["data/sales.xlsx"], problems: [] });
     expect(read.metrics.sales!.view?.measures).toHaveProperty("revenue");
     expect(read.metrics.lost!.problems).toEqual(["models/lost.metrics.yaml: データファイル data/lost.csv がありません"]);
+    // Kept apart too (devbi-catalog shows a file that is not committed as such, not as a problem)
+    expect(read.metrics.lost!.missing).toEqual([{ file: "data/lost.csv", problem: read.metrics.lost!.problems[0] }]);
+    expect(read.metrics.sales!.missing).toEqual([]);
     expect(read.metrics.lost!.view).toBeDefined();
     expect(read.metrics.bad!.spec).toBeUndefined();
     expect(read.metrics.bad!.problems).toHaveLength(1);
@@ -98,5 +102,32 @@ describe("readProjectFiles", () => {
   it("is empty for an empty project", async () => {
     const read = await readProjectFiles(memorySource({}), {});
     expect(read).toEqual({ metrics: {}, dashboards: {}, datasets: { datasets: {}, errors: {} }, data: [], problems: [] });
+  });
+});
+
+describe("rowLevelModeOf", () => {
+  const cases: [string, Record<string, string>, { on: boolean; why?: string }][] = [
+    ["no SQL", {}, { on: false }],
+    ["SQL that filters nothing", { "api/a.sql": "SELECT 1 AS x" }, { on: false }],
+    ["an access/ folder", { "access/user.sql": "SELECT 1", "api/a.sql": "SELECT 1 AS x" }, { on: true, why: "access/ フォルダがあるため" }],
+    ["a :user. attribute", { "api/a.sql": "SELECT 1 AS x", "api/b.sql": "SELECT * FROM t WHERE r = :user.region" }, { on: true, why: "api/b.sql に :user. があるため" }],
+    ["a roles: line", { "api/a.sql": "-- roles: 経理\nSELECT 1 AS x" }, { on: true, why: "api/a.sql に -- roles: があるため" }],
+    ["a comment that only says Access", { "api/a.sql": "-- Access log\nSELECT 1 AS x" }, { on: false }],
+  ];
+  it.each(cases)("%s: the same from a folder (rowLevelMode) and from memory", async (_, project, mode) => {
+    const dir = mkdtempSync(path.join(tmpdir(), "devbi-row-level-"));
+    for (const [file, text] of Object.entries(project)) {
+      mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+      writeFileSync(path.join(dir, file), text);
+    }
+    expect(await rowLevelModeOf(memorySource(project))).toEqual(mode);
+    expect(await rowLevelMode(dir)).toEqual(mode);
+    expect(await rowLevelMode(dir, { requireUser: true })).toEqual({ on: true, why: "ホストの設定 requireUser" });
+  });
+
+  it("is on when a SQL file cannot be read", async () => {
+    const source = memorySource({ "api/a.sql": "SELECT 1" });
+    source.read = () => Promise.reject(new Error("no"));
+    expect(await rowLevelModeOf(source)).toEqual({ on: true, why: "api/a.sql を読めないため" });
   });
 });

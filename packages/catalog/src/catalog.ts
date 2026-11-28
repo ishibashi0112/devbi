@@ -1,0 +1,573 @@
+// What the admin console shows, read from one commit (design 5): the projects (a folder whose dashboards/ has
+// *.dash.json), what is in each and how it connects, and the links to the remote. Nothing here runs the project's code
+// or connects to a database.
+import { readFile } from "node:fs/promises";
+import { parseEnv } from "node:util";
+import {
+  componentProblem,
+  customQuery,
+  customViews,
+  dashboardParams,
+  hasUrlScheme,
+  resolveComponent,
+  scanSources,
+  TILE_TYPES,
+  type Dashboard,
+  type MetricsView,
+} from "devbi";
+import {
+  connectionOf,
+  connectionVariable,
+  datasetNames,
+  dialectOf,
+  parseDataset,
+  readProjectFiles,
+  rowLevelModeOf,
+  type Dialect,
+  type ProjectSource,
+} from "@devbi/server/project";
+import { ConfigError, excluded, isSafeUrl, parseConfig, type CatalogConfig, type DatabaseKind, type ProjectConfig } from "./config.js";
+import { GitError, GitTree, commitSource, gitText, gitTry, isFile, isSymlink, joinPath } from "./git.js";
+import { parseRemote, remoteLinks } from "./remote.js";
+import {
+  CATALOG_FORMAT,
+  type Catalog,
+  type ConnectionEntry,
+  type DashboardEntry,
+  type DataEntry,
+  type DatasetEntry,
+  type MetricsEntry,
+  type Place,
+  type ProjectEntry,
+  type RepoInfo,
+  type TileEntry,
+} from "./types.js";
+
+export interface CatalogOptions {
+  /** The repository: a working tree (any folder in it) or a bare repository. Default: the current folder. */
+  repo?: string;
+  /** The commit to read. Default: HEAD. */
+  ref?: string;
+  /** The branch's name, for the links to files as they are now. Default: the ref's, the CI's, or HEAD's branch. */
+  branch?: string;
+  /** The remote the links are to. Default: origin (none when there is no origin). */
+  remote?: string;
+  /** devbi-catalog.yaml: a file on this computer, or the config itself. Default: the one in the commit, if any. */
+  config?: string | CatalogConfig;
+  /** false: leave the SQL files' text out. */
+  sql?: boolean;
+  /** When it is made. Default: now. */
+  now?: Date;
+  /** Where the CI's variables are (GITHUB_REF, BUILD_SOURCEBRANCH): for the branch's name. Default: process.env. */
+  env?: Record<string, string | undefined>;
+}
+
+export const CONFIG_FILE = "devbi-catalog.yaml";
+const DEFAULT_TITLE = "DevBI 管理画面";
+
+const DASH = /^(?:(.*)\/)?dashboards\/[^/]+\.dash\.json$/;
+const ENV_NAME = /^DEVBI_DB(?:_[A-Z0-9_]+)?$/;
+/** Git LFS's stand-in for a file (what is committed instead of it). */
+const LFS = "version https://git-lfs.github.com/spec/v1";
+
+const KIND_OF_DIALECT: Record<Dialect, DatabaseKind> = { mssql: "mssql", oracle: "oracle", mysql: "mysql", postgres: "pg", sqlite: "sqlite" };
+/** A URL of the kind, with nothing after its scheme: all the SQL reader needs (dialectOf). */
+const SCHEME_OF_KIND: Record<DatabaseKind, string> = { mssql: "mssql:", oracle: "oracle:", mysql: "mysql:", pg: "postgres:", sqlite: "sqlite:" };
+
+const unique = <T>(items: Iterable<T>): T[] => [...new Set(items)];
+const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** The folders that are projects: each folder whose dashboards/ directly has a *.dash.json file (design 5.1). */
+export function findProjects(tree: GitTree): string[] {
+  const out = new Set<string>();
+  for (const [file, entry] of tree.files) {
+    const m = DASH.exec(file);
+    if (!m || !isFile(entry)) continue;
+    const folder = m[1] ?? "";
+    // A package's own files that someone committed (node_modules/…/template) are not the repository's projects.
+    if (folder.split("/").includes("node_modules")) continue;
+    out.add(folder);
+  }
+  return [...out].sort(byName);
+}
+
+/** The project a file is in: the innermost one (`a/b/x` is in `a/b`, not in `a`), or undefined. */
+export function ownerOf(file: string, projects: readonly string[]): string | undefined {
+  let best: string | undefined;
+  for (const p of projects) {
+    if ((p === "" || file.startsWith(`${p}/`)) && (best === undefined || p.length > best.length)) best = p;
+  }
+  return best;
+}
+
+/** The folders from `folder` up to the root: `a/b` → `a/b`, `a`, "". */
+function upward(folder: string): string[] {
+  const out = [folder];
+  while (folder) {
+    const slash = folder.lastIndexOf("/");
+    folder = slash < 0 ? "" : folder.slice(0, slash);
+    out.push(folder);
+  }
+  return out;
+}
+
+const inFolder = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
+
+/** One place, or several by label, as a list. */
+function placesOf(v: string | Record<string, string> | undefined): Place[] {
+  if (v === undefined) return [];
+  if (typeof v === "string") return [{ label: "本番", url: v }];
+  return Object.entries(v).map(([label, url]) => ({ label, url }));
+}
+
+/** Where a dashboard is in production (design 9): its own `dashboards.<name>`, else the project's `site` and `url`. */
+export function placesOfDashboard(config: ProjectConfig | undefined, name: string): Place[] {
+  if (!config) return [];
+  if (config.dashboards && Object.hasOwn(config.dashboards, name)) return placesOf(config.dashboards[name]);
+  const encoded = encodeURIComponent(name);
+  return [
+    ...placesOf(config.site).map((p) => ({ label: p.label, url: `${p.url}#/${encoded}` })),
+    ...placesOf(config.url).map((p) => ({ label: p.label, url: p.url.replaceAll("{dashboard}", encoded) })),
+    // Checked again with the name in it: `{dashboard}:…` with a dashboard named javascript would be a script.
+  ].filter((p) => isSafeUrl(p.url));
+}
+
+/** The branch's name for the links (design 8.2): `--branch`, the ref's, the CI's, then HEAD's. */
+async function branchOf(repo: string, ref: string, options: CatalogOptions, env: Record<string, string | undefined>): Promise<string | undefined> {
+  if (options.branch) return options.branch;
+  if (ref !== "HEAD") {
+    const name = ref.replace(/^refs\/heads\//, "");
+    if (await gitTry(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${name}`])) return name;
+    // origin/main → main
+    if (await gitTry(repo, ["rev-parse", "--verify", "--quiet", `refs/remotes/${ref.replace(/^refs\/remotes\//, "")}`])) {
+      return ref.replace(/^refs\/remotes\//, "").replace(/^[^/]+\//, "");
+    }
+  }
+  // GitHub Actions (GITHUB_REF_NAME is a tag's or "41/merge" for other events) and Azure Pipelines (BUILD_SOURCEBRANCHNAME
+  // is only the last part of feature/x): the full ref, when it is a branch's.
+  for (const v of [env.GITHUB_REF, env.BUILD_SOURCEBRANCH]) {
+    if (v?.startsWith("refs/heads/")) return v.slice("refs/heads/".length);
+  }
+  if (ref === "HEAD") return gitTry(repo, ["symbolic-ref", "--short", "--quiet", "HEAD"]);
+  return undefined;
+}
+
+/** A connection's kind of database, where the kind is from, and whether the .env has it. */
+interface ConnectionKind {
+  kind?: DatabaseKind;
+  from?: string;
+  inEnv: boolean;
+}
+
+/** The connections' kinds of database: the config's, else the committed .env's (never the URL in it). */
+function connectionKinds(envFile: string | undefined, text: string | undefined, config: CatalogConfig): Map<string, ConnectionKind> {
+  const out = new Map<string, ConnectionKind>();
+  if (envFile !== undefined && text !== undefined) {
+    let vars: Record<string, string | undefined> = {};
+    try {
+      vars = parseEnv(text.replace(/^\uFEFF/, ""));
+    } catch {
+      // not a .env that Node reads: no kinds from it
+    }
+    for (const [name, value] of Object.entries(vars)) {
+      if (!ENV_NAME.test(name)) continue;
+      const dialect = value ? dialectOf(value) : undefined;
+      out.set(name, dialect ? { kind: KIND_OF_DIALECT[dialect], from: envFile, inEnv: true } : { inEnv: true });
+    }
+  }
+  for (const [name, kind] of Object.entries(config.connections)) {
+    if (kind) out.set(name, { kind, from: "config", inEnv: out.get(name)?.inEnv ?? false });
+  }
+  return out;
+}
+
+interface ProjectContext {
+  tree: GitTree;
+  folder: string;
+  projects: string[];
+  config: CatalogConfig;
+  sql: boolean;
+}
+
+/** The files a project's catalog reads, to read them all with one git (GitTree.preload). */
+function filesToRead(tree: GitTree, folder: string): string[] {
+  const at = (f: string) => inFolder(folder, f);
+  const out: string[] = [];
+  for (const [sub, suffix] of [
+    ["dashboards", ".dash.json"],
+    ["models", ".metrics.yaml"],
+    ["api", ".sql"],
+  ] as const) {
+    for (const name of tree.list(at(sub))) if (name.endsWith(suffix)) out.push(at(`${sub}/${name}`));
+  }
+  for (const dir of upward(folder)) out.push(inFolder(dir, "package.json"), inFolder(dir, ".env"));
+  return out;
+}
+
+/** The nearest package.json (the project's folder, or one it is in), as the catalog shows it. */
+async function packageOf(tree: GitTree, folder: string): Promise<{ entry?: ProjectEntry["package"]; problem?: string; dir?: string }> {
+  for (const dir of upward(folder)) {
+    const file = inFolder(dir, "package.json");
+    const e = tree.files.get(file);
+    if (!e || !isFile(e)) continue;
+    let pkg: Record<string, unknown>;
+    try {
+      pkg = JSON.parse((await tree.text(file)).replace(/^﻿/, "")) as Record<string, unknown>;
+      if (!pkg || typeof pkg !== "object" || Array.isArray(pkg)) throw new Error("オブジェクトではありません");
+    } catch (err) {
+      return { problem: `${file} を読めません: ${(err as Error).message}`, dir };
+    }
+    const devbi: Record<string, string> = {};
+    for (const key of ["dependencies", "devDependencies", "optionalDependencies"]) {
+      const deps = pkg[key];
+      if (!deps || typeof deps !== "object") continue;
+      for (const [name, range] of Object.entries(deps as Record<string, unknown>)) {
+        if ((name === "devbi" || name.startsWith("@devbi/")) && typeof range === "string" && !(name in devbi)) devbi[name] = range;
+      }
+    }
+    return { entry: { file, ...(typeof pkg.name === "string" ? { name: pkg.name } : {}), devbi }, dir };
+  }
+  return {};
+}
+
+/** The metrics files a tile reads: its Malloy or SQL's names, else its own (or the dashboard's, or the only one). */
+function tileMetrics(d: Dashboard, t: Dashboard["tiles"][number], names: readonly string[]): string[] {
+  const q = t.query;
+  if (q?.dataset !== undefined) return [];
+  if (q && customQuery(q)) return customViews(q, names);
+  const own = (q?.metrics ?? (t.type === "date-range" && typeof t.options?.metrics === "string" ? t.options.metrics : undefined)) as string | undefined;
+  // A built-in tile that reads no query (markdown; date-range reads the time column of its `metrics`, or of the
+  // dashboard's), and a custom tile with none in dash.json (it may have one in its .tsx, which is not read here):
+  // none that are known.
+  const info = t.type ? (TILE_TYPES as Record<string, { query: boolean }>)[t.type] : undefined;
+  if (t.component ? !q : !info?.query && t.type !== "date-range") return [];
+  const name = own ?? d.metrics ?? (names.length === 1 ? names[0] : undefined);
+  return name && names.includes(name) ? [name] : [];
+}
+
+function tileEntry(file: string, d: Dashboard, t: Dashboard["tiles"][number], names: readonly string[]): TileEntry {
+  const q = t.query;
+  const custom = q ? customQuery(q) : undefined;
+  const metrics = tileMetrics(d, t, names);
+  let component: string | undefined;
+  if (t.component) {
+    const resolved = resolveComponent(`/${file}`, t.component);
+    component = componentProblem(resolved) ? t.component : resolved.slice(1);
+  }
+  return {
+    id: t.id,
+    ...(t.type ? { type: t.type } : {}),
+    ...(component ? { component } : {}),
+    ...(t.title ? { title: t.title } : {}),
+    x: t.x,
+    y: t.y,
+    w: t.w,
+    h: t.h,
+    ...(metrics.length ? { metrics } : {}),
+    ...(q?.measures?.length ? { measures: [...q.measures] } : {}),
+    ...(q?.dimensions?.length ? { dimensions: [...q.dimensions] } : {}),
+    ...(q?.time ? { time: q.time } : {}),
+    ...(q?.dataset !== undefined ? { dataset: q.dataset } : {}),
+    ...(custom ? { lang: custom.lang } : {}),
+  };
+}
+
+function metricsEntry(name: string, file: string, view: MetricsView | undefined, data: string[], problems: string[]): MetricsEntry {
+  const sources = view ? scanSources(view.model) : [];
+  return {
+    name,
+    file,
+    ...(view?.label ? { label: view.label } : {}),
+    ...(view?.description ? { description: view.description } : {}),
+    measures: view ? Object.keys(view.measures) : [],
+    dimensions: view ? Object.keys(view.dimensions) : [],
+    ...(view?.time ? { time: view.time.name } : {}),
+    data,
+    datasets: unique(sources.filter((s) => s.format === "api").map((s) => s.path)),
+    urls: unique(sources.filter((s) => s.format !== "api" && hasUrlScheme(s.path)).map((s) => s.path)),
+    usedBy: [],
+    problems,
+  };
+}
+
+async function datasetEntry(source: ProjectSource, name: string, kinds: Map<string, { kind?: DatabaseKind }>, sql: boolean): Promise<DatasetEntry> {
+  const file = `api/${name}.sql`;
+  let text: string;
+  try {
+    text = await source.read(file);
+  } catch (e) {
+    return { name, file, connection: "DEVBI_DB", parameters: [], values: [], usedBy: [], valuesOf: [], problems: [`${file}: ${(e as Error).message}`] };
+  }
+  const connection = connectionVariable(connectionOf(text));
+  const kind = kinds.get(connection)?.kind;
+  const base = { name, file, connection, values: [] as string[], usedBy: [], valuesOf: [], ...(sql ? { sql: text } : {}) };
+  try {
+    const d = parseDataset(name, text, kind ? dialectOf(SCHEME_OF_KIND[kind]) : undefined);
+    return {
+      ...base,
+      ...(d.description ? { description: d.description } : {}),
+      ...(d.snapshot ? { snapshot: d.snapshot } : {}),
+      parameters: d.parameters,
+      ...(d.user?.length ? { user: d.user } : {}),
+      ...(d.roles ? { roles: d.roles } : {}),
+      ...(d.access ? { access: d.access } : {}),
+      ...(d.key ? { key: d.key } : {}),
+      values: unique(d.parameters.flatMap((p) => (p.values ? [p.values] : []))),
+      problems: [],
+    };
+  } catch (e) {
+    return { ...base, parameters: [], problems: [(e as Error).message] };
+  }
+}
+
+/** One project's catalog (design 6.2). */
+async function projectEntry(ctx: ProjectContext): Promise<ProjectEntry> {
+  const { tree, folder, projects, config } = ctx;
+  const source = commitSource(tree, folder);
+  const pc = config.projects.get(folder);
+  const pkg = await packageOf(tree, folder);
+  // .env as the dev server reads it: in the project's folder, else in its package's (where vite.config usually is).
+  const envFile = [inFolder(folder, ".env"), ...(pkg.dir !== undefined ? [inFolder(pkg.dir, ".env")] : [])].find((f) => {
+    const e = tree.files.get(f);
+    return e && isFile(e);
+  });
+  const envText = envFile === undefined ? undefined : await tree.text(envFile).catch(() => undefined);
+  const kinds = connectionKinds(envFile, envText, config);
+  const env: Record<string, string> = {};
+  for (const [name, k] of kinds) if (k.kind) env[name] = SCHEME_OF_KIND[k.kind];
+
+  const read = await readProjectFiles(source, env);
+  const metricsNames = Object.keys(read.metrics);
+
+  const metrics: MetricsEntry[] = Object.entries(read.metrics).map(([name, m]) => {
+    const missing = new Set(m.missing.map((x) => x.problem));
+    return metricsEntry(
+      name,
+      m.file,
+      m.view,
+      unique([...m.data, ...m.missing.map((x) => x.file)]),
+      m.problems.filter((p) => !missing.has(p)),
+    );
+  });
+  const metricsBy = new Map(metrics.map((m) => [m.name, m]));
+
+  const datasets: DatasetEntry[] = [];
+  for (const name of datasetNames(source)) datasets.push(await datasetEntry(source, name, kinds, ctx.sql));
+  const datasetBy = new Map(datasets.map((d) => [d.name, d]));
+  for (const d of datasets) for (const v of d.values) datasetBy.get(v)?.valuesOf.push(d.name);
+  /**
+   * The SQL files a dashboard's parameter bar takes its choices from: as the page decides them (dash.json's
+   * `params.<name>.values` first, else the SQL's `-- param: … values=`, and the choices' own parameters' choices).
+   */
+  const choicesOf = (d: Dashboard) => dashboardParams(d, read.datasets.datasets).params.flatMap((p) => (p.values ? [p.values] : []));
+
+  const dashboards: DashboardEntry[] = Object.entries(read.dashboards).map(([name, r]) => {
+    const d = r.dashboard;
+    const spec = r.spec as { title?: unknown; description?: unknown } | undefined;
+    const title = d?.title ?? (typeof spec?.title === "string" ? spec.title : undefined);
+    const description = d?.description;
+    const tiles = d ? d.tiles.map((t) => tileEntry(r.file, d, t, metricsNames)) : [];
+    const usesMetrics = unique([...(d?.metrics && metricsBy.has(d.metrics) ? [d.metrics] : []), ...tiles.flatMap((t) => t.metrics ?? [])]);
+    const sql = unique([
+      ...usesMetrics.flatMap((m) => metricsBy.get(m)?.datasets ?? []),
+      ...tiles.flatMap((t) => (t.dataset !== undefined ? [t.dataset] : [])),
+      ...(d ? choicesOf(d) : []),
+    ]).filter((n) => datasetBy.has(n));
+    return {
+      name,
+      file: r.file,
+      ...(title ? { title } : {}),
+      ...(description ? { description } : {}),
+      tiles,
+      metrics: usesMetrics,
+      datasets: sql,
+      data: unique(usesMetrics.flatMap((m) => metricsBy.get(m)?.data ?? [])),
+      connections: unique(sql.map((n) => datasetBy.get(n)!.connection)),
+      components: unique(tiles.flatMap((t) => (t.component && !t.type ? [t.component] : []))),
+      open: placesOfDashboard(pc, name),
+      problems: r.problems,
+    };
+  });
+  for (const d of dashboards) {
+    for (const m of d.metrics) metricsBy.get(m)?.usedBy.push(d.name);
+    for (const n of d.datasets) datasetBy.get(n)!.usedBy.push(d.name);
+  }
+
+  const connections: ConnectionEntry[] = unique([...kinds.keys(), ...datasets.map((d) => d.connection)])
+    .filter((v) => datasets.some((d) => d.connection === v) || kinds.get(v)?.inEnv)
+    .sort(byName)
+    .map((variable) => {
+      const k = kinds.get(variable);
+      return {
+        variable,
+        ...(k?.kind ? { kind: k.kind } : {}),
+        ...(k?.from ? { from: k.from } : {}),
+        usedBy: datasets.filter((d) => d.connection === variable).map((d) => d.name),
+      };
+    });
+
+  const data = await dataEntries(tree, folder, projects, metrics);
+  const access = tree
+    .list(inFolder(folder, "access"))
+    .sort(byName)
+    .map((n) => `access/${n}`);
+  const problems = unique([
+    ...metrics.flatMap((m) => m.problems),
+    ...dashboards.flatMap((d) => d.problems),
+    ...datasets.flatMap((d) => d.problems),
+    ...(pkg.problem ? [pkg.problem] : []),
+  ]);
+  const last = folder.slice(folder.lastIndexOf("/") + 1);
+  return {
+    path: folder,
+    title: pc?.title ?? (last || pkg.entry?.name || "ルート"),
+    ...(pc?.owner ? { owner: pc.owner } : {}),
+    ...(pc?.description ? { description: pc.description } : {}),
+    ...(pkg.entry ? { package: pkg.entry } : {}),
+    connections,
+    rowLevel: await rowLevelModeOf(source),
+    access,
+    dashboards,
+    metrics,
+    datasets,
+    data,
+    problems,
+  };
+}
+
+/** The symbolic link a path goes through (`data` for `data/a.csv` when data/ is a link), or undefined. */
+function linkAbove(tree: GitTree, file: string): string | undefined {
+  for (let slash = file.indexOf("/"); slash > 0; slash = file.indexOf("/", slash + 1)) {
+    const e = tree.files.get(file.slice(0, slash));
+    if (e && isSymlink(e)) return file.slice(0, slash);
+  }
+  return undefined;
+}
+
+/** The project's data files: what is committed in data/, and what its metrics files read (committed or not). */
+async function dataEntries(tree: GitTree, folder: string, projects: readonly string[], metrics: MetricsEntry[]): Promise<DataEntry[]> {
+  const prefix = inFolder(folder, "");
+  const files = new Set<string>();
+  for (const [file] of tree.files) {
+    if (file.startsWith(inFolder(folder, "data/")) && ownerOf(file, projects) === folder) files.add(file.slice(prefix.length));
+  }
+  for (const m of metrics) for (const f of m.data) files.add(f);
+  const inRepo = (file: string) => joinPath(folder, file);
+  // Sizes only now, and only of these (a partial clone fetches each file it is asked about).
+  await tree.sizes([...files].flatMap((f) => inRepo(f) ?? []));
+  // Small files may be Git LFS's stand-ins: read them to tell.
+  const small = [...files].flatMap((f) => {
+    const p = inRepo(f);
+    const e = p === undefined ? undefined : tree.files.get(p);
+    return p !== undefined && e && isFile(e) && e.size !== undefined && e.size < 1024 ? [p] : [];
+  });
+  await tree.preload(small);
+  const out: DataEntry[] = [];
+  for (const file of [...files].sort(byName)) {
+    const p = inRepo(file);
+    const e = p === undefined ? undefined : tree.files.get(p);
+    const entry: DataEntry = { file, committed: !!e, usedBy: metrics.filter((m) => m.data.includes(file)).map((m) => m.name) };
+    if (e) {
+      if (e.size !== undefined) entry.size = e.size;
+      if (isSymlink(e)) entry.symlink = true;
+      else if (p !== undefined && small.includes(p) && (await tree.text(p).catch(() => "")).startsWith(LFS)) entry.lfs = true;
+    } else if (p !== undefined && linkAbove(tree, p) !== undefined) {
+      // Behind a link in the commit (data/ itself is a link): the file is not in this repository's commit.
+      entry.symlink = true;
+    }
+    out.push(entry);
+  }
+  return out;
+}
+
+/** Read a commit and make its catalog. Throws GitError (git failed) and ConfigError (devbi-catalog.yaml is wrong). */
+export async function buildCatalog(options: CatalogOptions = {}): Promise<Catalog> {
+  const repo = options.repo ?? ".";
+  const ref = options.ref ?? "HEAD";
+  const env = options.env ?? process.env;
+  const noCommit = (args: string[], code: number | null) =>
+    new GitError(args, `${ref ? `${ref} という` : ""}コミットがありません（--ref に、ブランチの名前かコミットの番号を書いてください）`, code);
+  // Not a name git would read as one of its options (`--output=…`). (Not --end-of-options: rev-parse has it only
+  // from Git 2.30.)
+  if (ref.startsWith("-") || !ref) throw noCommit(["rev-parse"], 2);
+  let commit: string;
+  try {
+    commit = await gitText(repo, ["rev-parse", "--verify", `${ref}^{commit}`]);
+  } catch (e) {
+    if (e instanceof GitError && /Needed a single revision|unknown revision|bad revision/i.test(e.stderr)) throw noCommit([...e.args], e.code);
+    throw e;
+  }
+  const date = await gitText(repo, ["show", "-s", "--format=%cI", commit]);
+  const tree = await GitTree.read(repo, commit);
+
+  let config: CatalogConfig;
+  /** A config file's text, or a ConfigError that says why it cannot be read. */
+  const configText = async (file: string, read: () => Promise<string>) => {
+    try {
+      return await read();
+    } catch (e) {
+      throw new ConfigError(file, [`読めません: ${(e as Error).message}`]);
+    }
+  };
+  if (typeof options.config === "object") config = options.config;
+  else if (typeof options.config === "string") {
+    const file = options.config;
+    config = parseConfig(await configText(file, () => readFile(file, "utf8")), file);
+  } else if (tree.files.has(CONFIG_FILE)) config = parseConfig(await configText(CONFIG_FILE, () => tree.text(CONFIG_FILE)), CONFIG_FILE);
+  else config = parseConfig("");
+
+  const found = findProjects(tree);
+  const projects = found.filter((p) => !excluded(p, config.exclude));
+  await tree.preload(projects.flatMap((p) => filesToRead(tree, p)));
+
+  const entries: ProjectEntry[] = [];
+  for (const folder of projects) {
+    entries.push(await projectEntry({ tree, folder, projects, config, sql: options.sql !== false }));
+  }
+
+  const problems: string[] = [];
+  for (const [key, pc] of config.projects) {
+    const shown = key || ".";
+    if (!found.includes(key)) {
+      problems.push(`${CONFIG_FILE}: projects.${shown}: このフォルダにはプロジェクトがありません（dashboards/ に *.dash.json がありません）`);
+    } else if (!projects.includes(key)) {
+      problems.push(`${CONFIG_FILE}: projects.${shown}: このフォルダは exclude で外しています`);
+    } else {
+      const names = new Set(entries.find((e) => e.path === key)!.dashboards.map((d) => d.name));
+      for (const name of Object.keys(pc.dashboards ?? {})) {
+        if (!names.has(name)) problems.push(`${CONFIG_FILE}: projects.${shown}.dashboards.${name}: ダッシュボード ${name} がありません`);
+      }
+    }
+  }
+
+  const remoteName = options.remote ?? "origin";
+  const url = await gitTry(repo, ["remote", "get-url", remoteName]);
+  if (url === undefined && options.remote) {
+    throw new GitError(["remote", "get-url", remoteName], `リモート ${remoteName} がありません（git remote -v で確かめてください）`, 2);
+  }
+  const remote = url === undefined ? undefined : { name: remoteName, ...parseRemote(url) };
+  const branch = await branchOf(repo, ref, options, env);
+  const info: RepoInfo = {
+    ref,
+    commit,
+    date,
+    ...(branch ? { branch } : {}),
+    ...(remote ? { remote } : {}),
+    links: config.links !== undefined ? config.links : remote ? (remoteLinks(remote) ?? null) : null,
+  };
+  return {
+    format: CATALOG_FORMAT,
+    title: config.title ?? DEFAULT_TITLE,
+    generatedAt: (options.now ?? new Date()).toISOString(),
+    repo: info,
+    projects: entries,
+    excluded: found.filter((p) => !projects.includes(p)),
+    ...(config.views ? { views: config.views } : {}),
+    problems,
+  };
+}
+
+/** How many problems a catalog has: the projects' and the others (for --strict). */
+export function problemCount(catalog: Catalog): number {
+  return catalog.problems.length + catalog.projects.reduce((n, p) => n + p.problems.length, 0);
+}

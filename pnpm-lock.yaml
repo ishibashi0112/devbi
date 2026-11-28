@@ -147,6 +147,25 @@ importers:
         specifier: ^8.3.6
         version: 8.3.6(@types/node@22.20.5)(esbuild@0.28.2)(yaml@2.9.1)
 
+  packages/catalog:
+    dependencies:
+      '@devbi/server':
+        specifier: workspace:^
+        version: link:../server
+      devbi:
+        specifier: workspace:^
+        version: link:../devbi
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      tsup:
+        specifier: ^9.0.0
+        version: 9.0.0(postcss@8.5.32)(typescript@6.0.3)(yaml@2.9.1)
+
   packages/create-devbi:
     devDependencies:
       '@devbi/vite':
