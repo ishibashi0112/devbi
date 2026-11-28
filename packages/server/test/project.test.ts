@@ -4,19 +4,28 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { folderSource, readProjectFiles, type ProjectSource } from "../src/project.js";
 
-/** A project held in memory, as devbi-catalog gives one from a commit: paths with "/", folders from the files. */
-function memorySource(files: Record<string, string>): ProjectSource {
-  const folders = new Set<string>();
-  for (const f of Object.keys(files)) for (let i = f.indexOf("/"); i > 0; i = f.indexOf("/", i + 1)) folders.add(f.slice(0, i));
-  return {
-    exists: (file) => Object.hasOwn(files, file) || folders.has(file),
-    list: (folder) => [...new Set(Object.keys(files).filter((f) => f.startsWith(`${folder}/`)).map((f) => f.slice(folder.length + 1).split("/")[0]!))],
-    read: async (file) => {
-      if (!Object.hasOwn(files, file)) throw new Error(`no ${file}`);
-      return files[file]!;
-    },
-  };
+/**
+ * A project held in memory, as devbi-catalog gives one from a commit: paths with "/", folders from the files. A class,
+ * as a git source would be: its methods need their `this`.
+ */
+class MemorySource implements ProjectSource {
+  private readonly folders = new Set<string>();
+  constructor(private readonly files: Record<string, string>) {
+    for (const f of Object.keys(files)) for (let i = f.indexOf("/"); i > 0; i = f.indexOf("/", i + 1)) this.folders.add(f.slice(0, i));
+  }
+  exists(file: string): boolean {
+    const p = path.posix.normalize(file);
+    return Object.hasOwn(this.files, p) || this.folders.has(p);
+  }
+  list(folder: string): string[] {
+    return [...new Set(Object.keys(this.files).filter((f) => f.startsWith(`${folder}/`)).map((f) => f.slice(folder.length + 1).split("/")[0]!))];
+  }
+  async read(file: string): Promise<string> {
+    if (!Object.hasOwn(this.files, file)) throw new Error(`no ${file}`);
+    return this.files[file]!;
+  }
 }
+const memorySource = (files: Record<string, string>) => new MemorySource(files);
 
 const tile = (id: string, extra: object) => ({ id, x: 0, y: 0, w: 6, h: 3, ...extra });
 const files: Record<string, string> = {
@@ -77,6 +86,13 @@ describe("readProjectFiles", () => {
     const fromMemory = await readProjectFiles(memorySource(files), {});
     expect(fromFolder.problems).toEqual(fromMemory.problems);
     expect(JSON.stringify(fromFolder)).toBe(JSON.stringify(fromMemory));
+  });
+
+  it("keeps a file named __proto__ as a name like any other", async () => {
+    const read = await readProjectFiles(memorySource({ "dashboards/__proto__.dash.json": "{" }), {});
+    expect(Object.keys(read.dashboards)).toEqual(["__proto__"]);
+    expect(read.dashboards["__proto__"]!.file).toBe("dashboards/__proto__.dash.json");
+    expect(read.problems).toHaveLength(1);
   });
 
   it("is empty for an empty project", async () => {

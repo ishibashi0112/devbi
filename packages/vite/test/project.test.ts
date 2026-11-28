@@ -310,3 +310,49 @@ describe("devUsers (「表示する利用者」)", () => {
     await expect(start({ yamada: { roles: "営業" } })).rejects.toThrow("devbi: devUsers の yamada: ");
   });
 });
+
+describe("readProject's error and files", () => {
+  const write = (dir: string, files: Record<string, string>) => {
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+      writeFileSync(path.join(dir, file), text);
+    }
+  };
+  const metrics = (data: string) => `model: SELECT * FROM read_csv('${data}')\nmeasures:\n  n: COUNT(*)\n`;
+  const dash = (extra: object) => JSON.stringify({ title: "t", tiles: [{ id: "k", x: 0, y: 0, w: 6, h: 3, type: "kpi", query: { measures: ["n"] } }], ...extra });
+
+  it("lists every problem: the metrics files first, then the dashboards, each in file name order", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "devbi-problems-"));
+    write(dir, {
+      "models/b.metrics.yaml": metrics("data/b.csv"),
+      "models/a.metrics.yaml": metrics("../a.csv"),
+      "dashboards/z.dash.json": dash({ metrics: "gone" }),
+      "dashboards/y.dash.json": dash({ metrics: "a", tiles: [{ id: "c", x: 0, y: 0, w: 6, h: 3, component: "./y/C.tsx" }] }),
+    });
+    await expect(readProject(dir, {})).rejects.toThrow(
+      new Error(
+        [
+          "models/a.metrics.yaml: データのパスはプロジェクトの中を相対パスで書いてください: ../a.csv",
+          "models/b.metrics.yaml: データファイル data/b.csv がありません",
+          "dashboards/y.dash.json: タイル c のファイル ./y/C.tsx がありません",
+          "dashboards/z.dash.json: 指標ファイル models/gone.metrics.yaml がありません",
+        ].join("\n"),
+      ),
+    );
+  });
+
+  it("watches every dashboard and metrics file, in file name order, and copies the data files it reads", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "devbi-watched-"));
+    write(dir, {
+      "models/9.metrics.yaml": metrics("data/n.csv"),
+      "models/10.metrics.yaml": metrics("./data/n.csv"),
+      "data/n.csv": "n\n1\n",
+      "dashboards/b.dash.json": dash({ metrics: "9" }),
+      "dashboards/a.dash.json": dash({ metrics: "10" }),
+    });
+    const p = await readProject(dir, {});
+    expect(p.watched).toEqual(["models/10.metrics.yaml", "models/9.metrics.yaml", "dashboards/a.dash.json", "dashboards/b.dash.json"].map((f) => path.join(dir, f)));
+    expect(p.data).toEqual(["data/n.csv"]);
+    expect(p.dashboards.a).toEqual({ path: "/dashboards/a.dash.json", spec: JSON.parse(dash({ metrics: "10" })) });
+  });
+});

@@ -50,7 +50,12 @@ export class DatasetError extends Error {
 export async function listDatasets(dir: string): Promise<string[]> {
   const apiDir = path.join(dir, "api");
   if (!existsSync(apiDir)) return [];
-  return (await readdir(apiDir))
+  return datasetNamesOf(await readdir(apiDir));
+}
+
+/** The datasets among the names in an api/ folder: `<name>.sql`, not hidden, sorted. */
+export function datasetNamesOf(files: string[]): string[] {
+  return files
     .filter((f) => f.endsWith(".sql") && !f.startsWith("."))
     .map((f) => f.slice(0, -".sql".length))
     .sort();

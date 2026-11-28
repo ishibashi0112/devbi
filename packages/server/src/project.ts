@@ -1,6 +1,7 @@
 // A project's files read and checked the same way wherever they come from: a folder (the dev server, the build,
 // devbi-check) or a commit in git (devbi-catalog). Nothing here throws for a file it cannot read or that is wrong:
 // each file gets its own problems, and `problems` lists them all in the order the dev server has always shown them.
+// (What the source itself throws, such as listing a folder that is a file, still throws: the dev server stops on it.)
 // Kept apart from the rest of @devbi/server (no Arrow, no database drivers) so that @devbi/vite can load it as it
 // starts, and devbi-catalog can use it without the API.
 import { existsSync, readdirSync } from "node:fs";
@@ -22,9 +23,17 @@ import {
 } from "devbi";
 import { parse as parseYaml } from "yaml";
 import { dialectOf } from "./connect.js";
-import { connectionOf, connectionVariable, parseDataset } from "./datasets.js";
+import { connectionOf, connectionVariable, datasetNamesOf, parseDataset } from "./datasets.js";
 
-/** A project's files. Paths are relative to the project folder and written with "/". */
+/**
+ * A project's files. Paths are relative to the project folder and written with "/". What a source must do to read a
+ * project the way the dev server does (folderSource does all of it):
+ * - `exists` may get paths that are not normalized (`api/../x.sql`, `models/./m.metrics.yaml`, from what a file
+ *   says): resolve `.` and `..` as a folder would.
+ * - `read` decodes UTF-8 as `readFile(file, "utf8")` does, keeping a byte order mark (the dev server then refuses a
+ *   dash.json that starts with one; a source that dropped it would let the file pass).
+ * - A symbolic link is followed (or reported as a file that cannot be read), never read as the link's own text.
+ */
 export interface ProjectSource {
   /** Whether there is a file or a folder at this path. */
   exists(file: string): boolean;
@@ -76,7 +85,9 @@ export interface DashboardFileRead {
 
 /** Every dashboard and metrics file of a project, and its datasets' parameters, each with its problems. */
 export interface ProjectRead {
+  /** By name. Objects with no prototype, so that a file named `__proto__` is a name like any other. */
   metrics: Record<string, MetricsFileRead>;
+  /** By name, as `metrics`. */
   dashboards: Record<string, DashboardFileRead>;
   datasets: DatasetFiles;
   /** The data files that the metrics files read, relative to the project, each once. */
@@ -98,11 +109,7 @@ function namesEnding(source: ProjectSource, folder: string, suffix: string): str
 
 /** The names of the SQL files in api/, sorted (as `listDatasets` lists a folder's). */
 export function datasetNames(source: ProjectSource): string[] {
-  return source
-    .list("api")
-    .filter((f) => f.endsWith(".sql") && !f.startsWith("."))
-    .map((f) => f.slice(0, -".sql".length))
-    .sort();
+  return datasetNamesOf(source.list("api"));
 }
 
 /**
@@ -186,7 +193,9 @@ export function modelSources(exists: ProjectSource["exists"], rel: string, view:
  */
 export async function readProjectFiles(source: ProjectSource, env?: Record<string, string | undefined>): Promise<ProjectRead> {
   const datasets = await readDatasetFiles(source, env);
-  const out: ProjectRead = { metrics: {}, dashboards: {}, datasets, data: [], problems: [] };
+  const out: ProjectRead = { metrics: Object.create(null), dashboards: Object.create(null), datasets, data: [], problems: [] };
+  // Called as a method, whatever the source is (a class's `exists` needs its `this`).
+  const exists = (file: string) => source.exists(file);
   for (const f of namesEnding(source, "models", ".metrics.yaml")) {
     const name = f.slice(0, -".metrics.yaml".length);
     const file = `models/${f}`;
@@ -195,7 +204,7 @@ export async function readProjectFiles(source: ProjectSource, env?: Record<strin
     try {
       read.spec = parseYaml(await source.read(file));
       read.view = defineMetricsView(read.spec, name, file);
-      const sources = modelSources(source.exists, file, read.view);
+      const sources = modelSources(exists, file, read.view);
       read.data = sources.data;
       read.problems.push(...sources.problems);
       for (const p of sources.data) if (!out.data.includes(p)) out.data.push(p);
@@ -212,7 +221,7 @@ export async function readProjectFiles(source: ProjectSource, env?: Record<strin
     try {
       read.spec = JSON.parse(await source.read(file));
       const d = defineDashboard(read.spec, name, file);
-      read.problems.push(...dashboardProblems(source.exists, file, d), ...datasetProblems(file, d, datasets));
+      read.problems.push(...dashboardProblems(exists, file, d), ...datasetProblems(file, d, datasets));
       read.dashboard = d;
     } catch (e) {
       read.problems.push(e instanceof DashboardError ? e.message : `${file}: ${(e as Error).message}`);

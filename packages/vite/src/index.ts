@@ -201,13 +201,11 @@ export async function readProject(dir: string, env?: Record<string, string | und
   const read = await readProjectFiles(folderSource(dir), env);
   if (read.problems.length) throw new Error(read.problems.join("\n"));
   const out: ProjectFiles = { dashboards: {}, metrics: {}, datasets: read.datasets.datasets, data: read.data, watched: [] };
-  for (const [name, m] of Object.entries(read.metrics)) {
-    out.watched.push(path.join(dir, m.file));
-    out.metrics[name] = { path: `/${m.file}`, spec: m.spec };
-  }
-  for (const [name, d] of Object.entries(read.dashboards)) {
-    out.watched.push(path.join(dir, d.file));
-    out.dashboards[name] = { path: `/${d.file}`, spec: d.spec };
+  for (const [name, m] of Object.entries(read.metrics)) out.metrics[name] = { path: `/${m.file}`, spec: m.spec };
+  for (const [name, d] of Object.entries(read.dashboards)) out.dashboards[name] = { path: `/${d.file}`, spec: d.spec };
+  // Every file read, in the order read (an object puts names like "10" first).
+  for (const files of [read.metrics, read.dashboards]) {
+    for (const f of Object.values(files).map((x) => x.file).sort()) out.watched.push(path.join(dir, f));
   }
   return out;
 }
