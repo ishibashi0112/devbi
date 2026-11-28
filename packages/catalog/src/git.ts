@@ -16,8 +16,11 @@ export class GitError extends Error {
   }
 }
 
-/** Run git in `repo` and return what it writes, as bytes. Throws GitError when it fails. */
-export function git(repo: string, args: readonly string[], input?: string | Buffer): Promise<Buffer> {
+/**
+ * Run git in `repo` and hand what it writes to `onData` as it comes. When `onData` returns false, git is stopped (it
+ * has written enough) and this resolves. Throws GitError when git fails.
+ */
+export function gitStream(repo: string, args: readonly string[], input: string | Buffer | undefined, onData: (chunk: Buffer) => boolean | void): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn("git", ["-C", repo, ...args], {
       stdio: ["pipe", "pipe", "pipe"],
@@ -25,22 +28,48 @@ export function git(repo: string, args: readonly string[], input?: string | Buff
       env: { ...process.env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
       windowsHide: true,
     });
-    const out: Buffer[] = [];
+    let settled = false;
+    const settle = (e?: unknown) => {
+      if (settled) return;
+      settled = true;
+      if (e === undefined) resolve();
+      else reject(e);
+    };
     const err: Buffer[] = [];
-    child.stdout.on("data", (b: Buffer) => out.push(b));
+    child.stdout.on("data", (b: Buffer) => {
+      if (settled) return;
+      let more: boolean | void;
+      try {
+        more = onData(b);
+      } catch (e) {
+        child.kill();
+        settle(e);
+        return;
+      }
+      if (more === false) {
+        child.kill();
+        settle();
+      }
+    });
     child.stderr.on("data", (b: Buffer) => err.push(b));
     child.on("error", (e) =>
-      reject((e as NodeJS.ErrnoException).code === "ENOENT" ? new GitError(args, "git が見つかりません（git を入れて、PATH に足してください）", null) : e),
+      settle((e as NodeJS.ErrnoException).code === "ENOENT" ? new GitError(args, "git が見つかりません（git を入れて、PATH に足してください）", null) : e),
     );
-    child.on("close", (code) => {
-      if (code === 0) resolve(Buffer.concat(out));
-      else reject(new GitError(args, Buffer.concat(err).toString("utf8"), code));
-    });
+    child.on("close", (code) => settle(code === 0 ? undefined : new GitError(args, Buffer.concat(err).toString("utf8"), code)));
     child.stdin.on("error", () => {
-      // git may stop reading before it has all of it (it failed): the close above reports why.
+      // git may stop reading before it has all of it (it failed, or it was stopped): the close above says why.
     });
     child.stdin.end(input);
   });
+}
+
+/** Run git in `repo` and return what it writes, as bytes. Throws GitError when it fails. */
+export async function git(repo: string, args: readonly string[], input?: string | Buffer): Promise<Buffer> {
+  const out: Buffer[] = [];
+  await gitStream(repo, args, input, (b) => {
+    out.push(b);
+  });
+  return Buffer.concat(out);
 }
 
 /**
@@ -93,6 +122,8 @@ export class GitTree {
    * Asking git about them fetches each one from the remote, so their sizes are not read.
    */
   readonly notHere = new Set<string>();
+  /** A partial clone: git fetches a file's content from the remote when it needs it (slow when it needs many). */
+  partial = false;
 
   private constructor(
     readonly repo: string,
@@ -114,6 +145,7 @@ export class GitTree {
     // A partial clone: a remote that is a promisor (it gives what is not here when asked), as git clone --filter sets.
     const promisor = (await gitTry(repo, ["config", "--get-regexp", "^remote\\..*\\.promisor$"])) ?? "";
     if (/ true$/im.test(promisor) || (await gitTry(repo, ["config", "--get", "extensions.partialClone"]))) {
+      tree.partial = true;
       // --missing=print lists what is not here without fetching it ("?<id>").
       const missing = new Set(
         (await gitText(repo, ["rev-list", "--objects", "--no-walk", "--missing=print", commit]))

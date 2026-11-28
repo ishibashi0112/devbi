@@ -18,6 +18,13 @@ export interface Catalog {
   excluded: string[];
   /** Where views.json is, as the admin console sees it (the config's `views`). */
   views?: string;
+  /** How much of the history there is. */
+  history: HistoryInfo;
+  /**
+   * The commits that changed the projects' files, newest first: main's first parents (one merge or squash each), at
+   * most `history.max` of them. The projects and dashboards point at these by their place in this list.
+   */
+  commits: CommitEntry[];
   /** Problems that are not of one project (the config's projects that are not there…). */
   problems: string[];
 }
@@ -63,6 +70,70 @@ export interface ProjectEntry {
   data: DataEntry[];
   /** Every problem of this project's files. Data files that are not committed are not problems (see `data`). */
   problems: string[];
+  /** The commits that changed its files (places in `commits`, newest first). */
+  history: number[];
+  /**
+   * Who changed it most in the year before the commit (by commits, among those in `commits`), at most 3: for when the
+   * config names no `owner`.
+   */
+  owners: { name: string; commits: number }[];
+  /** Dashboards that are no longer there, newest first. */
+  deleted: DeletedDashboard[];
+}
+
+export interface HistoryInfo {
+  /** `--max-commits`: 0 when the history was not read. */
+  max: number;
+  /** There are older commits than those in `commits`. */
+  truncated?: true;
+  /** A shallow clone: the history stops where the clone does (a problem: CI should clone with fetch-depth: 0). */
+  shallow?: true;
+  /** A partial clone (--filter=blob:none): files are fetched as git needs them, which is slow for renames. */
+  partial?: true;
+}
+
+export interface CommitEntry {
+  /** The full id. */
+  sha: string;
+  /** The committer date (ISO 8601, with its offset). */
+  date: string;
+  /** As .mailmap says. */
+  author: string;
+  /** With `--emails` only. */
+  email?: string;
+  /** Who committed it, when not the author (a merge on GitHub: GitHub). */
+  committer?: string;
+  committerEmail?: string;
+  subject: string;
+  /** The PR's (merge request's) number, from the subject or the body. */
+  pr?: number;
+  /** The projects' files it changed. */
+  files: CommitFile[];
+}
+
+export interface CommitFile {
+  /** The project it is in (the innermost one). */
+  project: string;
+  /** `A`, `M`, `D`, `R` (renamed), `C` (copied), `T`. */
+  status: string;
+  /** From the repository's root. */
+  path: string;
+  /** Where it was, for `R` and `C` (from the repository's root). */
+  from?: string;
+  /** The project it was in, when it moved from another one. */
+  fromProject?: string;
+}
+
+export interface DeletedDashboard {
+  name: string;
+  /** From the project, as it was. */
+  file: string;
+  /** The commit that deleted it (a place in `commits`). */
+  commit: number;
+  /** The commit before that one (its first parent), where the file still is. */
+  before?: string;
+  /** Where it went, when it was renamed to a file that is not one of this project's dashboards (from the repository's root). */
+  movedTo?: string;
 }
 
 export interface ConnectionEntry {
@@ -99,6 +170,18 @@ export interface DashboardEntry {
   /** Where it is in production (the config's `site`, `url`, `dashboards`). */
   open: Place[];
   problems: string[];
+  /**
+   * The commits that changed it: its own files (`own`: the dash.json, `dashboards/<name>/`, its custom tiles, under
+   * their old names too) or the files it reads (its metrics files, SQL and data files as they are now).
+   */
+  history: { commit: number; own: boolean }[];
+  /**
+   * Its names before, newest first: the commit that renamed (or moved) its dash.json, and the file as it was (from the
+   * repository's root). A new name is a new `#/<name>`: the old one no longer opens.
+   */
+  renamedFrom: { name: string; file: string; commit: number }[];
+  /** The commit that added it, when that is in `commits`. */
+  added?: number;
 }
 
 export interface TileEntry {
@@ -141,6 +224,8 @@ export interface MetricsEntry {
   /** The dashboards that read it. */
   usedBy: string[];
   problems: string[];
+  /** The last commit that changed it (a place in `commits`). */
+  lastCommit?: number;
 }
 
 export interface DatasetEntry {
@@ -170,6 +255,8 @@ export interface DatasetEntry {
   /** The file's text (not with `--no-sql`). */
   sql?: string;
   problems: string[];
+  /** The last commit that changed it (a place in `commits`). */
+  lastCommit?: number;
 }
 
 export interface DataEntry {
@@ -185,4 +272,6 @@ export interface DataEntry {
   symlink?: true;
   /** The metrics files that read it. */
   usedBy: string[];
+  /** The last commit that changed it (a place in `commits`): for a data file committed again and again, when it was updated. */
+  lastCommit?: number;
 }

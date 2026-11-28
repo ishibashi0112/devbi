@@ -186,8 +186,8 @@ describe("a project's contents", () => {
 
     expect(p.data).toEqual([
       { file: "data/generated.csv", committed: false, usedBy: ["sales"] },
-      { file: "data/lfs.xlsx", committed: true, size: LFS_POINTER.length, lfs: true, usedBy: [] },
-      { file: "data/売上.xlsx", committed: true, size: 4096, usedBy: ["sales"] },
+      { file: "data/lfs.xlsx", committed: true, size: LFS_POINTER.length, lfs: true, usedBy: [], lastCommit: 0 },
+      { file: "data/売上.xlsx", committed: true, size: 4096, usedBy: ["sales"], lastCommit: 0 },
     ]);
     expect(p.connections).toEqual([
       { variable: "DEVBI_DB", kind: "mssql", from: "reports/sales/.env", usedBy: ["broken", "orders", "regions"] },
@@ -262,8 +262,9 @@ describe("a project's contents", () => {
     const p = project(c, "reports/sales");
     // what the catalog reads is fetched; the data files are not (so their sizes are not known)
     expect(p.dashboards.map((d) => d.title)).toEqual(["壊れた", "売上"]);
-    expect(p.data.find((d) => d.file === "data/売上.xlsx")).toEqual({ file: "data/売上.xlsx", committed: true, usedBy: ["sales"] });
+    expect(p.data.find((d) => d.file === "data/売上.xlsx")).toEqual({ file: "data/売上.xlsx", committed: true, usedBy: ["sales"], lastCommit: 0 });
     expect(missing()).toBe(true);
+    expect(c.history).toEqual({ max: 5000, partial: true });
     // q/data is a link: the dev server would follow it, a commit does not
     expect(project(c, "q").data).toEqual([{ file: "data/x.csv", committed: false, symlink: true, usedBy: ["m"] }]);
     expect(project(c, "q").problems).toEqual([]);

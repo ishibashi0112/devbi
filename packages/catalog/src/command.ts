@@ -1,5 +1,5 @@
 // devbi-catalog [--repo <repository>] [--ref HEAD] [--branch main] [--remote origin] [--config devbi-catalog.yaml]
-//               [--out catalog] [--json] [--no-sql] [--strict]
+//               [--out catalog] [--json] [--no-sql] [--max-commits 5000] [--emails] [--strict]
 // The admin console of a repository's DevBI projects, read from one commit. For now it writes catalog.json (the page
 // that shows it comes next).
 import { mkdir, writeFile } from "node:fs/promises";
@@ -11,7 +11,8 @@ import { GitError } from "./git.js";
 
 const USAGE = [
   "使い方: devbi-catalog [--repo <リポジトリ>] [--ref HEAD] [--branch main] [--remote origin]",
-  "                      [--config devbi-catalog.yaml] [--out catalog] [--json] [--no-sql] [--strict]",
+  "                      [--config devbi-catalog.yaml] [--out catalog] [--json] [--no-sql]",
+  "                      [--max-commits 5000] [--emails] [--strict]",
   "  --repo     リポジトリ（作業フォルダのどこか、または bare リポジトリ）。既定はいまのフォルダ",
   "  --ref      読むコミット（ブランチの名前、コミットの番号）。既定は HEAD。コミットしたファイルだけを読みます",
   "  --branch   ブランチの名前（ブランチの今の中身へのリンクに使う）。既定は --ref、CI の環境変数、HEAD の順",
@@ -20,7 +21,9 @@ const USAGE = [
   "  --out      書き出すフォルダ（catalog.json を書きます）。既定は catalog",
   "  --json     catalog.json をファイルに書かず、そのまま出す",
   "  --no-sql   SQL のファイルの中身を入れない",
-  "  --strict   読めないファイルなどの問題があれば、終了コード 1",
+  "  --max-commits  変更の履歴に入れるコミットの数（プロジェクトのファイルを変えた、新しいほうから）。既定は 5000。0 で履歴なし",
+  "  --emails   変更の履歴に、メールアドレスも入れる（既定は名前だけ）",
+  "  --strict   読めないファイルや浅い clone などの問題があれば、終了コード 1",
 ].join("\n");
 
 export interface CommandIo {
@@ -52,6 +55,8 @@ export async function runCatalogCommand(args: string[], io: CommandIo): Promise<
         out: { type: "string", default: "catalog" },
         json: { type: "boolean", default: false },
         "no-sql": { type: "boolean", default: false },
+        "max-commits": { type: "string" },
+        emails: { type: "boolean", default: false },
         strict: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
@@ -64,6 +69,8 @@ export async function runCatalogCommand(args: string[], io: CommandIo): Promise<
   if (values.help) return fail();
   // A name git would read as one of its options (--upload-pack=…).
   if (values.remote?.startsWith("-")) return fail(`--remote にはリモートの名前を書いてください: ${values.remote}`);
+  const maxCommits = values["max-commits"];
+  if (maxCommits !== undefined && !/^\d+$/.test(maxCommits)) return fail(`--max-commits には 0 以上の整数を書いてください: ${maxCommits}`);
   const cwd = io.cwd ?? process.cwd();
   try {
     const catalog = await buildCatalog({
@@ -73,7 +80,10 @@ export async function runCatalogCommand(args: string[], io: CommandIo): Promise<
       ...(values.remote ? { remote: values.remote } : {}),
       ...(values.config ? { config: path.resolve(cwd, values.config) } : {}),
       sql: !values["no-sql"],
+      ...(maxCommits !== undefined ? { maxCommits: Number(maxCommits) } : {}),
+      emails: values.emails,
       ...(io.env ? { env: io.env } : {}),
+      warn: (message) => io.stderr(`${message}\n`),
     });
     const json = `${JSON.stringify(catalog, null, 2)}\n`;
     const count = problemCount(catalog);
@@ -85,7 +95,13 @@ export async function runCatalogCommand(args: string[], io: CommandIo): Promise<
       await writeFile(path.join(out, "catalog.json"), json);
       const dashboards = catalog.projects.reduce((n, p) => n + p.dashboards.length, 0);
       const at = `${catalog.repo.branch ?? catalog.repo.ref} の ${catalog.repo.commit.slice(0, 7)}`;
-      io.stdout(`${path.join(out, "catalog.json")}: プロジェクト ${catalog.projects.length}、ダッシュボード ${dashboards}、問題 ${count}（${at}）\n`);
+      const commits = `変更 ${catalog.commits.length}${catalog.history.truncated ? "（それより前は --max-commits で省きました）" : ""}`;
+      io.stdout(
+        `${path.join(out, "catalog.json")}: プロジェクト ${catalog.projects.length}、ダッシュボード ${dashboards}、${commits}、問題 ${count}（${at}）\n`,
+      );
+    }
+    if (catalog.history.partial) {
+      io.stderr("メモ: ファイルの中身を後から取りに行く clone（--filter=blob:none）なので、名前の変更を探すときに git がファイルを取りに行き、時間がかかることがあります\n");
     }
     for (const p of catalog.problems) io.stderr(`${p}\n`);
     for (const project of catalog.projects) for (const p of project.problems) io.stderr(`${project.path ? `${project.path}/` : ""}${p}\n`);
