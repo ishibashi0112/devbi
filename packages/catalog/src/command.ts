@@ -1,0 +1,100 @@
+// devbi-catalog [--repo <repository>] [--ref HEAD] [--branch main] [--remote origin] [--config devbi-catalog.yaml]
+//               [--out catalog] [--json] [--no-sql] [--strict]
+// The admin console of a repository's DevBI projects, read from one commit. For now it writes catalog.json (the page
+// that shows it comes next).
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { parseArgs } from "node:util";
+import { buildCatalog, problemCount } from "./catalog.js";
+import { ConfigError } from "./config.js";
+import { GitError } from "./git.js";
+
+const USAGE = [
+  "使い方: devbi-catalog [--repo <リポジトリ>] [--ref HEAD] [--branch main] [--remote origin]",
+  "                      [--config devbi-catalog.yaml] [--out catalog] [--json] [--no-sql] [--strict]",
+  "  --repo     リポジトリ（作業フォルダのどこか、または bare リポジトリ）。既定はいまのフォルダ",
+  "  --ref      読むコミット（ブランチの名前、コミットの番号）。既定は HEAD。コミットしたファイルだけを読みます",
+  "  --branch   ブランチの名前（ブランチの今の中身へのリンクに使う）。既定は --ref、CI の環境変数、HEAD の順",
+  "  --remote   リンクを作るリモート。既定は origin",
+  "  --config   設定ファイル。既定は、コミットの中の devbi-catalog.yaml（なくても動きます）",
+  "  --out      書き出すフォルダ（catalog.json を書きます）。既定は catalog",
+  "  --json     catalog.json をファイルに書かず、そのまま出す",
+  "  --no-sql   SQL のファイルの中身を入れない",
+  "  --strict   読めないファイルなどの問題があれば、終了コード 1",
+].join("\n");
+
+export interface CommandIo {
+  stdout: (text: string) => void;
+  stderr: (text: string) => void;
+  /** Where relative paths are from. Default: the current folder. */
+  cwd?: string;
+  /** The CI's variables (the branch's name). Default: process.env. */
+  env?: Record<string, string | undefined>;
+}
+
+/** Run devbi-catalog with these arguments. Returns the exit code: 0, 1 (--strict and problems), 2 (could not make it). */
+export async function runCatalogCommand(args: string[], io: CommandIo): Promise<number> {
+  const fail = (message?: string) => {
+    if (message) io.stderr(`${message}\n`);
+    io.stderr(`${USAGE}\n`);
+    return 2;
+  };
+  let values;
+  try {
+    ({ values } = parseArgs({
+      args,
+      options: {
+        repo: { type: "string", default: "." },
+        ref: { type: "string", default: "HEAD" },
+        branch: { type: "string" },
+        remote: { type: "string" },
+        config: { type: "string" },
+        out: { type: "string", default: "catalog" },
+        json: { type: "boolean", default: false },
+        "no-sql": { type: "boolean", default: false },
+        strict: { type: "boolean", default: false },
+        help: { type: "boolean", short: "h", default: false },
+      },
+      strict: true,
+      allowPositionals: false,
+    }));
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+  if (values.help) return fail();
+  // A name git would read as one of its options (--upload-pack=…).
+  if (values.remote?.startsWith("-")) return fail(`--remote にはリモートの名前を書いてください: ${values.remote}`);
+  const cwd = io.cwd ?? process.cwd();
+  try {
+    const catalog = await buildCatalog({
+      repo: path.resolve(cwd, values.repo),
+      ref: values.ref,
+      ...(values.branch ? { branch: values.branch } : {}),
+      ...(values.remote ? { remote: values.remote } : {}),
+      ...(values.config ? { config: path.resolve(cwd, values.config) } : {}),
+      sql: !values["no-sql"],
+      ...(io.env ? { env: io.env } : {}),
+    });
+    const json = `${JSON.stringify(catalog, null, 2)}\n`;
+    const count = problemCount(catalog);
+    if (values.json) {
+      io.stdout(json);
+    } else {
+      const out = path.resolve(cwd, values.out);
+      await mkdir(out, { recursive: true });
+      await writeFile(path.join(out, "catalog.json"), json);
+      const dashboards = catalog.projects.reduce((n, p) => n + p.dashboards.length, 0);
+      const at = `${catalog.repo.branch ?? catalog.repo.ref} の ${catalog.repo.commit.slice(0, 7)}`;
+      io.stdout(`${path.join(out, "catalog.json")}: プロジェクト ${catalog.projects.length}、ダッシュボード ${dashboards}、問題 ${count}（${at}）\n`);
+    }
+    for (const p of catalog.problems) io.stderr(`${p}\n`);
+    for (const project of catalog.projects) for (const p of project.problems) io.stderr(`${project.path ? `${project.path}/` : ""}${p}\n`);
+    return values.strict && count > 0 ? 1 : 0;
+  } catch (e) {
+    if (e instanceof GitError || e instanceof ConfigError) {
+      io.stderr(`${e.message}\n`);
+      return 2;
+    }
+    throw e;
+  }
+}

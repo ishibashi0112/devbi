@@ -19,6 +19,7 @@ DevBI のファイル形式と API の一覧です。v0 なので、1.0 まで�
 - [ASP.NET（C#）で API を出す](#aspnetcで-api-を出す)
 - [Next.js に置く](#nextjs-に置く)
 - [ほかのアプリの画面に埋め込む](#ほかのアプリの画面に埋め込む)
+- [管理画面（devbi-catalog）](#管理画面devbi-catalog)
 - [@devbi/react](#devbireact)
 - [devbi（コア）](#devbiコア)
 - [見た目の変更（CSS 変数）](#見た目の変更css-変数)
@@ -1930,6 +1931,107 @@ function DevbiDashboard({ name }: { name: string }) {
 }
 ```
 
+## 管理画面（devbi-catalog）
+
+管理者向けに、リポジトリの中の DevBI のプロジェクト（ダッシュボード、SQL、データのファイル、つながり）を 1 か所で見るためのものです。設計は [管理画面の設計書](design/admin-console.md)。**いまは中身（`catalog.json`）を作るところまで**で、画面（`index.html`）と変更の履歴（`git log`）はこれから足します。パッケージ `@devbi/catalog` も、画面ができてから npm に出します。このリポジトリでは `pnpm catalog`（パッケージをビルドしてから動かす）で試せます。
+
+```
+$ devbi-catalog --out catalog
+catalog/catalog.json: プロジェクト 4、ダッシュボード 9、問題 0（main の 04f4a9a）
+```
+
+- 作業フォルダではなく、**コミット（既定は `HEAD`）の中身**を git から読みます。コミットしていない変更、`.env.local`、`.gitignore` したファイルは入りません。作業フォルダのない bare リポジトリでも動きます（`--repo C:\git\reports.git --ref main`）。git が要ります
+- **`dashboards/` の直下に `*.dash.json` が 1 つ以上あるフォルダ**を、1 つのプロジェクトにします（`@devbi/vite` の `dir` と同じ場所。設定は要りません）。プロジェクトの中のプロジェクト（`examples/sales/e2e/rls`）は別のプロジェクトで、そのファイルは内側のものです。`node_modules/` の中は見ません
+- ファイルは、開発サーバーと `devbi-check` と同じ確かめに通します。読めないファイルがあっても止まらず、そのファイルの問題として入れます（`--strict` なら、終了コード 1）。git のコミットの中では、シンボリックリンクとサブモジュールの中身は読みません
+- 指標ファイルが読むデータのファイルで、コミットにないもの（ビルドのときに作るもの）は、問題ではなく「コミットにない」（`committed: false`）として入れます。Git LFS のファイル（コミットにあるのは小さな印だけ）は `lfs: true` です
+- 接続先は、コミットした `.env`（プロジェクトのフォルダ、なければいちばん近い `package.json` のフォルダ）から、変数の名前（`DEVBI_DB`、`DEVBI_DB_HR`）とデータベースの種類（URL の先頭）だけを読みます。URL の残り（サーバー、ユーザー、パスワード）は入れません。本物の接続先は `.env.local` にあることが多いので、種類は設定の `connections` にも書けます（設定が先）。SQL ファイルは、その種類の読み方（SQL Server の `[列]` など）で読みます
+- 行レベル制御は、ファイルから見たモード（`access/` フォルダ、`api/*.sql` の `:user.`・`-- roles:`・`-- access:`。[行レベルのモード](#行レベルのモード絞り忘れを止める)と同じ決め方）です。ホストの `requireUser` はファイルにないので入りません
+- リモートの URL は入れません（CI ではトークンが入っていることがあるため）。入れるのは、URL から見分けた種類と Web の場所（ユーザー名とパスワードを除いたもの）、リンクの形だけです
+
+| オプション | 中身 |
+| --- | --- |
+| `--repo <フォルダ>` | リポジトリ（作業フォルダのどこか、または bare リポジトリ）。既定はいまのフォルダ |
+| `--ref <ref>` | 読むコミット（ブランチの名前、`origin/main`、コミットの番号）。既定は `HEAD` |
+| `--branch <名前>` | ブランチの名前（ブランチの今の中身へのリンクと、画面の「main の 3f2a1c9」に使う）。なければ `--ref` がブランチならその名前、CI の環境変数（GitHub Actions の `GITHUB_REF`、Azure Pipelines の `BUILD_SOURCEBRANCH` が `refs/heads/…` のとき）、`HEAD` のブランチの順。CI はコミットを直に取り出す（detached HEAD）ので、git からはわからないことが多い |
+| `--remote <名前>` | リンクを作るリモート。既定は `origin`（なければリンクなし）。書いたリモートがなければエラー |
+| `--config <ファイル>` | 設定ファイル。既定は、コミットの中のルートの `devbi-catalog.yaml`（なくても動きます） |
+| `--out <フォルダ>` | 書き出すフォルダ。`catalog.json` を書きます（画面ができたら `index.html` も）。既定は `catalog` |
+| `--json` | ファイルに書かず、`catalog.json` の中身をそのまま出す |
+| `--no-sql` | SQL のファイルの中身（`datasets[].sql`）を入れない |
+| `--strict` | 問題（読めないファイル、設定に書いたのにないプロジェクトなど）があれば、終了コード 1。git や設定ファイルのエラーは、いつも 2 |
+
+### 設定ファイル（devbi-catalog.yaml）
+
+リポジトリのルートに置いてコミットします。なくても動きます（プロジェクトの名前はフォルダの名前、リンクはリモートから見分けたもの、本番へのリンクはなし）。JSON Schema は `@devbi/catalog/catalog.schema.json` です（`# yaml-language-server: $schema=…` で補完）。
+
+```yaml
+title: 社内レポートの管理画面
+exclude:
+  - packages/create-devbi/template
+links: auto             # auto（既定）/ none / { commit, file, folder, branchFile, branchFolder, pr }
+connections:
+  DEVBI_DB: mssql
+projects:
+  examples/sales:
+    title: 売上
+    owner: 営業企画 山田
+    site: https://reports.corp.local/sales/
+  reports/hr:
+    url:
+      本番: https://app.corp.local/Reports/Hr.aspx?d={dashboard}
+      検証: https://app-test.corp.local/Reports/Hr.aspx?d={dashboard}
+  examples/sales/e2e/rls:
+    dashboards:
+      my-sales: https://app.corp.local/my
+views: ../catalog-views/views.json
+```
+
+| キー | 中身 |
+| --- | --- |
+| `title` | 管理画面の見出し。既定は「DevBI 管理画面」 |
+| `exclude` | プロジェクトにしないフォルダ（雛形、テストの材料など）。そのフォルダと、その中のフォルダを外します。`*`（フォルダの名前の中）・`**`（いくつのフォルダでも）・`?` が使えます |
+| `links` | リモートへのリンクの形（下の表）。`none` でリンクを出しません。自分で書くときは `{sha}`（コミットの番号）・`{path}`（リポジトリのルートから見たファイルやフォルダ）・`{branch}`・`{pr}` を入れます。`commit` には `{sha}`、`file`・`folder` には `{sha}` と `{path}`、`branchFile`・`branchFolder` には `{branch}` と `{path}`、`pr` には `{pr}` が要ります。書かなかったリンクは出しません |
+| `connections.<変数>` | 接続先のデータベースの種類（`mssql`・`oracle`・`mysql`・`pg`・`sqlite`）。`.env` より先に使います |
+| `projects.<フォルダ>` | プロジェクトごとの設定。フォルダはリポジトリのルートから（ルートは `.`）。ないフォルダや `exclude` で外したフォルダを書くと、問題として出します |
+| `projects.<フォルダ>.title` / `owner` / `description` | 名前（既定はフォルダの名前）、担当、説明 |
+| `projects.<フォルダ>.site` | `dist/` をそのまま置いた場所。ダッシュボードは `<site>#/<名前>`。いくつもあれば `{ 本番: …, 検証: … }` |
+| `projects.<フォルダ>.url` | 埋め込んだ画面の URL。`{dashboard}` をダッシュボードの名前（`encodeURIComponent` したもの）に置き換えます。`{dashboard}` がなければエラー |
+| `projects.<フォルダ>.dashboards.<名前>` | ダッシュボードごとの本番の場所。書いたダッシュボードは、`site`・`url` ではなくこれを使います。ないダッシュボードを書くと、問題として出します |
+| `views` | 管理画面から見た `views.json` の場所（閲覧数。これから作ります） |
+
+URL を書くところ（`links`、`site`、`url`、`dashboards`、`views`）は、`https://`・`http://` で始まるものか、相対の場所だけです。ほかの形（`javascript:` など。空白や制御文字の入ったものも）は、設定を読むときにエラーにします。
+
+リモートの URL（`git remote get-url origin`）から、次のリンクを作ります。
+
+| リモート | 見分け方 | リンク |
+| --- | --- | --- |
+| GitHub | `github.com` | `/commit/{sha}`、`/blob/{sha}/{path}`、`/tree/{sha}/{path}`、`/pull/{pr}` |
+| Azure DevOps | `dev.azure.com`、`ssh.dev.azure.com`、`*.visualstudio.com`、パスに `/_git/` のある URL（社内に置く Azure DevOps Server） | `/commit/{sha}`、`?path=/{path}&version=GC{sha}`、`/pullrequest/{pr}` |
+| GitLab | `gitlab.com` | `/-/commit/{sha}`、`/-/blob/{sha}/{path}`、`/-/tree/{sha}/{path}`、`/-/merge_requests/{pr}` |
+| bare リポジトリ | フォルダ、ファイル共有、`file://`、`ssh://`（GitHub・GitLab でないもの） | なし |
+| そのほか | GitHub Enterprise Server、社内の GitLab、Gitea など | なし（`links` に書く） |
+
+ブランチの今の中身へのリンク（`branchFile`・`branchFolder`）は、`{sha}` の代わりに `{branch}` を入れたものです（Azure DevOps は `version=GB{branch}`）。`{path}` と `{branch}` は、`/` で区切った 1 つずつを URL の形にします（日本語のファイル名のため）。
+
+### catalog.json
+
+画面が読む形で、ほかの道具からも読めます。v0 なので、形が変わることがあります（変えたら `format` を上げます。いまは `1`）。
+
+| キー | 中身 |
+| --- | --- |
+| `title`・`generatedAt` | 見出しと、作った日時（UTC） |
+| `repo` | `ref`、`commit`（40 桁）、`date`（コミットの日時）、`branch`、`remote`（`name`・`kind`・`web`）、`links`（リンクの形。なければ `null`） |
+| `projects[]` | プロジェクトごと: `path`（ルートは `""`）、`title`・`owner`・`description`、`package`（いちばん近い `package.json` の `name` と、`devbi`・`@devbi/*` に書いた版）、`connections`（`variable`・`kind`・`from`・`usedBy`）、`rowLevel`（`on`・`why`）、`access`（`access/` のファイル）、`dashboards`・`metrics`・`datasets`・`data`、`problems` |
+| `projects[].dashboards[]` | `name`（画面の `#/<名前>`）、`file`、`title`、`description`、`tiles`（`id`・`type` か `component`・`title`・`x`・`y`・`w`・`h`・`metrics`・`measures`・`dimensions`・`time`・`dataset`・`lang`）、読む `metrics`・`datasets`（`values=` の SQL も）・`data`・`connections`、自作タイルの `components`、本番の場所 `open`（`label`・`url`）、`problems` |
+| `projects[].metrics[]` | `name`、`file`、`label`、`measures`・`dimensions`（名前）、`time`、`model` が読む `data`・`datasets`（`read_api`）・`urls`、`usedBy`（ダッシュボード）、`problems` |
+| `projects[].datasets[]` | `name`、`file`、`description`、`connection`（変数）、`snapshot`、`parameters`（`-- param:`）、`user`（`:user.` の属性）、`roles`、`access`、`key`、`values`（候補の一覧の SQL）、`usedBy`（どのダッシュボードも使っていなければ空。API からは読めます）、`valuesOf`、`sql`（中身）、`problems` |
+| `projects[].data[]` | `file`、`size`、`committed`、`lfs`、`symlink`、`usedBy`（指標ファイル） |
+| `excluded` | `exclude` で外したプロジェクトのフォルダ |
+| `views` | 設定の `views` |
+| `problems` | プロジェクトのものでない問題（設定に書いたのにないプロジェクトなど） |
+
+ファイルの場所（`file`、`data[].file`）はプロジェクトから、`path` と `package.file` と `connections[].from` はリポジトリのルートからです。リンクは `@devbi/catalog` の `linkTo(links, "file", { sha, path })` で作れます。
+
 ## @devbi/react
 
 | 名前 | 中身 |
@@ -2036,6 +2138,7 @@ DuckDB-wasm のエンジンはページに 1 つで、ダッシュボードを�
 | `pnpm try-xlsx <Excel> [--sheet 名前] [--name local_名前] [--force]` | 手元の Excel から下書きのダッシュボードを作る。ファイルは git に入らない |
 | `pnpm gen` | パッケージをビルドして、サンプルの `.devbi/`（補完と型）を作り直す。開発サーバーを動かしている間は自動 |
 | `pnpm example:check` | パッケージをビルドして、サンプルの指標とすべてのタイルのクエリをデータに流して確かめる（[devbi-check](#ファイルを確かめるdevbi-check)） |
+| `pnpm catalog [--out catalog]` | パッケージをビルドして、このリポジトリの管理画面の中身（`catalog/catalog.json`）を、`HEAD` のコミットから作る（[devbi-catalog](#管理画面devbi-catalog)）。`catalog/` は git に入らない |
 | `pnpm --filter devbi-example-sales inspect <ファイル>` | サンプルのフォルダで、データのファイルの列を見る（[devbi-inspect](#データの中を見るdevbi-inspect)） |
 | `pnpm test` | 単体テスト（指標 → SQL を DuckDB で実際に流す、xlsx、書式、API）。パッケージのソースを直接読むので、先にビルドしなくてよい。`DEVBI_TEST_PG`、`DEVBI_TEST_MSSQL`、`DEVBI_TEST_MYSQL`、`DEVBI_TEST_MARIADB`、`DEVBI_TEST_ORACLE` に URL を入れると、そのデータベースのテストも流す（表を作り直すので、テスト用のデータベースで） |
 | `pnpm e2e` | パッケージとサンプルをビルドして `devbi-serve` で開き、ブラウザで操作を確かめる。GUI エディタは、サンプルを `examples/sales/e2e-work/` に写して Vite の開発サーバー（ポート 5179）で確かめる（git に入らない） |

@@ -1,0 +1,185 @@
+// catalog.json: what the admin console shows, as data (design 4). The page reads it; so may other tools.
+import type { DatasetParameter, RowLevelMode } from "@devbi/server/project";
+import type { DatabaseKind } from "./config.js";
+import type { LinkTemplates, RemoteKind } from "./remote.js";
+
+/** The version of catalog.json's shape. */
+export const CATALOG_FORMAT = 1;
+
+export interface Catalog {
+  format: typeof CATALOG_FORMAT;
+  /** The admin console's heading (the config's `title`). */
+  title: string;
+  /** When it was made (ISO 8601, UTC). */
+  generatedAt: string;
+  repo: RepoInfo;
+  projects: ProjectEntry[];
+  /** Folders with dashboards that the config's `exclude` leaves out. */
+  excluded: string[];
+  /** Where views.json is, as the admin console sees it (the config's `views`). */
+  views?: string;
+  /** Problems that are not of one project (the config's projects that are not there…). */
+  problems: string[];
+}
+
+export interface RepoInfo {
+  /** The ref as given (`HEAD`, `main`, `origin/main`). */
+  ref: string;
+  /** The commit's full id. */
+  commit: string;
+  /** The commit's committer date (ISO 8601, with its offset). */
+  date: string;
+  /** The branch's name (`--branch`, the ref's, or the CI's), when known: for the links to a file as it is now. */
+  branch?: string;
+  /** The remote the links are to, by its kind and web page: never its URL as configured (it may hold a token). */
+  remote?: { name: string; kind: RemoteKind; web?: string };
+  /** How to link to commits, files, folders and PRs; null: no links (show `git show <sha>` instead). */
+  links: LinkTemplates | null;
+}
+
+/** A place in production: `本番`, `検証`, … */
+export interface Place {
+  label: string;
+  url: string;
+}
+
+export interface ProjectEntry {
+  /** The folder, from the repository's root ("" for the root). */
+  path: string;
+  title: string;
+  owner?: string;
+  description?: string;
+  /** The nearest package.json (the folder's, or a folder it is in), and the DevBI packages' versions it asks for. */
+  package?: { file: string; name?: string; devbi: Record<string, string> };
+  /** The connections its SQL uses and its .env names, with their kind of database (never the URL). */
+  connections: ConnectionEntry[];
+  /** Row-level mode as the files say it (the host's `requireUser` is not in the files). */
+  rowLevel: RowLevelMode;
+  /** The files in access/ (`access/user.sql`). */
+  access: string[];
+  dashboards: DashboardEntry[];
+  metrics: MetricsEntry[];
+  datasets: DatasetEntry[];
+  data: DataEntry[];
+  /** Every problem of this project's files. Data files that are not committed are not problems (see `data`). */
+  problems: string[];
+}
+
+export interface ConnectionEntry {
+  /** `DEVBI_DB`, `DEVBI_DB_HR`. */
+  variable: string;
+  kind?: DatabaseKind;
+  /** Where the kind is from: the config's `connections`, or the committed .env (the file, from the project). */
+  from?: "config" | string;
+  /** The datasets that use it. */
+  usedBy: string[];
+}
+
+export interface DashboardEntry {
+  /** The file's name: the page's `#/<name>`. */
+  name: string;
+  /** From the project: `dashboards/<name>.dash.json`. */
+  file: string;
+  title?: string;
+  description?: string;
+  tiles: TileEntry[];
+  /** The metrics files it reads (by name). */
+  metrics: string[];
+  /** The SQL files it reads: through its metrics (`read_api`), its tiles (`query.dataset`), and their lists of choices (`values=`). */
+  datasets: string[];
+  /** The data files it reads, through its metrics. */
+  data: string[];
+  /** The connections of its SQL. */
+  connections: string[];
+  /** Its custom tiles' files (from the project): what they read in their .tsx is not known here. */
+  components: string[];
+  /** Where it is in production (the config's `site`, `url`, `dashboards`). */
+  open: Place[];
+  problems: string[];
+}
+
+export interface TileEntry {
+  id: string;
+  /** A built-in type; undefined for a custom tile. */
+  type?: string;
+  /** A custom tile's file, from the project. */
+  component?: string;
+  title?: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** The metrics files it reads. */
+  metrics?: string[];
+  measures?: string[];
+  dimensions?: string[];
+  time?: string;
+  /** The SQL file whose rows it shows (`query.dataset`). */
+  dataset?: string;
+  /** Its query is Malloy or SQL (the metrics files it reads are those it names). */
+  lang?: "malloy" | "sql";
+}
+
+export interface MetricsEntry {
+  name: string;
+  file: string;
+  label?: string;
+  description?: string;
+  measures: string[];
+  dimensions: string[];
+  /** The time column. */
+  time?: string;
+  /** The data files its model reads (from the project), committed or not. */
+  data: string[];
+  /** The SQL files its model reads (`read_api('name')`). */
+  datasets: string[];
+  /** The URLs its model reads (`read_parquet('https://…')`). */
+  urls: string[];
+  /** The dashboards that read it. */
+  usedBy: string[];
+  problems: string[];
+}
+
+export interface DatasetEntry {
+  name: string;
+  /** From the project: `api/<name>.sql`. */
+  file: string;
+  /** The comment lines above the SELECT, without the `connection:`, `param:`… lines. */
+  description?: string;
+  /** The connection's variable (`DEVBI_DB`, `DEVBI_DB_HR`). */
+  connection: string;
+  /** The times of day its snapshot is made. */
+  snapshot?: string[];
+  parameters: DatasetParameter[];
+  /** The signed-in user's values it uses (`:user.region` → `region`). */
+  user?: string[];
+  /** `-- roles:`: only users with one of these may read it. */
+  roles?: string[];
+  /** `-- access: all`: every signed-in user gets every row, on purpose. */
+  access?: "all";
+  key?: string[];
+  /** The SQL files its parameters take their choices from (`values=`). */
+  values: string[];
+  /** The dashboards that read it (directly, or for a list of choices). None: it is read only by the API's callers. */
+  usedBy: string[];
+  /** The SQL files whose parameters take their choices from it. */
+  valuesOf: string[];
+  /** The file's text (not with `--no-sql`). */
+  sql?: string;
+  problems: string[];
+}
+
+export interface DataEntry {
+  /** From the project. */
+  file: string;
+  /** In bytes, as committed. */
+  size?: number;
+  /** false: a metrics file reads it but it is not in the commit (made as the site is built, or not committed). */
+  committed: boolean;
+  /** A Git LFS pointer: the commit has a small stand-in, not the file. */
+  lfs?: true;
+  /** A symbolic link (not followed in a commit). */
+  symlink?: true;
+  /** The metrics files that read it. */
+  usedBy: string[];
+}
