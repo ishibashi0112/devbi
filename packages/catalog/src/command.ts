@@ -1,25 +1,28 @@
 // devbi-catalog [--repo <repository>] [--ref HEAD] [--branch main] [--remote origin] [--config devbi-catalog.yaml]
-//               [--out catalog] [--json] [--no-sql] [--max-commits 5000] [--emails] [--strict]
-// The admin console of a repository's DevBI projects, read from one commit. For now it writes catalog.json (the page
-// that shows it comes next).
+//               [--out catalog] [--open] [--json] [--no-sql] [--max-commits 5000] [--emails] [--strict]
+// The admin console of a repository's DevBI projects, read from one commit: index.html (the page, with the data in it)
+// and catalog.json (the same data, for other tools).
+import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { buildCatalog, problemCount } from "./catalog.js";
 import { ConfigError } from "./config.js";
 import { GitError } from "./git.js";
+import { pageAssets, renderPage, type PageAssets } from "./page.js";
 
 const USAGE = [
   "使い方: devbi-catalog [--repo <リポジトリ>] [--ref HEAD] [--branch main] [--remote origin]",
-  "                      [--config devbi-catalog.yaml] [--out catalog] [--json] [--no-sql]",
+  "                      [--config devbi-catalog.yaml] [--out catalog] [--open] [--json] [--no-sql]",
   "                      [--max-commits 5000] [--emails] [--strict]",
   "  --repo     リポジトリ（作業フォルダのどこか、または bare リポジトリ）。既定はいまのフォルダ",
   "  --ref      読むコミット（ブランチの名前、コミットの番号）。既定は HEAD。コミットしたファイルだけを読みます",
   "  --branch   ブランチの名前（ブランチの今の中身へのリンクに使う）。既定は --ref、CI の環境変数、HEAD の順",
   "  --remote   リンクを作るリモート。既定は origin",
   "  --config   設定ファイル。既定は、コミットの中の devbi-catalog.yaml（なくても動きます）",
-  "  --out      書き出すフォルダ（catalog.json を書きます）。既定は catalog",
-  "  --json     catalog.json をファイルに書かず、そのまま出す",
+  "  --out      書き出すフォルダ（管理画面の index.html と、同じ中身の catalog.json を書きます）。既定は catalog",
+  "  --open     作った管理画面（index.html）をブラウザで開く",
+  "  --json     ファイルに書かず、catalog.json の中身をそのまま出す",
   "  --no-sql   SQL のファイルの中身を入れない",
   "  --max-commits  変更の履歴に入れるコミットの数（プロジェクトのファイルを変えた、新しいほうから）。既定は 5000。0 で履歴なし",
   "  --emails   変更の履歴に、メールアドレスも入れる（既定は名前だけ）",
@@ -33,6 +36,25 @@ export interface CommandIo {
   cwd?: string;
   /** The CI's variables (the branch's name). Default: process.env. */
   env?: Record<string, string | undefined>;
+  /** The page's script and stylesheet. Default: the built ones (dist/ui/). */
+  page?: () => Promise<PageAssets>;
+  /** Open a file in the browser (--open). Default: the system's way (open, xdg-open, explorer). */
+  open?: (file: string) => Promise<void>;
+}
+
+/** Open a file with the system's program for it. Rejects when that program cannot be started. */
+export function openFile(file: string): Promise<void> {
+  const [command, args]: [string, string[]] =
+    process.platform === "darwin" ? ["open", [file]] : process.platform === "win32" ? ["explorer.exe", [file]] : ["xdg-open", [file]];
+  return new Promise((resolve, reject) => {
+    // No shell: the path is one argument, whatever is in it.
+    const child = spawn(command, args, { stdio: "ignore", detached: true });
+    child.once("error", reject);
+    child.once("spawn", () => {
+      child.unref();
+      resolve();
+    });
+  });
 }
 
 /** Run devbi-catalog with these arguments. Returns the exit code: 0, 1 (--strict and problems), 2 (could not make it). */
@@ -54,6 +76,7 @@ export async function runCatalogCommand(args: string[], io: CommandIo): Promise<
         config: { type: "string" },
         out: { type: "string", default: "catalog" },
         json: { type: "boolean", default: false },
+        open: { type: "boolean", default: false },
         "no-sql": { type: "boolean", default: false },
         "max-commits": { type: "string" },
         emails: { type: "boolean", default: false },
@@ -67,6 +90,7 @@ export async function runCatalogCommand(args: string[], io: CommandIo): Promise<
     return fail((e as Error).message);
   }
   if (values.help) return fail();
+  if (values.json && values.open) return fail("--open と --json は一緒に使えません（--json はファイルを書きません）");
   // A name git would read as one of its options (--upload-pack=…).
   if (values.remote?.startsWith("-")) return fail(`--remote にはリモートの名前を書いてください: ${values.remote}`);
   const maxCommits = values["max-commits"];
@@ -90,15 +114,23 @@ export async function runCatalogCommand(args: string[], io: CommandIo): Promise<
     if (values.json) {
       io.stdout(json);
     } else {
+      const html = renderPage(catalog, await (io.page ?? pageAssets)());
       const out = path.resolve(cwd, values.out);
+      const page = path.join(out, "index.html");
       await mkdir(out, { recursive: true });
       await writeFile(path.join(out, "catalog.json"), json);
+      await writeFile(page, html);
       const dashboards = catalog.projects.reduce((n, p) => n + p.dashboards.length, 0);
       const at = `${catalog.repo.branch ?? catalog.repo.ref} の ${catalog.repo.commit.slice(0, 7)}`;
       const commits = `変更 ${catalog.commits.length}${catalog.history.truncated ? "（それより前は --max-commits で省きました）" : ""}`;
-      io.stdout(
-        `${path.join(out, "catalog.json")}: プロジェクト ${catalog.projects.length}、ダッシュボード ${dashboards}、${commits}、問題 ${count}（${at}）\n`,
-      );
+      io.stdout(`${page}: プロジェクト ${catalog.projects.length}、ダッシュボード ${dashboards}、${commits}、問題 ${count}（${at}）\n`);
+      if (values.open) {
+        try {
+          await (io.open ?? openFile)(page);
+        } catch {
+          io.stderr(`ブラウザで開けませんでした。${page} を開いてください\n`);
+        }
+      }
     }
     if (catalog.history.partial) {
       io.stderr("メモ: ファイルの中身を後から取りに行く clone（--filter=blob:none）なので、名前の変更を探すときに git がファイルを取りに行き、時間がかかることがあります\n");

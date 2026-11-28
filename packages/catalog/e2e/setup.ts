@@ -1,0 +1,93 @@
+// A repository with two projects and a history (a rename, a deletion, a commit whose subject is HTML), and the admin
+// console made from it with the built devbi-catalog. The page's path is in DEVBI_CATALOG_PAGE for the tests.
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const bin = fileURLToPath(new URL("../bin/devbi-catalog.js", import.meta.url));
+
+/** A commit's subject that would run if the page read it as HTML. */
+export const XSS = `売上の見出し <img src=x onerror="window.__xss=1"></script><script>window.__xss=2</script> (#7)`;
+
+export default function setup() {
+  const dir = mkdtempSync(path.join(tmpdir(), "devbi-catalog-e2e-"));
+  const env = {
+    ...process.env,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: path.join(dir, "no-gitconfig"),
+    GIT_AUTHOR_NAME: "山田 太郎",
+    GIT_AUTHOR_EMAIL: "yamada@example.com",
+    GIT_COMMITTER_NAME: "山田 太郎",
+    GIT_COMMITTER_EMAIL: "yamada@example.com",
+  };
+  const repo = path.join(dir, "repo");
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { env, encoding: "utf8" });
+  const write = (files: Record<string, string | null>) => {
+    for (const [file, text] of Object.entries(files)) {
+      const at = path.join(repo, file);
+      if (text === null) rmSync(at);
+      else {
+        mkdirSync(path.dirname(at), { recursive: true });
+        writeFileSync(at, text);
+      }
+    }
+  };
+  const commit = (message: string, date: string, author?: [string, string]) => {
+    git("add", "-A");
+    execFileSync("git", ["-C", repo, "commit", "-q", "-m", message], {
+      env: {
+        ...env,
+        GIT_AUTHOR_DATE: date,
+        GIT_COMMITTER_DATE: date,
+        ...(author ? { GIT_AUTHOR_NAME: author[0], GIT_AUTHOR_EMAIL: author[1] } : {}),
+      },
+    });
+  };
+  const dash = (title: string, tiles: unknown[]) => `${JSON.stringify({ title, tiles }, null, 2)}\n`;
+  mkdirSync(repo);
+  git("init", "-q", "-b", "main");
+  // The token must not reach the page.
+  git("remote", "add", "origin", "https://ci:secret-token@github.com/acme/reports.git");
+  write({
+    "devbi-catalog.yaml": [
+      "title: 管理画面 <b>テスト</b>",
+      "projects:",
+      "  reports/sales:",
+      "    title: 売上",
+      "    owner: 営業企画",
+      "    site: https://bi.example/sales/",
+    ].join("\n"),
+    "reports/sales/package.json": JSON.stringify({ name: "sales", dependencies: { devbi: "^0.1.1" } }),
+    "reports/sales/.env": "DEVBI_DB=postgres://app:db-password@db.example/sales\n",
+    "reports/sales/models/sales.metrics.yaml": [
+      "label: 売上",
+      "model: SELECT * FROM read_csv('data/sales.csv')",
+      "dimensions:",
+      "  region: { column: region, label: 地域 }",
+      "measures:",
+      "  amount: { sql: SUM(amount), label: 売上 }",
+    ].join("\n"),
+    "reports/sales/data/sales.csv": "region,amount\n東,1\n",
+    "reports/sales/api/orders.sql": "-- 受注の明細\n-- param: region text label=地域\nSELECT * FROM orders WHERE region = :region\n",
+    "reports/sales/dashboards/sales-db.dash.json": dash("売上 <i>ダッシュボード</i>", [
+      { id: "total", type: "kpi", title: "売上", x: 0, y: 0, w: 6, h: 2, query: { metrics: "sales", measures: ["amount"] } },
+      { id: "orders", type: "table", title: "明細", x: 6, y: 0, w: 6, h: 4, query: { dataset: "orders" } },
+    ]),
+    "reports/sales/dashboards/old.dash.json": dash("古い", []),
+    "reports/hr/package.json": JSON.stringify({ name: "hr", dependencies: { devbi: "^0.1.0" } }),
+    "reports/hr/dashboards/people.dash.json": dash("人", []),
+  });
+  commit("最初のコミット", "2026-11-01T10:00:00+09:00");
+  write({ "reports/sales/data/sales.csv": "region,amount\n東,2\n" });
+  commit(XSS, "2026-11-10T10:00:00+09:00", ["鈴木 花子", "suzuki@example.com"]);
+  git("mv", "reports/sales/dashboards/sales-db.dash.json", "reports/sales/dashboards/sales.dash.json");
+  write({ "reports/sales/dashboards/old.dash.json": null });
+  commit("sales-db を sales にして、old を消す (#9)", "2026-11-20T10:00:00+09:00");
+
+  const out = path.join(dir, "out");
+  execFileSync(process.execPath, [bin, "--repo", repo, "--out", out], { env, stdio: "pipe" });
+  process.env.DEVBI_CATALOG_PAGE = path.join(out, "index.html");
+  return () => rmSync(dir, { recursive: true, force: true });
+}

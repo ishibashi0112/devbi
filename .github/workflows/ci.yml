@@ -94,6 +94,8 @@ jobs:
       - run: pnpm --filter devbi-example-oss check
       - run: pnpm --filter devbi-example-sales exec playwright install --with-deps chromium
       - run: pnpm e2e
+      # The admin console's index.html (packages/catalog), opened from file:// (made from a repository e2e/setup.ts makes).
+      - run: pnpm --filter @devbi/catalog e2e
       # The same dashboards in a Next.js app (examples/nextjs): next build of the sales build above, then next start.
       - run: pnpm --filter devbi-example-nextjs e2e
       # Again on SQL Server: the driver (mssql) has to load inside Next.js's build of the route.

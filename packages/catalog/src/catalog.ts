@@ -388,6 +388,7 @@ async function projectEntry(ctx: ProjectContext): Promise<ProjectEntry> {
       file: r.file,
       ...(title ? { title } : {}),
       ...(description ? { description } : {}),
+      ...(d ? { columns: d.columns ?? 12 } : {}),
       tiles,
       metrics: usesMetrics,
       datasets: sql,

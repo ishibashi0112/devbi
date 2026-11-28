@@ -501,10 +501,19 @@ describe("the history of changes, as the files moved", () => {
 });
 
 describe("devbi-catalog and the history", () => {
+  const opened: string[] = [];
   const runCli = async (cwd: string, ...args: string[]) => {
     let stdout = "";
     let stderr = "";
-    const status = await runCatalogCommand(args, { cwd, env: {}, stdout: (t) => (stdout += t), stderr: (t) => (stderr += t) });
+    const status = await runCatalogCommand(args, {
+      cwd,
+      env: {},
+      stdout: (t) => (stdout += t),
+      stderr: (t) => (stderr += t),
+      // The page's own script is tested in e2e/ (it is built by vite): here, only that the page is written.
+      page: async () => ({ script: "/* page */", style: "/* style */" }),
+      open: async (file) => void opened.push(file),
+    });
     return { status, stdout, stderr };
   };
 

@@ -158,6 +158,8 @@ export interface DashboardEntry {
   file: string;
   title?: string;
   description?: string;
+  /** The grid's columns (dash.json's `columns`, else 12), when its dash.json could be read: the tiles' x and w are in these. */
+  columns?: number;
   tiles: TileEntry[];
   /** The metrics files it reads (by name). */
   metrics: string[];
