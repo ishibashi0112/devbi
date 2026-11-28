@@ -2038,7 +2038,7 @@ URL を書くところ（`links`、`site`、`url`、`dashboards`、`views`）は
 | `projects[].data[]` | `file`、`size`（ファイルを後から取りに行く clone で、まだ取ってきていないものは入りません）、`committed`、`lfs`、`symlink`（リンクか、リンクのフォルダの中）、`usedBy`（指標ファイル）、`lastCommit`（Excel をコミットして新しくしているなら、データを新しくした日） |
 | `excluded` | `exclude` で外したプロジェクトのフォルダ |
 | `views` | 設定の `views` |
-| `history` | 履歴の読み方: `max`（`--max-commits`。読まなければ `0`）、`truncated`（それより前のコミットもある）、`shallow`（浅い clone の端で止まった）、`partial`（ファイルを後から取りに行く clone）、`unavailable`（Git が古いか `git log` が失敗して、読めなかった。わけは `problems`） |
+| `history` | 履歴の読み方: `max`（`--max-commits`。`--max-commits 0` なら `0`）、`truncated`（それより前のコミットもある）、`shallow`（浅い clone の端で止まった）、`partial`（ファイルを後から取りに行く clone）、`unavailable`（Git が古いか `git log` が失敗して、読めなかった。わけは `problems`） |
 | `commits[]` | 変更の履歴（新しい順）: `sha`、`date`（committer の日時）、`author`、`email`（`--emails` のとき）、`committer`・`committerEmail`（書いた人と違うとき）、`subject`、`pr`、`files`（プロジェクトのファイルの変更: `project`・`status`（`A`・`M`・`D`・`R`・`T`）・`path`・`from`（名前の変更の前）・`fromProject`（ほかのプロジェクトから動かしたとき）） |
 | `problems` | プロジェクトのものでない問題（設定に書いたのにないプロジェクト、浅い clone、履歴を読めないなど） |
 

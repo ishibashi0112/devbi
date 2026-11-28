@@ -349,7 +349,7 @@ describe("the history of changes", () => {
     } finally {
       process.env.PATH = saved;
     }
-    expect(c.problems).toEqual(["変更の履歴を読めませんでした（git log が失敗しました）。履歴なしで作りました"]);
+    expect(c.problems).toEqual(["変更の履歴を読めませんでした（git が失敗しました）。履歴なしで作りました"]);
     expect([c.history, c.commits]).toEqual([{ max: 5000, unavailable: true }, []]);
     const p = project(c, "reports/sales");
     expect([p.history, p.owners, p.deleted, p.dashboards[0]!.history, p.metrics[0]!.lastCommit]).toEqual([[], [], [], [], undefined]);
@@ -393,9 +393,10 @@ describe("the history of changes, as git and the clone are", () => {
     const { dir } = history();
     const clone = tempDir();
     execFileSync("git", ["clone", "-q", "--depth", "4", `file://${dir}`, clone]);
-    // the data's and the metrics' commits, then the one where the clone stops: nothing is missing from two
+    // the data's and the metrics' commits, then the one where the clone stops: nothing is missing from two, and the
+    // repository has older ones
     const c = await buildCatalog({ repo: clone, env, maxCommits: 2 });
-    expect([c.history, c.commits.length, c.problems]).toEqual([{ max: 2 }, 2, []]);
+    expect([c.history, c.commits.length, c.problems]).toEqual([{ max: 2, truncated: true }, 2, []]);
   });
 
   it.skipIf(process.platform === "win32")("makes the catalog without history with a Git older than 2.31", async () => {

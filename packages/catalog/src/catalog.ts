@@ -627,7 +627,7 @@ async function historyOf(
     if (!(e instanceof GitError)) throw e;
     // Not git's own words in catalog.json: they may name the remote (a partial clone that could not fetch a file).
     options.warn?.(e.message);
-    problems.push("変更の履歴を読めませんでした（git log が失敗しました）。履歴なしで作りました");
+    problems.push("変更の履歴を読めませんでした（git が失敗しました）。履歴なしで作りました");
     for (const p of entries) {
       p.history = [];
       p.owners = [];
@@ -643,8 +643,9 @@ async function historyOf(
   }
   builder.finish();
   if (builder.truncated) history.truncated = true;
-  // A shallow clone whose history stops before max commits (read to its end, not to the repository's first commit).
-  if (boundary && !builder.truncated && !builder.sawRoot && builder.commits.length < max) {
+  // A shallow clone whose history stops before max commits (read to its end, not to the repository's first commit),
+  // or whose ends could not be read.
+  if (boundary && (!boundary.size || (!builder.truncated && !builder.sawRoot))) {
     history.shallow = true;
     problems.push(
       "変更の履歴が途中までです（浅い clone なので、clone より前のコミットがありません）。CI では fetch-depth: 0（GitHub Actions の actions/checkout）か fetchDepth: 0（Azure Pipelines）で clone してください",

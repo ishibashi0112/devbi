@@ -82,7 +82,7 @@ export interface ProjectEntry {
 }
 
 export interface HistoryInfo {
-  /** `--max-commits`: 0 when the history was not read. */
+  /** `--max-commits` (0: the history was not read, as asked). */
   max: number;
   /** There are older commits than those in `commits`. */
   truncated?: true;

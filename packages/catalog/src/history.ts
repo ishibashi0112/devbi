@@ -200,7 +200,7 @@ export async function hasDashboards(repo: string, commit: string, folder: string
 
 /**
  * For a shallow clone (its history stops somewhere), the commits where it stops: git has them without their parents,
- * so each looks as if it added every file. Undefined for a full clone.
+ * so each looks as if it added every file. Undefined for a full clone; empty when they cannot be read.
  */
 export async function shallowCommits(repo: string): Promise<Set<string> | undefined> {
   if ((await gitText(repo, ["rev-parse", "--is-shallow-repository"])) !== "true") return undefined;
@@ -351,7 +351,11 @@ export class HistoryBuilder {
 
   /** Read the next (older) commit. False: there are enough. */
   async add(c: LogCommit): Promise<boolean> {
-    if (this.stops.has(c.sha)) return false;
+    if (this.stops.has(c.sha)) {
+      // max commits, and older ones in the repository (not in the clone)
+      if (this.commits.length >= this.options.max) this.truncated = true;
+      return false;
+    }
     if (!c.parent) this.sawRoot = true;
     // A folder moved in this commit is the project's in this commit too (a dashboard deleted as it moved).
     await this.moves(c);
