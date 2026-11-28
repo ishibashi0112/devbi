@@ -146,6 +146,8 @@ select { font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 6px; b
 .repo a { color: var(--muted); overflow-wrap: anywhere; }
 .nav .cnt.bad { color: var(--down); }
 main > .asof { max-width: 1180px; margin-bottom: 12px; }
+/* The config's notice: as written (its line breaks too). */
+main > .notice { max-width: 1180px; margin-bottom: 18px; box-sizing: border-box; white-space: pre-line; overflow-wrap: anywhere; }
 h3 { font-size: 13.5px; margin: 18px 0 8px; }
 .small { font-size: 12px; }
 .nowrap { white-space: nowrap; }

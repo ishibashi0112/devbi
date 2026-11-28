@@ -8,6 +8,11 @@
       "type": "string",
       "minLength": 1
     },
+    "notice": {
+      "description": "管理画面のどの画面にも、見出しの上に出す文（見せる相手の注意など）",
+      "type": "string",
+      "minLength": 1
+    },
     "exclude": {
       "description": "プロジェクトにしないフォルダ（雛形、テストの材料など）。* と ** が使える",
       "type": "array",

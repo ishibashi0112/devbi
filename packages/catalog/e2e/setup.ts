@@ -53,13 +53,17 @@ export default function setup() {
   write({
     "devbi-catalog.yaml": [
       "title: 管理画面 <b>テスト</b>",
+      // Shown on every screen, as text.
+      "notice: <script>window.__notice=1</script>社内の人だけに見せてください",
       "projects:",
       "  reports/sales:",
       "    title: 売上",
       "    owner: 営業企画",
       "    site: https://bi.example/sales/",
     ].join("\n"),
-    "reports/sales/package.json": JSON.stringify({ name: "sales", dependencies: { devbi: "^0.1.1" } }),
+    "reports/sales/package.json": JSON.stringify({ name: "sales", scripts: { dev: "vite", build: "vite build" }, dependencies: { devbi: "^0.1.1" } }),
+    // 直すとき: read (not run) for the command and the URL.
+    "reports/sales/vite.config.ts": 'import devbi from "@devbi/vite";\nexport default { plugins: [devbi()], server: { port: 5300 } };\n',
     "reports/sales/.env": "DEVBI_DB=postgres://app:db-password@db.example/sales\n",
     "reports/sales/models/sales.metrics.yaml": [
       "label: 売上",
