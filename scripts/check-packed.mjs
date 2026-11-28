@@ -4,7 +4,8 @@
 //   2. create-devbi from its tarball makes a project, as `npm create devbi` would
 //   3. npm, and then pnpm, install the other tarballs into a copy of it (no links; pnpm's strict node_modules)
 //   4. the project's typecheck, devbi-check (DuckDB-wasm's Node build from the installed packages) and build
-//   5. its dev server with the GUI editor (Playwright, packages/create-devbi/e2e): the dashboard draws, and
+//   5. the admin console (@devbi/catalog) of the project committed to git: devbi-catalog writes its page
+//   6. its dev server with the GUI editor (Playwright, packages/create-devbi/e2e): the dashboard draws, and
 //      "コードにする" writes a tile out without a page reload.
 // Run `pnpm build` first (pnpm check:packed does). The projects are left in the folder it prints, for a look.
 import { execFileSync } from "node:child_process";
@@ -16,7 +17,7 @@ const repo = path.resolve(import.meta.dirname, "..");
 const out = process.env.DEVBI_PACKED_DIR ? path.resolve(process.env.DEVBI_PACKED_DIR) : mkdtempSync(path.join(tmpdir(), "devbi-packed-"));
 const tarballs = path.join(out, "tarballs");
 // (Again into the same DEVBI_PACKED_DIR: only what this made there goes.)
-for (const d of ["tarballs", "made", "app-npm", "app-pnpm"]) rmSync(path.join(out, d), { recursive: true, force: true });
+for (const d of ["tarballs", "made", "app-npm", "app-pnpm", "catalog-npm", "catalog-pnpm"]) rmSync(path.join(out, d), { recursive: true, force: true });
 mkdirSync(tarballs, { recursive: true });
 
 const run = (cmd, args, cwd, env = {}) => {
@@ -54,6 +55,8 @@ for (const manager of ["npm", "pnpm"]) {
   const project = readJson(file);
   const tarball = Object.fromEntries(Object.entries(packed).filter(([name]) => name !== "create-devbi").map(([n, t]) => [n, `file:${t}`]));
   for (const deps of [project.dependencies, project.devDependencies]) for (const name of Object.keys(deps)) if (tarball[name]) deps[name] = tarball[name];
+  // The admin console is not in a new project: added as a team would (npm i -D @devbi/catalog).
+  project.devDependencies["@devbi/catalog"] = tarball["@devbi/catalog"];
   if (manager === "npm") project.overrides = tarball;
   else project.pnpm = { overrides: tarball };
   writeJson(file, project);
@@ -97,7 +100,24 @@ for (const manager of ["npm", "pnpm"]) {
     throw new Error(`${manager}: the build has no Perspective WebAssembly for the explore tile`);
   }
 
-  // 5. The dev server, on the project without its self-written tile: then the tile "コードにする" writes is the first
+  // 5. The admin console: from a commit (it reads git, not the folder), with the dev server's steps from vite.config.ts.
+  const git = (...args) =>
+    run("git", args, app, { GIT_AUTHOR_NAME: "check-packed", GIT_AUTHOR_EMAIL: "check-packed@example.com", GIT_COMMITTER_NAME: "check-packed", GIT_COMMITTER_EMAIL: "check-packed@example.com" });
+  git("init", "-q", "-b", "main");
+  git("add", "-A");
+  git("-c", "commit.gpgsign=false", "commit", "-q", "-m", "最初のコミット");
+  const catalogOut = path.join(out, `catalog-${manager}`);
+  // (npm exec needs -- before the command's own options; pnpm exec would pass it on.)
+  run(manager, ["exec", "devbi-catalog", ...(manager === "npm" ? ["--"] : []), "--out", catalogOut], app);
+  const catalog = readJson(path.join(catalogOut, "catalog.json"));
+  const root = catalog.projects.find((p) => p.path === "");
+  if (!root?.dashboards.some((d) => d.name === "sales") || root.dev?.command !== `${manager} run dev` || catalog.problems.length) {
+    throw new Error(`${manager}: devbi-catalog: ${JSON.stringify({ projects: catalog.projects.map((p) => [p.path, p.dev, p.problems]), problems: catalog.problems })}`);
+  }
+  if (!readFileSync(path.join(catalogOut, "index.html"), "utf8").includes('<div id="root">')) throw new Error(`${manager}: devbi-catalog wrote no page`);
+  rmSync(path.join(app, ".git"), { recursive: true, force: true });
+
+  // 6. The dev server, on the project without its self-written tile: then the tile "コードにする" writes is the first
   // .tsx, and what it imports (devbi, @devbi/react) has to be bundled ahead already, or Vite reloads the page.
   const dash = path.join(app, "dashboards/sales.dash.json");
   const spec = readJson(dash);

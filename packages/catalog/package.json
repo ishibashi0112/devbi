@@ -1,7 +1,6 @@
 {
   "name": "@devbi/catalog",
   "version": "0.1.1",
-  "private": true,
   "description": "DevBI's admin console: what is in a repository's DevBI projects (dashboards, SQL, data, who changed what), read from a commit in git.",
   "license": "MIT",
   "type": "module",

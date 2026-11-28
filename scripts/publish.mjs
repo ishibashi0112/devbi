@@ -23,7 +23,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 
-const ORDER = ["devbi", "@devbi/server", "@devbi/react", "@devbi/vite", "@devbi/editor", "create-devbi"];
+const ORDER = ["devbi", "@devbi/server", "@devbi/react", "@devbi/vite", "@devbi/editor", "@devbi/catalog", "create-devbi"];
 const REGISTRY = "https://registry.npmjs.org/";
 const repo = path.resolve(import.meta.dirname, "..");
 const args = process.argv.slice(2);
@@ -124,6 +124,23 @@ for (const item of packages) if (!todo.includes(item)) console.log(`${item.pkg.n
 if (!todo.length) {
   console.log(`\nどのパッケージも ${version} が npm にあります。出すものはありません。`);
   process.exit(0);
+}
+// Carrying on after a stop is fine, but a version that went out before this commit was made is other code: the new
+// packages would use it from npm (a package added since the last release would get dependencies without what it needs).
+const madeAt = Date.parse(output("git", ["show", "-s", "--format=%cI", "HEAD"]).stdout.trim());
+const older = packages.filter((item) => {
+  if (todo.includes(item)) return false;
+  try {
+    const at = Date.parse(JSON.parse(npm(["view", item.pkg.name, "time", "--json"]).stdout)[version]);
+    return at < madeAt;
+  } catch {
+    return false;
+  }
+});
+if (older.length) {
+  notice(
+    `${older.map(({ pkg }) => pkg.name).join("、")} の ${version} は、このコミット（${commit}）より前に npm に出ています。このコミットのコードとは違うので、版を上げてから出します（node scripts/version.mjs <次の版>。docs/releasing.md）`,
+  );
 }
 
 let user = null;

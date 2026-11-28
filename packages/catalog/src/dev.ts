@@ -28,9 +28,13 @@ function relative(from: string, to: string): string {
   return [...a.slice(i).map(() => ".."), ...b.slice(i)].join("/") || ".";
 }
 
-/** A string literal's text ("…", '…' or `…` with no ${}), or undefined. */
-const STRING = /^(["'`])((?:(?!\1)[^\\$\n]|\\.)*)\1/;
-const stringAt = (text: string): string | undefined => STRING.exec(text)?.[2];
+/** A string literal at the start ("…", '…', or `…` with no ${…}): its text, or undefined (also for one with a \). */
+const STRING = /^(?:"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\$]|\\.|\$(?!\{))*)`)/;
+const stringAt = (text: string): string | undefined => {
+  const m = STRING.exec(text);
+  const value = m ? (m[1] ?? m[2] ?? m[3]) : undefined;
+  return value === undefined || value.includes("\\") ? undefined : value;
+};
 
 /** The text without its comments (strings kept as they are: "http://…" is not a comment). */
 function withoutComments(text: string): string {
@@ -59,32 +63,31 @@ function withoutComments(text: string): string {
   return out;
 }
 
-/** The text of the call's arguments that starts at `open` (the index of its `(`), up to its `)`. */
-function argumentsAt(text: string, open: number): string | undefined {
+/**
+ * What the object (text that starts with its `{`) sets `key` to: the text after `key:`, for its own key only (not one
+ * of an object inside it: `hmr: { port }` is not the server's port). `{ key }` (a variable of that name) is "", which is
+ * not something written out. Undefined when it does not set it.
+ */
+function ownValue(object: string, key: string): string | undefined {
+  if (!object.startsWith("{")) return undefined;
+  const at = new RegExp(`^${key}\\s*(?::\\s*|(?=[,}]))`);
   let depth = 0;
-  for (let i = open; i < text.length; i++) {
-    const ch = text[i]!;
+  for (let i = 0; i < object.length; i++) {
+    const ch = object[i]!;
     if (ch === '"' || ch === "'" || ch === "`") {
-      const m = STRING.exec(text.slice(i));
+      const m = STRING.exec(object.slice(i));
       if (m) i += m[0].length - 1;
       continue;
     }
     if (ch === "(" || ch === "{" || ch === "[") depth++;
     else if (ch === ")" || ch === "}" || ch === "]") {
-      depth--;
-      if (depth === 0) return text.slice(open + 1, i);
+      if (--depth === 0) return undefined;
+    } else if (depth === 1 && /[{,\s]/.test(object[i - 1]!)) {
+      const m = at.exec(object.slice(i));
+      if (m) return m[0].trimEnd().endsWith(":") ? object.slice(i + m[0].length) : "";
     }
   }
   return undefined;
-}
-
-/**
- * What `key:` is set to (the text after it), the first time it is written in `text`, or undefined. `{ key }` (set to a
- * variable of that name) is "" (not something written out).
- */
-function valueOf(text: string, key: string): string | undefined {
-  const m = new RegExp(`(?:^|[{,\\s])${key}\\s*(?::\\s*|(?=[,}]))`).exec(text);
-  return m ? (m[0].trimEnd().endsWith(":") ? text.slice(m.index + m[0].length) : "") : undefined;
 }
 
 /**
@@ -95,38 +98,34 @@ function valueOf(text: string, key: string): string | undefined {
 function rootOf(value: string, cwd: string, configFolder: string): string | undefined {
   const literal = stringAt(value);
   if (literal !== undefined) return joinPath(cwd, literal);
-  const here = /^(?:path\.)?(?:resolve|join)\(\s*(?:import\.meta\.dirname|__dirname)\s*(?:,\s*(["'])([^"']*)\1\s*)?\)/.exec(value);
+  const here = /^(?:path\.)?(?:resolve|join)\(\s*(?:import\.meta\.dirname|__dirname)\s*(?:,\s*(["'])([^"'\\]*)\1\s*)?\)/.exec(value);
   if (here) return joinPath(configFolder, here[2] ?? ".");
-  const url = /^fileURLToPath\(\s*new URL\(\s*(["'])([^"']*)\1\s*,\s*import\.meta\.url\s*\)\s*\)/.exec(value);
+  const url = /^fileURLToPath\(\s*new URL\(\s*(["'])([^"'\\]*)\1\s*,\s*import\.meta\.url\s*\)\s*\)/.exec(value);
   if (url) return joinPath(configFolder, url[2]!);
-  if (/^(?:import\.meta\.dirname|__dirname)\b/.test(value)) return configFolder;
+  if (/^(?:import\.meta\.dirname|__dirname)\s*[,}]/.test(value)) return configFolder;
   return undefined;
 }
 
-/** The config's own options: `defineConfig({ … })`, else what follows `export default`, else all of it. */
-function optionsOf(text: string): string {
-  const define = /\bdefineConfig\s*\(/.exec(text);
-  const args = define && argumentsAt(text, define.index + define[0].length - 1);
-  if (args !== undefined && args !== null) return args;
-  const exported = /\bexport\s+default\s+/.exec(text);
-  return exported ? text.slice(exported.index + exported[0].length) : text;
+/** The config's options object (from its `{`): `defineConfig({ … })` or `export default { … }`. */
+function optionsOf(text: string): string | undefined {
+  const define = /\bdefineConfig\s*\(\s*(?=\{)/.exec(text) ?? /\bexport\s+default\s+(?=\{)/.exec(text);
+  return define ? text.slice(define.index + define[0].length) : undefined;
 }
 
-/** The project folder the config's devbi() opens (from the repository's root), and its options without devbi()'s. */
+/** The project folder the config's devbi() opens (from the repository's root), and the config's options. */
 function projectOfConfig(text: string, file: string, cwd: string): { project: string; options: string } | undefined {
   const plugin = /import\s+(\w+)\s+from\s*["']@devbi\/vite["']/.exec(text)?.[1] ?? "devbi";
-  const call = new RegExp(`\\b${plugin}\\s*\\(`).exec(text);
-  if (!call) return undefined;
-  const args = argumentsAt(text, call.index + call[0].length - 1);
-  if (args === undefined) return undefined;
-  const dirValue = valueOf(args, "dir");
+  const call = new RegExp(`\\b${plugin}\\s*\\(\\s*`).exec(text);
+  const options = optionsOf(text);
+  if (!call || options === undefined) return undefined;
+  // devbi() (dir: the project's folder, "." when not given) or devbi({ … }); not devbi(options), a variable.
+  const args = text.slice(call.index + call[0].length);
+  const dirValue = args.startsWith(")") ? undefined : ownValue(args, "dir");
+  if (!args.startsWith(")") && !args.startsWith("{")) return undefined;
   const dir = dirValue === undefined ? "." : stringAt(dirValue);
-  if (dir === undefined) return undefined;
-  // Vite's options (devbi()'s own are not: they may have a key of the same name).
-  const options = optionsOf(text).replace(args, "");
-  const rootValue = valueOf(options, "root");
+  const rootValue = ownValue(options, "root");
   const root = rootValue === undefined ? cwd : rootOf(rootValue, cwd, folderOf(file));
-  const project = root === undefined ? undefined : joinPath(root, dir);
+  const project = root === undefined || dir === undefined ? undefined : joinPath(root, dir);
   return project === undefined ? undefined : { project, options };
 }
 
@@ -205,12 +204,14 @@ export async function devServerOf(tree: GitTree, project: string): Promise<DevSe
     const manager = managerOf(tree, cwd);
     const script = devScript(await scriptsOf(tree, cwd), rel);
     const command = script ? `${RUN[manager]} ${script[0]}` : `${EXEC[manager]}${rel ? ` --config ${rel}` : ""}`;
-    const server = valueOf(found.options, "server");
-    const port = Number((script && /--port(?:=|\s+)(\d+)/.exec(script[1])?.[1]) ?? (server && /^\{[^}]*?\bport\s*:\s*(\d{2,5})\b/.exec(server)?.[1]) ?? 5173);
-    const host = (server && /^\{[^}]*?\bhost\s*:\s*(["'])([\w.-]+)\1/.exec(server)?.[2]) ?? "localhost";
-    const baseValue = valueOf(found.options, "base");
+    const server = ownValue(found.options, "server");
+    const setting = (key: string) => (server === undefined ? undefined : ownValue(server, key));
+    const port = Number((script && /--port(?:=|\s+)(\d+)/.exec(script[1])?.[1]) ?? /^\d{2,5}\b/.exec(setting("port") ?? "")?.[0] ?? 5173);
+    const host = stringAt(setting("host") ?? "");
+    const https = setting("https") !== undefined && !/^false\b/.test(setting("https")!);
+    const baseValue = ownValue(found.options, "base");
     const base = (baseValue && stringAt(baseValue)) ?? "/";
-    const url = `http://${host === "0.0.0.0" ? "localhost" : host}:${port}${base.startsWith("/") ? base.replace(/\/?$/, "/") : "/"}`;
+    const url = `${https ? "https" : "http"}://${host === undefined || !/^[\w.-]+$/.test(host) || host === "0.0.0.0" ? "localhost" : host}:${port}${base.startsWith("/") ? base.replace(/\/?$/, "/") : "/"}`;
     return { folder: cwd, command, url, config: file };
   }
   return undefined;

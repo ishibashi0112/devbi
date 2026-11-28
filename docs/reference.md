@@ -1933,7 +1933,7 @@ function DevbiDashboard({ name }: { name: string }) {
 
 ## 管理画面（devbi-catalog）
 
-管理者向けに、リポジトリの中の DevBI のプロジェクト（ダッシュボード、SQL、データのファイル、つながり、だれが何を変えたか）を 1 か所で見るためのものです。設計は [管理画面の設計書](design/admin-console.md)。パッケージ `@devbi/catalog` は、まだ npm に出していません（次の変更で出します）。このリポジトリでは `pnpm catalog`（パッケージをビルドしてから動かす）で試せます。
+管理者向けに、リポジトリの中の DevBI のプロジェクト（ダッシュボード、SQL、データのファイル、つながり、だれが何を変えたか）を 1 か所で見るためのものです。設計は [管理画面の設計書](design/admin-console.md)。パッケージは `@devbi/catalog`（`npm i -D @devbi/catalog` で、コマンド `devbi-catalog`）。このリポジトリでは `pnpm catalog`（パッケージをビルドしてから動かす）で試せます。このリポジトリの管理画面は、ドキュメントのサイトの [/catalog/](https://ishibashi0112.github.io/devbi/catalog/) にあります（`.github/workflows/pages.yml` が毎日作ります。公開している OSS なので置いていますが、社内のリポジトリの管理画面は、社内の人だけが見られる場所に置きます）。
 
 ```
 $ devbi-catalog --out catalog --open
@@ -1953,6 +1953,7 @@ catalog/index.html: プロジェクト 4、ダッシュボード 9、変更 32�
 - 指標ファイルが読むデータのファイルで、コミットにないもの（ビルドのときに作るもの）は、問題ではなく「コミットにない」（`committed: false`）として入れます。Git LFS のファイル（コミットにあるのは小さな印だけ）は `lfs: true` です
 - 接続先は、コミットした `.env`（プロジェクトのフォルダ、なければいちばん近い `package.json` のフォルダ）から、変数の名前（`DEVBI_DB`、`DEVBI_DB_HR`）とデータベースの種類（URL の先頭）だけを読みます。URL の残り（サーバー、ユーザー、パスワード）は入れません。本物の接続先は `.env.local` にあることが多いので、種類は設定の `connections` にも書けます（設定が先）。SQL ファイルは、その種類の読み方（SQL Server の `[列]` など）で読みます
 - 行レベル制御は、ファイルから見たモード（`access/` フォルダ、`api/*.sql` の `:user.`・`-- roles:`・`-- access:`。[行レベルのモード](#行レベルのモード絞り忘れを止める)と同じ決め方）です。ホストの `requireUser` はファイルにないので入りません
+- **直すときの手順**（ダッシュボードの画面）は、Vite の設定（`vite.config.*` と `e2e/rls.vite.config.ts` のような `*.vite.config.*`）のうち、`devbi({ dir })` と `root` がそのプロジェクトのフォルダを指すものから出します。設定は動かさず、文字として読みます（リポジトリのコードは動かさないため）。分かるのは書いたままの値だけです: `dir` と `root` の文字列（`root` は `path.resolve(import.meta.dirname, "..")` と `fileURLToPath(new URL("..", import.meta.url))` も）、`server.host`・`server.port`、`base`。コマンドは、package.json のスクリプトのうち、その設定で Vite の開発サーバーを動かすもの（`dev` が先。`vite.config.*` なら `--config` なし、ほかの名前ならその `--config`。ポートはスクリプトの `--port` が先）、なければ `pnpm exec vite --config <設定>`（npm・pnpm・yarn・bun はロックファイルから）。`root` や `dir` が変数のときなど、分からなければ、ふつうの手順（`npm run dev` など）を出します
 - リモートの URL は入れません（CI ではトークンが入っていることがあるため）。入れるのは、URL から見分けた種類と Web の場所（ユーザー名とパスワードを除いたもの）、リンクの形だけです
 - **変更の履歴**は、`git log --first-parent` を 1 回読んで、プロジェクトとダッシュボードに振り分けます。1 行は main に入った単位です（マージ コミットなら PR 全体、squash なら 1 PR が 1 コミット。fast-forward で入れたものは、中のコミットが 1 行ずつ）。プロジェクトのファイルを変えたコミットだけを、新しいほうから `--max-commits`（既定 5,000）個まで入れます。Git 2.31 以上が要ります（古ければ、履歴なしで作って問題に出します）
   - 日時は committer の日時（GitHub や Azure DevOps の画面でマージしたなら、main に入った時刻）です。名前は `.mailmap` で直したもので、書いた人と入れた人が違えば両方です。メールアドレスは `--emails` のときだけ入れます。コミットの本文は PR の番号を探すためだけに読み、入れません
@@ -2007,6 +2008,7 @@ views: ../catalog-views/views.json
 | キー | 中身 |
 | --- | --- |
 | `title` | 管理画面の見出し。既定は「DevBI 管理画面」 |
+| `notice` | どの画面にも、見出しの上に出す文（「社内の人だけに見せてください」など）。改行もそのまま出します |
 | `exclude` | プロジェクトにしないフォルダ（雛形、テストの材料など）。そのフォルダと、その中のフォルダを外します。`*`（フォルダの名前の中）・`**`（いくつのフォルダでも）・`?` が使えます |
 | `links` | リモートへのリンクの形（下の表）。`none` でリンクを出しません。自分で書くときは `{sha}`（コミットの番号）・`{path}`（リポジトリのルートから見たファイルやフォルダ）・`{branch}`・`{pr}` を入れます。`commit` には `{sha}`、`file`・`folder` には `{sha}` と `{path}`、`branchFile`・`branchFolder` には `{branch}` と `{path}`、`pr` には `{pr}` が要ります。書かなかったリンクは出しません |
 | `connections.<変数>` | 接続先のデータベースの種類（`mssql`・`oracle`・`mysql`・`pg`・`sqlite`）。`.env` より先に使います |
@@ -2038,8 +2040,9 @@ URL を書くところ（`links`、`site`、`url`、`dashboards`、`views`）は
 | キー | 中身 |
 | --- | --- |
 | `title`・`generatedAt` | 見出しと、作った日時（UTC） |
+| `notice` | 設定の `notice`（書いたときだけ） |
 | `repo` | `ref`、`commit`（40 桁）、`date`（コミットの日時）、`branch`、`remote`（`name`・`kind`・`web`）、`links`（リンクの形。なければ `null`） |
-| `projects[]` | プロジェクトごと: `path`（ルートは `""`）、`title`・`owner`・`description`、`package`（いちばん近い `package.json` の `name` と、`devbi`・`@devbi/*` に書いた版）、`connections`（`variable`・`kind`・`from`・`usedBy`）、`rowLevel`（`on`・`why`）、`access`（`access/` のファイル）、`dashboards`・`metrics`・`datasets`・`data`、`problems`、`history`（ファイルを変えたコミット。`commits` の何番目か、新しい順）、`owners`（コミットの日時から 1 年の間によく変えた人、上から 3 人まで: `name`・`commits`。設定に `owner` がないときに出す）、`deleted`（消したダッシュボード: `name`・`file`・リポジトリのルートからの `path`・消した `commit`・その前のコミット `before`・ほかの場所へ動かしたなら `movedTo`）、`open`（設定の `site`: `label`・`url`） |
+| `projects[]` | プロジェクトごと: `path`（ルートは `""`）、`title`・`owner`・`description`、`package`（いちばん近い `package.json` の `name` と、`devbi`・`@devbi/*` に書いた版）、`connections`（`variable`・`kind`・`from`・`usedBy`）、`rowLevel`（`on`・`why`）、`access`（`access/` のファイル）、`dashboards`・`metrics`・`datasets`・`data`、`problems`、`history`（ファイルを変えたコミット。`commits` の何番目か、新しい順）、`owners`（コミットの日時から 1 年の間によく変えた人、上から 3 人まで: `name`・`commits`。設定に `owner` がないときに出す）、`deleted`（消したダッシュボード: `name`・`file`・リポジトリのルートからの `path`・消した `commit`・その前のコミット `before`・ほかの場所へ動かしたなら `movedTo`）、`open`（設定の `site`: `label`・`url`）、`dev`（「直すとき」の開発サーバー: 実行するフォルダ `folder`・`command`・開く `url`・それを読んだ Vite の設定 `config`。上の「直すときの手順」） |
 | `projects[].dashboards[]` | `name`（画面の `#/<名前>`）、`file`、`title`、`description`、`columns`（グリッドの列数。dash.json の `columns`、なければ 12。dash.json を読めたときだけ）、`tiles`（`id`・`type` か `component`・`title`・`x`・`y`・`w`・`h`・`metrics`・`measures`・`dimensions`・`time`・`dataset`・`lang`）、読む `metrics`・`datasets`・`data`・`connections`、自作タイルの `components`、本番の場所 `open`（`label`・`url`）、`problems`、`history`（`commit` と、自分のファイルの変更か `own`）、`renamedFrom`（前の名前: `name`・`file`・`commit`。新しい順）、`added`（足したコミット）。`datasets` は、指標ファイルの `read_api`、データセットのタイル、パラメーターの欄の候補（画面と同じく、dash.json の `params.<名前>.values`、なければ SQL の `values=`）の SQL。`metrics` は、タイルが読むもの（date-range は `options.metrics`、なければダッシュボードの指標ファイル）。自作タイルは、dash.json に書いた `query` の分だけ（`.tsx` の中の `query` は読みません） |
 | `projects[].metrics[]` | `name`、`file`、`label`、`description`、`measures`・`dimensions`（名前）、`time`、`model` が読む `data`・`datasets`（`read_api`）・`urls`（ユーザー名・パスワード・クエリ・`#…` を除いたもの。署名付きの URL の鍵を入れないため）、`usedBy`（ダッシュボード）、`problems`、`lastCommit`（最後に変えたコミット） |
 | `projects[].datasets[]` | `name`、`file`、`description`、`connection`（変数）、`snapshot`、`parameters`（`-- param:`）、`user`（`:user.` の属性）、`roles`、`access`、`key`、`values`（候補の一覧の SQL）、`usedBy`（どのダッシュボードも使っていなければ空。API からは読めます）、`valuesOf`、`sql`（中身）、`problems`、`lastCommit` |
@@ -2167,8 +2170,8 @@ DuckDB-wasm のエンジンはページに 1 つで、ダッシュボードを�
 | `pnpm --filter devbi-example-sales copy-db <URL>` | サンプルの 4 つの表を、SQL Server・Oracle・MySQL に写す（先に同じ名前の表を消す）。`DEVBI_DB` をその URL にすると、「DB から」のダッシュボードがそのデータベースから読む |
 | `pnpm typecheck` / `pnpm build` | 型チェック（サンプルは `.devbi/` を作ってから） / パッケージのビルド |
 | `pnpm check:packed` | （Mac・Linux）パッケージを npm に出す形（`pnpm pack`）に固め、`create-devbi` で作ったプロジェクトに npm と pnpm で入れて、型チェック・`check`・ビルド・開発サーバーと GUI エディタ（「コードにする」でページが読み込み直されないこと）を確かめる。作ったプロジェクトは一時フォルダに残る（場所が最後に出る）。`DEVBI_PACKED_DIR` で場所を決められる |
-| `node scripts/version.mjs <版>` | 公開する 6 つのパッケージの版をそろえて変える。公開のしかたは [releasing.md](releasing.md) |
-| `pnpm release [--dry-run] [--yes]` | 6 つのパッケージを、手元から npm に出す（[releasing.md](releasing.md)）。main と同じで変更がないこと・その CI が通っていること・版がそろっていること・npm のログイン・Organization `devbi` のメンバーであることを確かめ、ビルドしてパックし（git にないファイルが入っていたら止まる）、一覧を見せて `y` を待ってから `npm publish`（passkey で確認）。npm にもうある版は飛ばす。`--dry-run` はアップロードだけしない（ログイン不要）、`--yes` は `y` を待たない |
+| `node scripts/version.mjs <版>` | 公開する 7 つのパッケージの版をそろえて変える。公開のしかたは [releasing.md](releasing.md) |
+| `pnpm release [--dry-run] [--yes]` | 7 つのパッケージを、手元から npm に出す（[releasing.md](releasing.md)）。main と同じで変更がないこと・その CI が通っていること・版がそろっていること・npm のログイン・Organization `devbi` のメンバーであることを確かめ、ビルドしてパックし（git にないファイルが入っていたら止まる）、一覧を見せて `y` を待ってから `npm publish`（passkey で確認）。npm にもうある版は飛ばす（それがこのコミットより前に出たものなら、版を上げるように言って止まる）。`--dry-run` はアップロードだけしない（ログイン不要）、`--yes` は `y` を待たない |
 | `pnpm docs:dev` / `pnpm docs:build` | ドキュメントのサイト（README.md と docs/*.md、VitePress）を開発サーバーで開く（<http://localhost:5173/devbi/>） / `docs/.vitepress/dist/` にビルドする。ページ・ファイル・見出し（`#…`）へのリンクが切れていると、ビルドが止まる。公開は `.github/workflows/pages.yml` が、ライブデモ（`/demo/`）といっしょにする |
 | `dotnet test dotnet/DevBI.sln` | C# の見本のテスト（.NET 10 SDK）。SQL ファイルの読み方が TypeScript と同じか（`packages/server/test/fixtures/sqlserver-cases.json` と比べる）と、HTTP の答え方。`DEVBI_TEST_MSSQL` があれば SQL Server でも流す |
 | `dotnet run --project dotnet/samples/DevBI.Sample -- --urls http://127.0.0.1:4179` | サンプルのビルド（`dist/`）と API を ASP.NET Core で出す。接続は環境変数 `ConnectionStrings__DEVBI_DB` に ADO.NET の接続文字列で（先に `copy-db` で SQL Server に表を写す） |

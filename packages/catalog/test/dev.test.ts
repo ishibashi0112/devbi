@@ -50,6 +50,11 @@ describe("devServerOf (6.3 直すとき: the dev server, read from the Vite conf
       "app/bi/x.txt": "",
       "shorthand/vite.config.js": 'import devbi from "@devbi/vite";\nconst dir = "a";\nexport default { plugins: [devbi({ dir })] };',
       "shorthand/a/x.txt": "",
+      // devbi(options): a variable. And a nested root: (not Vite's) and hmr's port (not the server's).
+      "opts/vite.config.ts": 'import devbi from "@devbi/vite";\nexport default defineConfig({ plugins: [devbi(opts)] });',
+      "opts/x.txt": "",
+      "nested/vite.config.ts": 'import devbi from "@devbi/vite";\nexport default defineConfig({ build: { lib: { root: "x" } }, plugins: [devbi({ dir: "p" })], server: { hmr: { port: 1 }, port: 6000 } });',
+      "nested/p/x.txt": "",
       // root set to a variable (what it is would need running the config, as e2e/editor.vite.config.ts here).
       "vars/vite.config.ts": 'import devbi from "@devbi/vite";\nconst root = here("x");\nexport default defineConfig({ root, plugins: [devbi()] });',
     });
@@ -62,6 +67,8 @@ describe("devServerOf (6.3 直すとき: the dev server, read from the Vite conf
     expect(await devServerOf(tree, "shorthand/a")).toBeUndefined();
     expect(await devServerOf(tree, "shorthand")).toBeUndefined();
     expect(await devServerOf(tree, "vars")).toBeUndefined();
+    expect(await devServerOf(tree, "opts")).toBeUndefined();
+    expect(await devServerOf(tree, "nested/p")).toMatchObject({ folder: "nested", url: "http://localhost:6000/" });
     expect(await devServerOf(tree, "")).toBeUndefined();
   });
 
@@ -71,8 +78,12 @@ describe("devServerOf (6.3 直すとき: the dev server, read from the Vite conf
       "package.json": JSON.stringify({ scripts: { dev: "vite" } }),
       "e2e/bi.vite.config.ts": 'import devbi from "@devbi/vite";\nexport default { root: "e2e", plugins: [devbi({ dir: "work" })], server: { port: 5199 } };',
       "e2e/work/x.txt": "",
+      // https, and a string with $ and // in it before the call (not a template, not a comment).
+      "secure/vite.config.ts": 'import devbi from "@devbi/vite";\nconst note = "$5 // not a comment (";\nexport default { plugins: [devbi()], server: { https: {}, port: 8443 } };',
+      "secure/x.txt": "",
     });
     const tree = await GitTree.read(dir, run(dir, "rev-parse", "HEAD").trim());
     expect(await devServerOf(tree, "e2e/work")).toEqual({ folder: "", command: "yarn vite --config e2e/bi.vite.config.ts", url: "http://localhost:5199/", config: "e2e/bi.vite.config.ts" });
+    expect(await devServerOf(tree, "secure")).toEqual({ folder: "secure", command: "yarn vite", url: "https://localhost:8443/", config: "secure/vite.config.ts" });
   });
 });

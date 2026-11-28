@@ -1,6 +1,7 @@
 // The documentation site (https://ishibashi0112.github.io/devbi/). `pnpm docs:dev` to write, `pnpm docs:build` to build.
 // The pages are README.md and docs/*.md themselves (see repo.ts); this file only adds the navigation and the look.
-// .github/workflows/pages.yml publishes it with the live demo (examples/oss) under /demo/.
+// .github/workflows/pages.yml publishes it with the live demo (examples/oss) under /demo/ and this repository's admin
+// console under /catalog/.
 import { defineConfig } from "vitepress";
 import { checkLinks, githubSlug, notPages, pages, repoLinks, repoUrl, sections } from "./repo";
 
@@ -62,6 +63,8 @@ export default defineConfig({
           { text: "リポジトリと開発", link: "/repository" },
           { text: "動作チェックの手順", link: "/manual-check" },
           { text: "npm への公開", link: "/releasing" },
+          // Not a page of this site either (.github/workflows/pages.yml puts devbi-catalog's page there).
+          { text: "このリポジトリの管理画面", link: "/catalog/", target: "_self" },
         ],
       },
       // Not a page of this site: target keeps VitePress's router from looking for it.
