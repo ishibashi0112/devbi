@@ -27,6 +27,7 @@ import {
   type ProjectSource,
 } from "@devbi/server/project";
 import { ConfigError, excluded, isSafeUrl, parseConfig, type CatalogConfig, type DatabaseKind, type ProjectConfig } from "./config.js";
+import { devServerOf } from "./dev.js";
 import { GitError, GitTree, commitSource, gitText, gitTry, isFile, isSymlink, joinPath } from "./git.js";
 import { HistoryBuilder, MIN_GIT, gitVersion, hasDashboards, readLog, shallowCommits, tooOld } from "./history.js";
 import { parseRemote, remoteLinks } from "./remote.js";
@@ -364,6 +365,7 @@ async function projectEntry(ctx: ProjectContext): Promise<ProjectEntry> {
   for (const [name, k] of kinds) if (k.kind) env[name] = SCHEME_OF_KIND[k.kind];
 
   const read = await readProjectFiles(source, env);
+  const dev = await devServerOf(tree, folder);
   const metricsNames = Object.keys(read.metrics);
 
   const metrics: MetricsEntry[] = Object.entries(read.metrics).map(([name, m]) => {
@@ -466,6 +468,7 @@ async function projectEntry(ctx: ProjectContext): Promise<ProjectEntry> {
     owners: [],
     deleted: [],
     open: placesOf(pc?.site).filter((p) => isSafeUrl(p.url)),
+    ...(dev ? { dev } : {}),
   };
 }
 
@@ -594,6 +597,7 @@ export async function buildCatalog(options: CatalogOptions = {}): Promise<Catalo
   return {
     format: CATALOG_FORMAT,
     title: config.title ?? DEFAULT_TITLE,
+    ...(config.notice ? { notice: config.notice } : {}),
     generatedAt: (options.now ?? new Date()).toISOString(),
     repo: info,
     projects: entries,

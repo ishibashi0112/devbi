@@ -552,6 +552,22 @@ Next.js のアプリ（`examples/nextjs`）の「担当の売上」で、アプ�
 | 226 | 「ログアウト」を押し、「鈴木（近畿の担当）としてログイン」を押す。次にログアウトして田中、もう一度ログアウトして佐藤でログインする | 鈴木は ¥42,290,840 で近畿だけ（山田の行は残らない）。田中は ¥33,850,780 で中部だけ（`access/user.sql` にいない人。地域はアプリのセッションから）。佐藤はタイルに「API の orders を読めません（403）: 利用者 CORP\sato に属性 region がありません（api/orders.sql の :user.region）」 |
 | 227 | 別のターミナルで `curl -s http://127.0.0.1:3000/devbi-rls/api/schema`、次に `curl -s -b 'portal_session=yamada.AAAA' http://127.0.0.1:3000/devbi-rls/api/schema` | 2 つとも `{"error":"ログインしていません（ポータルの「担当の売上（ログイン）」からログインします）","access":1}`（サーバーが署名していない Cookie は、だれでもない）。61〜63 の「売上」と「日次集計」は、今までどおりログインなしで出る |
 
+### 管理画面（devbi-catalog）
+
+このリポジトリの DevBI のプロジェクトを、管理画面で見ます（[リファレンス](reference.md#管理画面devbi-catalog)）。管理画面は、作業フォルダではなくコミットした中身を読むので、変えたものを見るときはコミットしてから作り直します。
+
+| # | すること | 期待する結果 |
+| --- | --- | --- |
+| 228 | `pnpm catalog --open` | 最後に `catalog/index.html: プロジェクト 3、ダッシュボード 8、変更 …、問題 0（main の …）` と出て、ブラウザで管理画面が開く。上に、青い帯で「DevBI のリポジトリ（公開している OSS）の管理画面を、見本として…」の 2 行（`devbi-catalog.yaml` の `notice`）。左に「全体」「変更の履歴」と、プロジェクトの `examples/oss`・`examples/sales`・その下の `examples/sales/e2e/rls`（`packages/create-devbi/template` は `exclude` で出ない） |
+| 229 | 「全体」の数とプロジェクトの一覧 | プロジェクト 3、ダッシュボード 8、問題 0。一覧の名前は設定の `title`（「売上のサンプル」「担当別の売上（行レベル制御のテスト）」「ライブデモ（npm と GitHub の数）」）。「最近の変更」に、main に入った PR が新しい順に並び、`#43` のような番号は GitHub の PR へのリンク |
+| 230 | 左の「売上のサンプル」を押し、タブを順に押す | 「ダッシュボード」に `#/sales` など 6 つ、「指標ファイル」「SQL」（`api/*.sql` と、どのダッシュボードが使うか）「データのファイル」「行レベル制御」「変更の履歴」。タブを変えると URL の `tab=…` が変わり、ブラウザの「戻る」で前のタブに戻る |
+| 231 | 「ダッシュボード」のタブで `#/sales` を押す | タイルの並び（小さな図）、つながり（タイル → 指標ファイル → `data/sales.xlsx`）、タイルの一覧、変更の履歴。下の「直すとき」が「リポジトリの `examples/sales` で `pnpm run dev` を実行して、開発サーバーを開く」「`http://localhost:5173/#/sales` を開いて「編集」」で、「コマンドと URL は `examples/sales/vite.config.ts` と package.json から読みました」 |
+| 232 | `examples/sales/e2e/rls` の `#/my-sales` を開く | 「直すとき」が「`examples/sales` で `pnpm exec vite --config e2e/rls.vite.config.ts`」と「`http://127.0.0.1:5180/#/my-sales`」（`e2e/rls.vite.config.ts` の `root`・`dir`・`server.port` から） |
+| 233 | 左の「変更の履歴」で、プロジェクトに `examples/sales`、人に自分の名前、期間に「90 日」を選ぶ | 選ぶたびに一覧が絞られ、URL の `#/history?project=…&author=…&days=90` が変わる。その URL を別のタブに貼っても同じ絞り方で開く |
+| 234 | 「ライブデモ（npm と GitHub の数）」の見出しの「本番で開く」と、`#/oss` の行の「本番」 | <https://ishibashi0112.github.io/devbi/demo/> と、その `#/oss` が新しいタブで開く（設定の `site`） |
+| 235 | `catalog/index.html` をテキストエディタで開き、`DEVBI_DB` と `sqlite:db` を探す | `DEVBI_DB` は変数の名前とデータベースの種類（`sqlite`）だけで、`.env` の URL（`sqlite:db/sales.sqlite`）は入っていない |
+| 236 | 公開したサイト <https://ishibashi0112.github.io/devbi/> の上の「開発」→「このリポジトリの管理画面」 | <https://ishibashi0112.github.io/devbi/catalog/> で、228 と同じ管理画面が開く（`.github/workflows/pages.yml` が毎朝と main に入るたびに作る）。`pnpm docs:dev` では 404 |
+
 ## 4. 自分の Excel で試す
 
 会社の Excel でも試せます。**ファイルは PC の外に出ません**（ブラウザはこの PC の開発サーバーから読むだけで、作ったファイルは git にも入りません）。

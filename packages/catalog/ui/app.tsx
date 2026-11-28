@@ -98,6 +98,11 @@ export function App({ catalog: c }: { catalog: Catalog }) {
           <div className="asof">
             <span className="mono">{at}</span> の時点（{formatDateTime(c.repo.date)}）・作ったのは {formatDateTime(c.generatedAt)}
           </div>
+          {c.notice ? (
+            <div className="callout info notice" role="note">
+              {c.notice}
+            </div>
+          ) : null}
           {route.page === "overview" ? <Overview /> : null}
           {route.page === "project" ? <Project key={route.path} path={route.path} {...(route.tab ? { tab: route.tab } : {})} /> : null}
           {route.page === "dashboard" ? <Dashboard key={`${route.project}\u0000${route.name}`} project={route.project} name={route.name} /> : null}

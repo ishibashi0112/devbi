@@ -376,6 +376,7 @@ describe("a project's contents", () => {
     });
     const config = defineConfig({
       title: "社内レポート",
+      notice: "社内の人だけに見せてください。\n直すときは、各プロジェクトの担当へ。",
       views: "../catalog-views/views.json",
       projects: {
         "./p/": {
@@ -391,6 +392,7 @@ describe("a project's contents", () => {
     });
     const c = await buildCatalog({ repo: dir, env, config });
     expect(c.title).toBe("社内レポート");
+    expect(c.notice).toBe("社内の人だけに見せてください。\n直すときは、各プロジェクトの担当へ。");
     expect(c.views).toBe("../catalog-views/views.json");
     const p = project(c, "p");
     expect([p.title, p.owner]).toEqual(["売上のプロジェクト", "営業企画"]);
@@ -446,6 +448,9 @@ describe("the repository's own projects", () => {
     expect(oss.data.length).toBeGreaterThan(0);
     expect(oss.data.every((d) => !d.committed)).toBe(true);
     expect(project(c, "examples/sales/e2e/rls").rowLevel.on).toBe(true);
+    // 直すとき: from the Vite configs (test/dev.test.ts)
+    expect([sales.dev?.command, project(c, "examples/sales/e2e/rls").dev?.command]).toEqual(["pnpm run dev", "pnpm exec vite --config e2e/rls.vite.config.ts"]);
+    expect(c.notice).toBeUndefined();
     // the tree the catalog reads is the commit's
     const tree = await GitTree.read(root, c.repo.commit);
     const source = commitSource(tree, "examples/sales");

@@ -10,6 +10,8 @@ export interface Catalog {
   format: typeof CATALOG_FORMAT;
   /** The admin console's heading (the config's `title`). */
   title: string;
+  /** Shown above every screen's heading (the config's `notice`): who may see it, and so on. */
+  notice?: string;
   /** When it was made (ISO 8601, UTC). */
   generatedAt: string;
   repo: RepoInfo;
@@ -81,6 +83,20 @@ export interface ProjectEntry {
   deleted: DeletedDashboard[];
   /** Where its built site is in production (the config's `site`): the list of its dashboards. */
   open: Place[];
+  /** How to open it on the dev server to change it, as its Vite config says (read as text, never run). */
+  dev?: DevServerEntry;
+}
+
+/** Where to start Vite's dev server for a project, and where it opens (design 6.3 直すとき). */
+export interface DevServerEntry {
+  /** Where to run `command`, from the repository's root ("" for the root). */
+  folder: string;
+  /** `pnpm run dev`, `npx vite --config e2e/rls.vite.config.ts`. */
+  command: string;
+  /** `http://localhost:5173/`: the dashboards are at `<url>#/<name>`. */
+  url: string;
+  /** The Vite config that says it (`examples/sales/vite.config.ts`). */
+  config: string;
 }
 
 export interface HistoryInfo {

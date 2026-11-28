@@ -29,6 +29,8 @@ test("全体: the numbers, the projects and the latest changes, with repository 
   await page.goto(url());
   await expect(page.locator("h1")).toHaveText("管理画面 <b>テスト</b>");
   await expect(page).toHaveTitle("管理画面 <b>テスト</b>");
+  await expect(page.locator("main > .notice")).toHaveText("<script>window.__notice=1</script>社内の人だけに見せてください");
+  expect(await page.evaluate(() => (window as { __notice?: number }).__notice)).toBeUndefined();
   await expect(page.locator(".stat").filter({ hasText: "プロジェクト" }).locator(".v")).toHaveText("2");
   await expect(page.locator(".stat").filter({ hasText: "問題" }).locator(".v")).toHaveText("0");
   const projects = page.locator("section", { has: page.locator("h2#projects") });
@@ -109,6 +111,11 @@ test("ダッシュボード: its tiles, what it reads, its old name, and its his
   await expect(sha).toHaveAttribute("target", "_blank");
   await expect(sha).toHaveAttribute("rel", "noopener noreferrer");
   await expect(history.getByRole("link", { name: "#9" })).toHaveAttribute("href", "https://github.com/acme/reports/pull/9");
+  // 直すとき: the command and the URL from reports/sales/vite.config.ts and package.json.
+  const edit = page.locator("section", { has: page.locator("h2#edit") });
+  await expect(edit.locator(".steps")).toContainText("reports/sales で npm run dev を実行して");
+  await expect(edit.locator(".steps")).toContainText("http://localhost:5300/#/sales を開いて「編集」");
+  await expect(edit).toContainText("reports/sales/vite.config.ts");
 
   await noOverflow(page);
 
@@ -126,6 +133,9 @@ test("ダッシュボード: its tiles, what it reads, its old name, and its his
   await expect(moved.locator(".commit", { hasText: "team を売上へ動かす" })).toContainText("ダッシュボード team を reports/hr から reports/sales に動かしました");
   await page.goto(url("#/dashboard?project=reports%2Fhr&name=team"));
   await expect(page.getByRole("link", { name: "#/team" })).toHaveAttribute("href", "#/dashboard?project=reports%2Fsales&name=team");
+  // A project with no Vite config that says it: the usual steps.
+  await page.goto(url("#/dashboard?project=reports%2Fhr&name=people"));
+  await expect(page.locator("section", { has: page.locator("h2#edit") }).locator(".steps")).toContainText("reports/hr で、プロジェクトの開発サーバーを開く（npm run dev など）");
   await noOverflow(page);
   expect(errors).toEqual([]);
 });

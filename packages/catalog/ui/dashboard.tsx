@@ -434,15 +434,35 @@ export function Dashboard({ project, name }: { project: string; name: string }) 
         <section className="card" aria-labelledby="edit">
           <h2 id="edit">直すとき</h2>
           <p className="note">管理画面は見るだけです。手元の GUI エディタで直して、コミットします。</p>
-          <ol className="steps">
-            <li>
-              リポジトリの <span className="chip">{placeOf(p.path)}</span> で、プロジェクトの開発サーバーを開く（<span className="chip">npm run dev</span> など）
-            </li>
-            <li>
-              <span className="mono">#/{d.name}</span> を開いて「編集」
-            </li>
-            <li>保存したら、git で差分を見てコミット（PR にする）</li>
-          </ol>
+          {p.dev ? (
+            <>
+              <ol className="steps">
+                <li>
+                  リポジトリの <span className="chip">{placeOf(p.dev.folder)}</span> で <span className="chip">{p.dev.command}</span> を実行して、開発サーバーを開く
+                </li>
+                <li>
+                  <span className="mono">
+                    {p.dev.url}#/{d.name}
+                  </span>{" "}
+                  を開いて「編集」
+                </li>
+                <li>保存したら、git で差分を見てコミット（PR にする）</li>
+              </ol>
+              <p className="note">
+                コマンドと URL は <span className="chip">{p.dev.config}</span> と package.json から読みました（設定は動かしていません）。違うときは、設定のほうに合わせてください。
+              </p>
+            </>
+          ) : (
+            <ol className="steps">
+              <li>
+                リポジトリの <span className="chip">{placeOf(p.path)}</span> で、プロジェクトの開発サーバーを開く（<span className="chip">npm run dev</span> など）
+              </li>
+              <li>
+                <span className="mono">#/{d.name}</span> を開いて「編集」
+              </li>
+              <li>保存したら、git で差分を見てコミット（PR にする）</li>
+            </ol>
+          )}
         </section>
       </div>
     </div>

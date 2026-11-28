@@ -38,6 +38,7 @@ const projectSchema = z.strictObject({
 
 export const configSchema = z.strictObject({
   title: z.string().min(1).optional().describe("管理画面の見出し。既定は「DevBI 管理画面」"),
+  notice: z.string().min(1).optional().describe("管理画面のどの画面にも、見出しの上に出す文（見せる相手の注意など）"),
   exclude: z.array(z.string().min(1)).optional().describe("プロジェクトにしないフォルダ（雛形、テストの材料など）。* と ** が使える"),
   links: linksSchema.optional().describe("リモートへのリンクの形: auto（既定。リモートの URL から）、none、または { commit, file, folder, branchFile, branchFolder, pr }"),
   connections: z
@@ -54,6 +55,7 @@ export type ProjectConfig = z.infer<typeof projectSchema>;
 
 export interface CatalogConfig {
   title?: string;
+  notice?: string;
   exclude: string[];
   /** undefined: auto (from the remote). null: none. */
   links?: LinkTemplates | null;
@@ -103,6 +105,7 @@ export function defineConfig(data: unknown, file = "devbi-catalog.yaml"): Catalo
   if (issues.length) throw new ConfigError(file, issues);
   return {
     ...(c.title ? { title: c.title } : {}),
+    ...(c.notice ? { notice: c.notice } : {}),
     exclude: c.exclude ?? [],
     ...(c.links === undefined || c.links === "auto" ? {} : { links: c.links === "none" ? null : c.links }),
     connections: c.connections ?? {},

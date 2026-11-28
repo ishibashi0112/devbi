@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=packages/catalog/catalog.schema.json
+# The admin console of this repository (pnpm catalog; docs/reference.md「管理画面」). .github/workflows/pages.yml
+# puts it on the documentation site at /catalog/ every day.
+title: DevBI の管理画面（このリポジトリ）
+notice: |-
+  DevBI のリポジトリ（公開している OSS）の管理画面を、見本としてドキュメントのサイトに置いています。
+  社内のリポジトリの管理画面は、社内の人だけが見られる場所に置いてください（docs/design/admin-console.md 12.1）。
+exclude:
+  # The project create-devbi copies: not a project of its own.
+  - packages/create-devbi/template
+projects:
+  examples/sales:
+    title: 売上のサンプル
+  examples/sales/e2e/rls:
+    title: 担当別の売上（行レベル制御のテスト）
+  examples/oss:
+    title: ライブデモ（npm と GitHub の数）
+    site: https://ishibashi0112.github.io/devbi/demo/

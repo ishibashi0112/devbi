@@ -172,8 +172,9 @@ export function checkLinks(site: SiteConfig) {
     let target = page;
     if (!href.startsWith("#")) {
       const p = rawPath.slice(base.length);
-      // Files next to the pages (assets/, the live demo under demo/ that the Pages workflow adds, …).
-      if (/^(assets|demo)(\/|$)/.test(p) || /\.(?!html$)[a-z0-9]+$/i.test(p)) continue;
+      // Files next to the pages (assets/; the live demo under demo/ and the admin console under catalog/ that the Pages
+      // workflow adds; …).
+      if (/^(assets|demo|catalog)(\/|$)/.test(p) || /\.(?!html$)[a-z0-9]+$/i.test(p)) continue;
       target = p.replace(/\.html$/, "").replace(/(^|\/)$/, "$1index");
       if (!ids.has(target)) {
         note(`${decode(href, decodeURI)}（ページがない）`, page);

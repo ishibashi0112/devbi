@@ -1,8 +1,10 @@
 name: Pages
 
 # GitHub Pages (https://ishibashi0112.github.io/devbi/): the documentation site (README.md and docs/*.md through
-# VitePress, docs/.vitepress/) at the top, and the live demo (examples/oss) under /demo/. Pages takes one site per
-# repository, so both are built here and published together.
+# VitePress, docs/.vitepress/) at the top, the live demo (examples/oss) under /demo/, and this repository's admin
+# console (devbi-catalog, devbi-catalog.yaml) under /catalog/. Pages takes one site per repository, so all are built
+# here and published together. (The admin console of a company's repository belongs where only its people can see it,
+# docs/design/admin-console.md 12.1: this one is of a public repository.)
 #
 # The demo shows the npm downloads of the author's packages and their GitHub repositories' stars, fetched every
 # morning. On a pull request it builds both and publishes nothing. Until GitHub Pages is turned on (Settings → Pages →
@@ -15,7 +17,8 @@ on:
     paths:
       - "README.md"
       - "docs/**"
-      - "examples/oss/**"
+      - "examples/**"
+      - "devbi-catalog.yaml"
       - "packages/**"
       - "package.json"
       - "pnpm-lock.yaml"
@@ -42,6 +45,9 @@ jobs:
       pages: ${{ steps.pages.outputs.enabled }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The admin console's history (変更の履歴) is the whole history: a shallow clone would stop it at one commit.
+          fetch-depth: 0
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -58,11 +64,15 @@ jobs:
       # Every metrics file and tile run on the fetched numbers: a problem stops the demo before it is published.
       - run: pnpm --filter devbi-example-oss check
       - run: pnpm --filter devbi-example-oss build
-      - name: Put the demo under the documentation (/demo/)
+      # The admin console, of the commit checked out (on a pull request, its merge commit). --strict: a problem stops it.
+      - run: node packages/catalog/bin/devbi-catalog.js --strict --out "$RUNNER_TEMP/catalog"
+      - name: Put the demo and the admin console under the documentation (/demo/, /catalog/)
         run: |
           mkdir -p "$RUNNER_TEMP/site"
           cp -R docs/.vitepress/dist/. "$RUNNER_TEMP/site/"
           cp -R examples/oss/dist "$RUNNER_TEMP/site/demo"
+          mkdir "$RUNNER_TEMP/site/catalog"
+          cp "$RUNNER_TEMP/catalog/index.html" "$RUNNER_TEMP/catalog/catalog.json" "$RUNNER_TEMP/site/catalog/"
       # Published from main only, and only when Pages takes its site from GitHub Actions (404: Pages is off).
       - id: pages
         if: github.ref == 'refs/heads/main'
