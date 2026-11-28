@@ -49,22 +49,46 @@ export function write(dir: string, files: Record<string, string | Buffer | Link 
   }
 }
 
+/** Who wrote a commit, and who committed it (the author, when not given). */
+export interface People {
+  author?: [name: string, email: string];
+  committer?: [name: string, email: string];
+}
+
+function envOf(date: string, people: People): Record<string, string> {
+  const author = people.author ?? [ENV.GIT_AUTHOR_NAME, ENV.GIT_AUTHOR_EMAIL];
+  const committer = people.committer ?? author;
+  return {
+    ...ENV,
+    GIT_AUTHOR_NAME: author[0],
+    GIT_AUTHOR_EMAIL: author[1],
+    GIT_COMMITTER_NAME: committer[0],
+    GIT_COMMITTER_EMAIL: committer[1],
+    GIT_AUTHOR_DATE: date,
+    GIT_COMMITTER_DATE: date,
+  };
+}
+
 /** Commit everything under `dir` at `date` (ISO). */
-export function commit(dir: string, message: string, date = "2026-11-01T10:00:00+09:00"): string {
+export function commit(dir: string, message: string, date = "2026-11-01T10:00:00+09:00", people: People = {}): string {
   run(dir, "add", "-A");
-  execFileSync("git", ["-C", dir, "commit", "-q", "--allow-empty", "-m", message], {
-    env: { ...process.env, ...ENV, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
-  });
+  execFileSync("git", ["-C", dir, "commit", "-q", "--allow-empty", "-m", message], { env: { ...process.env, ...envOf(date, people) } });
+  return run(dir, "rev-parse", "HEAD").trim();
+}
+
+/** Merge `branch` into the branch that is checked out, with a merge commit (as a PR is merged on GitHub). */
+export function merge(dir: string, branch: string, message: string, date: string, people: People = {}): string {
+  execFileSync("git", ["-C", dir, "merge", "-q", "--no-ff", "-m", message, branch], { env: { ...process.env, ...envOf(date, people) } });
   return run(dir, "rev-parse", "HEAD").trim();
 }
 
 /** A new repository (branch main) with these files in one commit. */
-export function repo(files: Record<string, string | Buffer | Link | null>, message = "最初のコミット"): string {
+export function repo(files: Record<string, string | Buffer | Link | null>, message = "最初のコミット", date?: string): string {
   const dir = tempDir();
   run(dir, "init", "-q", "-b", "main");
   run(dir, "config", "core.symlinks", "true");
   write(dir, files);
-  commit(dir, message);
+  commit(dir, message, date);
   return dir;
 }
 

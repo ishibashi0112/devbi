@@ -28,14 +28,17 @@ import {
 } from "@devbi/server/project";
 import { ConfigError, excluded, isSafeUrl, parseConfig, type CatalogConfig, type DatabaseKind, type ProjectConfig } from "./config.js";
 import { GitError, GitTree, commitSource, gitText, gitTry, isFile, isSymlink, joinPath } from "./git.js";
+import { HistoryBuilder, MIN_GIT, gitVersion, hasDashboards, readLog, shallowCommits, tooOld } from "./history.js";
 import { parseRemote, remoteLinks } from "./remote.js";
 import {
   CATALOG_FORMAT,
   type Catalog,
+  type CommitEntry,
   type ConnectionEntry,
   type DashboardEntry,
   type DataEntry,
   type DatasetEntry,
+  type HistoryInfo,
   type MetricsEntry,
   type Place,
   type ProjectEntry,
@@ -60,9 +63,16 @@ export interface CatalogOptions {
   now?: Date;
   /** Where the CI's variables are (GITHUB_REF, BUILD_SOURCEBRANCH): for the branch's name. Default: process.env. */
   env?: Record<string, string | undefined>;
+  /** At most this many commits in the history (the newest that change a project). 0: no history. Default: 5000. */
+  maxCommits?: number;
+  /** Keep the commits' email addresses. Default: names only. */
+  emails?: boolean;
+  /** Told what git said when the history could not be read (catalog.json only says that it could not). */
+  warn?: (message: string) => void;
 }
 
 export const CONFIG_FILE = "devbi-catalog.yaml";
+export const DEFAULT_MAX_COMMITS = 5000;
 const DEFAULT_TITLE = "DevBI 管理画面";
 
 const DASH = /^(?:(.*)\/)?dashboards\/[^/]+\.dash\.json$/;
@@ -386,6 +396,8 @@ async function projectEntry(ctx: ProjectContext): Promise<ProjectEntry> {
       components: unique(tiles.flatMap((t) => (t.component && !t.type ? [t.component] : []))),
       open: placesOfDashboard(pc, name),
       problems: r.problems,
+      history: [],
+      renamedFrom: [],
     };
   });
   for (const d of dashboards) {
@@ -432,6 +444,9 @@ async function projectEntry(ctx: ProjectContext): Promise<ProjectEntry> {
     datasets,
     data,
     problems,
+    history: [],
+    owners: [],
+    deleted: [],
   };
 }
 
@@ -540,6 +555,8 @@ export async function buildCatalog(options: CatalogOptions = {}): Promise<Catalo
     }
   }
 
+  const { history, commits } = await historyOf(repo, commit, date, tree, found, entries, options, problems);
+
   const remoteName = options.remote ?? "origin";
   const url = await gitTry(repo, ["remote", "get-url", remoteName]);
   if (url === undefined && options.remote) {
@@ -563,8 +580,78 @@ export async function buildCatalog(options: CatalogOptions = {}): Promise<Catalo
     projects: entries,
     excluded: found.filter((p) => !projects.includes(p)),
     ...(config.views ? { views: config.views } : {}),
+    history,
+    commits,
     problems,
   };
+}
+
+/** The history of changes (design 7), shared out to the entries. What stops it is a problem, not a failure. */
+async function historyOf(
+  repo: string,
+  commit: string,
+  date: string,
+  tree: GitTree,
+  found: string[],
+  entries: ProjectEntry[],
+  options: CatalogOptions,
+  problems: string[],
+): Promise<{ history: HistoryInfo; commits: CommitEntry[] }> {
+  const max = options.maxCommits ?? DEFAULT_MAX_COMMITS;
+  const history: HistoryInfo = { max };
+  if (max <= 0) return { history: { max: 0 }, commits: [] };
+  if (tree.partial) history.partial = true;
+  const builder = new HistoryBuilder(found, entries, {
+    max,
+    emails: options.emails === true,
+    date,
+    remains: (sha, folder) => hasDashboards(repo, sha, folder),
+  });
+  let boundary: Set<string> | undefined;
+  try {
+    const version = await gitVersion(repo);
+    if (version && tooOld(version)) {
+      problems.push(`変更の履歴を読むには Git ${MIN_GIT.join(".")} 以上が要ります（いまは ${version.join(".")}）。履歴なしで作りました`);
+      return { history: { ...history, unavailable: true }, commits: [] };
+    }
+    boundary = await shallowCommits(repo);
+    if (boundary) builder.boundary(boundary);
+    const projects = new Set(entries.map((e) => e.path));
+    await readLog(
+      repo,
+      commit,
+      found.filter((f) => f && !projects.has(f)),
+      (c) => builder.add(c),
+    );
+  } catch (e) {
+    if (!(e instanceof GitError)) throw e;
+    // Not git's own words in catalog.json: they may name the remote (a partial clone that could not fetch a file).
+    options.warn?.(e.message);
+    problems.push("変更の履歴を読めませんでした（git が失敗しました）。履歴なしで作りました");
+    for (const p of entries) {
+      p.history = [];
+      p.owners = [];
+      p.deleted = [];
+      for (const d of p.dashboards) {
+        d.history = [];
+        d.renamedFrom = [];
+        delete d.added;
+      }
+      for (const x of [...p.metrics, ...p.datasets, ...p.data]) delete x.lastCommit;
+    }
+    return { history: { ...history, unavailable: true }, commits: [] };
+  }
+  builder.finish();
+  if (builder.truncated) history.truncated = true;
+  // A shallow clone whose history stops before max commits (read to its end, not to the repository's first commit),
+  // or whose ends could not be read.
+  if (boundary && (!boundary.size || (!builder.truncated && !builder.sawRoot))) {
+    history.shallow = true;
+    problems.push(
+      "変更の履歴が途中までです（浅い clone なので、clone より前のコミットがありません）。CI では fetch-depth: 0（GitHub Actions の actions/checkout）か fetchDepth: 0（Azure Pipelines）で clone してください",
+    );
+  }
+  return { history, commits: builder.commits };
 }
 
 /** How many problems a catalog has: the projects' and the others (for --strict). */

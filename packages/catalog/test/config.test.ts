@@ -117,7 +117,7 @@ describe("devbi-catalog", () => {
     const r = await runCli(dir, "--out", out);
     expect(r.stderr).toContain("p/dashboards/bad.dash.json: ");
     expect(r.status).toBe(0);
-    expect(r.stdout).toContain("プロジェクト 1、ダッシュボード 2、問題 1（main の ");
+    expect(r.stdout).toContain("プロジェクト 1、ダッシュボード 2、変更 1、問題 1（main の ");
     const written = JSON.parse(readFileSync(path.join(out, "catalog.json"), "utf8"));
     expect(written.projects[0].path).toBe("p");
 

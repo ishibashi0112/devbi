@@ -1933,11 +1933,11 @@ function DevbiDashboard({ name }: { name: string }) {
 
 ## 管理画面（devbi-catalog）
 
-管理者向けに、リポジトリの中の DevBI のプロジェクト（ダッシュボード、SQL、データのファイル、つながり）を 1 か所で見るためのものです。設計は [管理画面の設計書](design/admin-console.md)。**いまは中身（`catalog.json`）を作るところまで**で、画面（`index.html`）と変更の履歴（`git log`）はこれから足します。パッケージ `@devbi/catalog` も、画面ができてから npm に出します。このリポジトリでは `pnpm catalog`（パッケージをビルドしてから動かす）で試せます。
+管理者向けに、リポジトリの中の DevBI のプロジェクト（ダッシュボード、SQL、データのファイル、つながり）を 1 か所で見るためのものです。設計は [管理画面の設計書](design/admin-console.md)。**いまは中身（`catalog.json`）を作るところまで**で、画面（`index.html`）はこれから足します。パッケージ `@devbi/catalog` も、画面ができてから npm に出します。このリポジトリでは `pnpm catalog`（パッケージをビルドしてから動かす）で試せます。
 
 ```
 $ devbi-catalog --out catalog
-catalog/catalog.json: プロジェクト 4、ダッシュボード 9、問題 0（main の 04f4a9a）
+catalog/catalog.json: プロジェクト 4、ダッシュボード 9、変更 32、問題 0（main の dfabddc）
 ```
 
 - 作業フォルダではなく、**コミット（既定は `HEAD`）の中身**を git から読みます。コミットしていない変更、`.env.local`、`.gitignore` したファイルは入りません。作業フォルダのない bare リポジトリでも動きます（`--repo C:\git\reports.git --ref main`）。git が要ります
@@ -1947,6 +1947,14 @@ catalog/catalog.json: プロジェクト 4、ダッシュボード 9、問題 0�
 - 接続先は、コミットした `.env`（プロジェクトのフォルダ、なければいちばん近い `package.json` のフォルダ）から、変数の名前（`DEVBI_DB`、`DEVBI_DB_HR`）とデータベースの種類（URL の先頭）だけを読みます。URL の残り（サーバー、ユーザー、パスワード）は入れません。本物の接続先は `.env.local` にあることが多いので、種類は設定の `connections` にも書けます（設定が先）。SQL ファイルは、その種類の読み方（SQL Server の `[列]` など）で読みます
 - 行レベル制御は、ファイルから見たモード（`access/` フォルダ、`api/*.sql` の `:user.`・`-- roles:`・`-- access:`。[行レベルのモード](#行レベルのモード絞り忘れを止める)と同じ決め方）です。ホストの `requireUser` はファイルにないので入りません
 - リモートの URL は入れません（CI ではトークンが入っていることがあるため）。入れるのは、URL から見分けた種類と Web の場所（ユーザー名とパスワードを除いたもの）、リンクの形だけです
+- **変更の履歴**は、`git log --first-parent` を 1 回読んで、プロジェクトとダッシュボードに振り分けます。1 行は main に入った単位です（マージ コミットなら PR 全体、squash なら 1 PR が 1 コミット。fast-forward で入れたものは、中のコミットが 1 行ずつ）。プロジェクトのファイルを変えたコミットだけを、新しいほうから `--max-commits`（既定 5,000）個まで入れます。Git 2.31 以上が要ります（古ければ、履歴なしで作って問題に出します）
+  - 日時は committer の日時（GitHub や Azure DevOps の画面でマージしたなら、main に入った時刻）です。名前は `.mailmap` で直したもので、書いた人と入れた人が違えば両方です。メールアドレスは `--emails` のときだけ入れます。コミットの本文は PR の番号を探すためだけに読み、入れません
+  - PR の番号は、見出しの `(#41)`（GitHub の squash）、`Merge pull request #41`、`Merged PR 41:`（Azure DevOps）、本文の `See merge request group/project!41`（GitLab）から読みます
+  - ダッシュボードの履歴は、自分のファイル（dash.json、`dashboards/<名前>/`、自作タイル）の変更（`own: true`）と、読んでいるファイル（今の指標ファイル、SQL、データのファイル）の変更です。dash.json の名前の変更は古いほうへたどり（`renamedFrom`）、ダッシュボードを足したコミット（`added`）より前は入れません。消したダッシュボードは、プロジェクトの `deleted` に、消したコミットとその 1 つ前のコミット（ファイルがまだある）と入ります
+  - プロジェクトのフォルダを動かしても（`git mv old/sales reports/sales`）、ダッシュボードの名前の変更から見つけて、動かす前の履歴もそのプロジェクトのものにします（前のフォルダにダッシュボードが残っていれば、動かしたのはそのダッシュボードだけとみなします）
+  - git の設定（`log.showRoot`、`i18n.logOutputEncoding`、`diff.relative` など）には左右されません
+  - **浅い clone**（GitHub Actions の `actions/checkout` の既定は 1 コミットだけ）では履歴が途中までなので、`--max-commits` 個に届く前に clone の端に着いたら、問題に出します（`--strict` なら終了コード 1）。CI では `fetch-depth: 0`（GitHub Actions）か `fetchDepth: 0`（Azure Pipelines）で clone してください。clone の端のコミットは、親がないので全部のファイルを足したように見えるため、入れません
+  - ファイルの中身を後から取りに行く clone（`--filter=blob:none`、Azure Pipelines の `fetchFilter`）では、名前の変更を探すときに git がファイルを取りに行くので、時間がかかることがあります（メモを出します）
 
 | オプション | 中身 |
 | --- | --- |
@@ -1958,7 +1966,9 @@ catalog/catalog.json: プロジェクト 4、ダッシュボード 9、問題 0�
 | `--out <フォルダ>` | 書き出すフォルダ。`catalog.json` を書きます（画面ができたら `index.html` も）。既定は `catalog` |
 | `--json` | ファイルに書かず、`catalog.json` の中身をそのまま出す |
 | `--no-sql` | SQL のファイルの中身（`datasets[].sql`）を入れない |
-| `--strict` | 問題（読めないファイル、設定に書いたのにないプロジェクトなど）があれば、終了コード 1。作れなかったとき（git や設定ファイルのエラー）は、いつも 2 |
+| `--max-commits <数>` | 変更の履歴に入れるコミットの数（プロジェクトのファイルを変えた、main に入った単位のコミットで、新しいほうから）。既定は 5000。`0` で履歴を読まない。プロジェクトの「よく変えた人」もこの範囲で数えます |
+| `--emails` | 変更の履歴に、書いた人と入れた人のメールアドレスも入れる（既定は名前だけ） |
+| `--strict` | 問題（読めないファイル、設定に書いたのにないプロジェクト、浅い clone など）があれば、終了コード 1。作れなかったとき（git や設定ファイルのエラー）は、いつも 2 |
 
 ### 設定ファイル（devbi-catalog.yaml）
 
@@ -2021,16 +2031,18 @@ URL を書くところ（`links`、`site`、`url`、`dashboards`、`views`）は
 | --- | --- |
 | `title`・`generatedAt` | 見出しと、作った日時（UTC） |
 | `repo` | `ref`、`commit`（40 桁）、`date`（コミットの日時）、`branch`、`remote`（`name`・`kind`・`web`）、`links`（リンクの形。なければ `null`） |
-| `projects[]` | プロジェクトごと: `path`（ルートは `""`）、`title`・`owner`・`description`、`package`（いちばん近い `package.json` の `name` と、`devbi`・`@devbi/*` に書いた版）、`connections`（`variable`・`kind`・`from`・`usedBy`）、`rowLevel`（`on`・`why`）、`access`（`access/` のファイル）、`dashboards`・`metrics`・`datasets`・`data`、`problems` |
-| `projects[].dashboards[]` | `name`（画面の `#/<名前>`）、`file`、`title`、`description`、`tiles`（`id`・`type` か `component`・`title`・`x`・`y`・`w`・`h`・`metrics`・`measures`・`dimensions`・`time`・`dataset`・`lang`）、読む `metrics`・`datasets`・`data`・`connections`、自作タイルの `components`、本番の場所 `open`（`label`・`url`）、`problems`。`datasets` は、指標ファイルの `read_api`、データセットのタイル、パラメーターの欄の候補（画面と同じく、dash.json の `params.<名前>.values`、なければ SQL の `values=`）の SQL。`metrics` は、タイルが読むもの（date-range は `options.metrics`、なければダッシュボードの指標ファイル）。自作タイルは、dash.json に書いた `query` の分だけ（`.tsx` の中の `query` は読みません） |
-| `projects[].metrics[]` | `name`、`file`、`label`、`description`、`measures`・`dimensions`（名前）、`time`、`model` が読む `data`・`datasets`（`read_api`）・`urls`、`usedBy`（ダッシュボード）、`problems` |
-| `projects[].datasets[]` | `name`、`file`、`description`、`connection`（変数）、`snapshot`、`parameters`（`-- param:`）、`user`（`:user.` の属性）、`roles`、`access`、`key`、`values`（候補の一覧の SQL）、`usedBy`（どのダッシュボードも使っていなければ空。API からは読めます）、`valuesOf`、`sql`（中身）、`problems` |
-| `projects[].data[]` | `file`、`size`（ファイルを後から取りに行く clone で、まだ取ってきていないものは入りません）、`committed`、`lfs`、`symlink`（リンクか、リンクのフォルダの中）、`usedBy`（指標ファイル） |
+| `projects[]` | プロジェクトごと: `path`（ルートは `""`）、`title`・`owner`・`description`、`package`（いちばん近い `package.json` の `name` と、`devbi`・`@devbi/*` に書いた版）、`connections`（`variable`・`kind`・`from`・`usedBy`）、`rowLevel`（`on`・`why`）、`access`（`access/` のファイル）、`dashboards`・`metrics`・`datasets`・`data`、`problems`、`history`（ファイルを変えたコミット。`commits` の何番目か、新しい順）、`owners`（コミットの日時から 1 年の間によく変えた人、上から 3 人まで: `name`・`commits`。設定に `owner` がないときに出す）、`deleted`（消したダッシュボード: `name`・`file`・消した `commit`・その前のコミット `before`・ほかの場所へ動かしたなら `movedTo`） |
+| `projects[].dashboards[]` | `name`（画面の `#/<名前>`）、`file`、`title`、`description`、`tiles`（`id`・`type` か `component`・`title`・`x`・`y`・`w`・`h`・`metrics`・`measures`・`dimensions`・`time`・`dataset`・`lang`）、読む `metrics`・`datasets`・`data`・`connections`、自作タイルの `components`、本番の場所 `open`（`label`・`url`）、`problems`、`history`（`commit` と、自分のファイルの変更か `own`）、`renamedFrom`（前の名前: `name`・`file`・`commit`。新しい順）、`added`（足したコミット）。`datasets` は、指標ファイルの `read_api`、データセットのタイル、パラメーターの欄の候補（画面と同じく、dash.json の `params.<名前>.values`、なければ SQL の `values=`）の SQL。`metrics` は、タイルが読むもの（date-range は `options.metrics`、なければダッシュボードの指標ファイル）。自作タイルは、dash.json に書いた `query` の分だけ（`.tsx` の中の `query` は読みません） |
+| `projects[].metrics[]` | `name`、`file`、`label`、`description`、`measures`・`dimensions`（名前）、`time`、`model` が読む `data`・`datasets`（`read_api`）・`urls`、`usedBy`（ダッシュボード）、`problems`、`lastCommit`（最後に変えたコミット） |
+| `projects[].datasets[]` | `name`、`file`、`description`、`connection`（変数）、`snapshot`、`parameters`（`-- param:`）、`user`（`:user.` の属性）、`roles`、`access`、`key`、`values`（候補の一覧の SQL）、`usedBy`（どのダッシュボードも使っていなければ空。API からは読めます）、`valuesOf`、`sql`（中身）、`problems`、`lastCommit` |
+| `projects[].data[]` | `file`、`size`（ファイルを後から取りに行く clone で、まだ取ってきていないものは入りません）、`committed`、`lfs`、`symlink`（リンクか、リンクのフォルダの中）、`usedBy`（指標ファイル）、`lastCommit`（Excel をコミットして新しくしているなら、データを新しくした日） |
 | `excluded` | `exclude` で外したプロジェクトのフォルダ |
 | `views` | 設定の `views` |
-| `problems` | プロジェクトのものでない問題（設定に書いたのにないプロジェクトなど） |
+| `history` | 履歴の読み方: `max`（`--max-commits`。`--max-commits 0` なら `0`）、`truncated`（それより前のコミットもある）、`shallow`（浅い clone の端で止まった）、`partial`（ファイルを後から取りに行く clone）、`unavailable`（Git が古いか `git log` が失敗して、読めなかった。わけは `problems`） |
+| `commits[]` | 変更の履歴（新しい順）: `sha`、`date`（committer の日時）、`author`、`email`（`--emails` のとき）、`committer`・`committerEmail`（書いた人と違うとき）、`subject`、`pr`、`files`（プロジェクトのファイルの変更: `project`・`status`（`A`・`M`・`D`・`R`・`T`）・`path`・`from`（名前の変更の前）・`fromProject`（ほかのプロジェクトから動かしたとき）） |
+| `problems` | プロジェクトのものでない問題（設定に書いたのにないプロジェクト、浅い clone、履歴を読めないなど） |
 
-ファイルの場所（`file`、`data[].file`）はプロジェクトから、`path` と `package.file` と `connections[].from` はリポジトリのルートからです。リンクは `@devbi/catalog` の `linkTo(links, "file", { sha, path })` で作れます。
+ファイルの場所（`file`、`data[].file`、`deleted[].file`）はプロジェクトから、`path` と `package.file` と `connections[].from`、`commits[].files` と `renamedFrom[].file` と `movedTo` はリポジトリのルートからです。リンクは `@devbi/catalog` の `linkTo(links, "file", { sha, path })` で作れます。
 
 ## @devbi/react
 
