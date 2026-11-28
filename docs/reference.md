@@ -1951,8 +1951,9 @@ catalog/catalog.json: プロジェクト 4、ダッシュボード 9、変更 32
   - 日時は committer の日時（GitHub や Azure DevOps の画面でマージしたなら、main に入った時刻）です。名前は `.mailmap` で直したもので、書いた人と入れた人が違えば両方です。メールアドレスは `--emails` のときだけ入れます。コミットの本文は PR の番号を探すためだけに読み、入れません
   - PR の番号は、見出しの `(#41)`（GitHub の squash）、`Merge pull request #41`、`Merged PR 41:`（Azure DevOps）、本文の `See merge request group/project!41`（GitLab）から読みます
   - ダッシュボードの履歴は、自分のファイル（dash.json、`dashboards/<名前>/`、自作タイル）の変更（`own: true`）と、読んでいるファイル（今の指標ファイル、SQL、データのファイル）の変更です。dash.json の名前の変更は古いほうへたどり（`renamedFrom`）、ダッシュボードを足したコミット（`added`）より前は入れません。消したダッシュボードは、プロジェクトの `deleted` に、消したコミットとその 1 つ前のコミット（ファイルがまだある）と入ります
-  - プロジェクトのフォルダを動かしても（`git mv old/sales reports/sales`）、ダッシュボードの名前の変更から見つけて、動かす前の履歴もそのプロジェクトのものにします
-  - **浅い clone**（GitHub Actions の `actions/checkout` の既定は 1 コミットだけ）では履歴が途中までなので、問題に出します（`--strict` なら終了コード 1）。CI では `fetch-depth: 0`（GitHub Actions）か `fetchDepth: 0`（Azure Pipelines）で clone してください。clone の端のコミットは、親がないので全部のファイルを足したように見えるため、入れません
+  - プロジェクトのフォルダを動かしても（`git mv old/sales reports/sales`）、ダッシュボードの名前の変更から見つけて、動かす前の履歴もそのプロジェクトのものにします（前のフォルダにダッシュボードが残っていれば、動かしたのはそのダッシュボードだけとみなします）
+  - git の設定（`log.showRoot`、`i18n.logOutputEncoding`、`diff.relative` など）には左右されません
+  - **浅い clone**（GitHub Actions の `actions/checkout` の既定は 1 コミットだけ）では履歴が途中までなので、`--max-commits` 個に届く前に clone の端に着いたら、問題に出します（`--strict` なら終了コード 1）。CI では `fetch-depth: 0`（GitHub Actions）か `fetchDepth: 0`（Azure Pipelines）で clone してください。clone の端のコミットは、親がないので全部のファイルを足したように見えるため、入れません
   - ファイルの中身を後から取りに行く clone（`--filter=blob:none`、Azure Pipelines の `fetchFilter`）では、名前の変更を探すときに git がファイルを取りに行くので、時間がかかることがあります（メモを出します）
 
 | オプション | 中身 |
@@ -2037,7 +2038,7 @@ URL を書くところ（`links`、`site`、`url`、`dashboards`、`views`）は
 | `projects[].data[]` | `file`、`size`（ファイルを後から取りに行く clone で、まだ取ってきていないものは入りません）、`committed`、`lfs`、`symlink`（リンクか、リンクのフォルダの中）、`usedBy`（指標ファイル）、`lastCommit`（Excel をコミットして新しくしているなら、データを新しくした日） |
 | `excluded` | `exclude` で外したプロジェクトのフォルダ |
 | `views` | 設定の `views` |
-| `history` | 履歴の読み方: `max`（`--max-commits`。読まなければ `0`）、`truncated`（それより前のコミットもある）、`shallow`（浅い clone）、`partial`（ファイルを後から取りに行く clone） |
+| `history` | 履歴の読み方: `max`（`--max-commits`。読まなければ `0`）、`truncated`（それより前のコミットもある）、`shallow`（浅い clone の端で止まった）、`partial`（ファイルを後から取りに行く clone）、`unavailable`（Git が古いか `git log` が失敗して、読めなかった。わけは `problems`） |
 | `commits[]` | 変更の履歴（新しい順）: `sha`、`date`（committer の日時）、`author`、`email`（`--emails` のとき）、`committer`・`committerEmail`（書いた人と違うとき）、`subject`、`pr`、`files`（プロジェクトのファイルの変更: `project`・`status`（`A`・`M`・`D`・`R`・`T`）・`path`・`from`（名前の変更の前）・`fromProject`（ほかのプロジェクトから動かしたとき）） |
 | `problems` | プロジェクトのものでない問題（設定に書いたのにないプロジェクト、浅い clone、履歴を読めないなど） |
 

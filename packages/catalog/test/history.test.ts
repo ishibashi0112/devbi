@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildCatalog, LogParser, parseLog, prOf, type Catalog, type ProjectEntry } from "../src/index.js";
+import { buildCatalog, gitStream, LogParser, parseLog, prOf, runCatalogCommand, type Catalog, type ProjectEntry } from "../src/index.js";
 import { commit, dash, merge, repo, run, tempDir, write } from "./repo.js";
 
 const env = {};
@@ -67,6 +67,33 @@ describe("parseLog", () => {
       got.push(...p.end());
       expect(got).toEqual(parseLog(out));
     }
+  });
+});
+
+describe("gitStream", () => {
+  it("hands the chunks over one at a time, in order, waiting for each promise", async () => {
+    const { dir } = history();
+    const events: string[] = [];
+    let n = 0;
+    const out: Buffer[] = [];
+    await gitStream(dir, ["log", "-z", "--name-status", "--format=%H%x00%s%x00%b"], undefined, async (chunk) => {
+      const i = n++;
+      events.push(`start ${i}`);
+      out.push(chunk);
+      await new Promise((r) => setTimeout(r, 5));
+      events.push(`end ${i}`);
+    });
+    events.push("done");
+    expect(events).toEqual([...Array.from({ length: n }, (_, i) => [`start ${i}`, `end ${i}`]).flat(), "done"]);
+    expect(Buffer.concat(out).toString("utf8")).toBe(run(dir, "log", "-z", "--name-status", "--format=%H%x00%s%x00%b"));
+
+    // false: git is stopped, and nothing more comes
+    let after = 0;
+    await gitStream(dir, ["log", "--format=%H"], undefined, () => {
+      after++;
+      return false;
+    });
+    expect(after).toBe(1);
   });
 });
 
@@ -323,10 +350,189 @@ describe("the history of changes", () => {
       process.env.PATH = saved;
     }
     expect(c.problems).toEqual(["変更の履歴を読めませんでした（git log が失敗しました）。履歴なしで作りました"]);
-    expect(c.commits).toEqual([]);
+    expect([c.history, c.commits]).toEqual([{ max: 5000, unavailable: true }, []]);
     const p = project(c, "reports/sales");
     expect([p.history, p.owners, p.deleted, p.dashboards[0]!.history, p.metrics[0]!.lastCommit]).toEqual([[], [], [], [], undefined]);
     expect(JSON.stringify(c)).not.toContain("SECRET");
     expect(warned).toEqual([expect.stringContaining("fatal: could not fetch")]);
+  });
+});
+
+describe("the history of changes, as git and the clone are", () => {
+  it("reads the same whatever the config says, from a folder in the work tree too", async () => {
+    const dir = repo({ "reports/sales/dashboards/a.dash.json": dash({ title: "a", tiles: [] }) }, "日本語の見出し");
+    write(dir, { "reports/sales/dashboards/a.dash.json": dash({ title: "a2", tiles: [] }) });
+    commit(dir, "二つめ", "2026-11-02T10:00:00+09:00");
+    for (const [k, v] of [
+      ["log.showRoot", "false"],
+      ["i18n.logOutputEncoding", "Shift_JIS"],
+      ["diff.relative", "true"],
+      ["log.follow", "true"],
+      ["diff.renames", "false"],
+    ] as const) {
+      run(dir, "config", k, v);
+    }
+    const c = await buildCatalog({ repo: path.join(dir, "reports"), env });
+    expect(c.commits.map((x) => [x.subject, x.author, x.files.map((f) => `${f.status} ${f.path}`)])).toEqual([
+      ["二つめ", "山田 太郎", ["M reports/sales/dashboards/a.dash.json"]],
+      ["日本語の見出し", "山田 太郎", ["A reports/sales/dashboards/a.dash.json"]],
+    ]);
+    expect(project(c, "reports/sales").dashboards[0]!.added).toBe(1);
+  });
+
+  it("reads a bare repository's history", async () => {
+    const { dir } = history();
+    const bare = tempDir();
+    execFileSync("git", ["clone", "-q", "--bare", `file://${dir}`, bare]);
+    const c = await buildCatalog({ repo: bare, env, ref: "main" });
+    expect(c.commits.length).toBe(6);
+    expect(project(c, "reports/sales").dashboards[0]!.renamedFrom.map((r) => r.name)).toEqual(["sales-db"]);
+  });
+
+  it("is not a problem when a shallow clone has max commits", async () => {
+    const { dir } = history();
+    const clone = tempDir();
+    execFileSync("git", ["clone", "-q", "--depth", "4", `file://${dir}`, clone]);
+    // the data's and the metrics' commits, then the one where the clone stops: nothing is missing from two
+    const c = await buildCatalog({ repo: clone, env, maxCommits: 2 });
+    expect([c.history, c.commits.length, c.problems]).toEqual([{ max: 2 }, 2, []]);
+  });
+
+  it.skipIf(process.platform === "win32")("makes the catalog without history with a Git older than 2.31", async () => {
+    const { dir } = history();
+    const bin = tempDir();
+    const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    const fake = path.join(bin, "git");
+    writeFileSync(fake, `#!/bin/sh\nif [ "$3" = version ]; then echo "git version 2.25.1"; exit 0; fi\nexec ${real} "$@"\n`);
+    chmodSync(fake, 0o755);
+    const saved = process.env.PATH;
+    let c: Catalog;
+    try {
+      process.env.PATH = `${bin}${path.delimiter}${saved}`;
+      c = await buildCatalog({ repo: dir, env });
+    } finally {
+      process.env.PATH = saved;
+    }
+    expect(c.problems).toEqual(["変更の履歴を読むには Git 2.31 以上が要ります（いまは 2.25）。履歴なしで作りました"]);
+    expect([c.history, c.commits]).toEqual([{ max: 5000, unavailable: true }, []]);
+  });
+});
+
+describe("the history of changes, as the files moved", () => {
+  it("keeps a dashboard deleted as its project's folder moved", async () => {
+    const dir = repo({
+      "old/sales/dashboards/a.dash.json": dash({ title: "a", tiles: [] }),
+      "old/sales/dashboards/gone.dash.json": dash({ title: "gone", tiles: [] }),
+    });
+    run(dir, "mv", "old/sales", "reports");
+    run(dir, "rm", "-q", "-f", "reports/dashboards/gone.dash.json");
+    commit(dir, "移して消す", "2026-11-02T10:00:00+09:00");
+    const c = await buildCatalog({ repo: dir, env });
+    expect(c.commits[0]!.files).toEqual([
+      { project: "reports", status: "D", path: "old/sales/dashboards/gone.dash.json" },
+      { project: "reports", status: "R", path: "reports/dashboards/a.dash.json", from: "old/sales/dashboards/a.dash.json" },
+    ]);
+    expect(project(c, "reports").deleted).toEqual([{ name: "gone", file: "dashboards/gone.dash.json", commit: 0, before: c.commits[1]!.sha }]);
+    expect(project(c, "reports").history).toEqual([0, 1]);
+  });
+
+  it("does not give a project the history of a folder that one dashboard moved out of", async () => {
+    const dir = repo({
+      "x/dashboards/a.dash.json": dash({ title: "a", tiles: [] }),
+      "x/dashboards/c.dash.json": dash({ title: "c", tiles: [] }),
+      "y/dashboards/b.dash.json": dash({ title: "b", tiles: [] }),
+    });
+    write(dir, { "x/dashboards/c.dash.json": dash({ title: "c2", tiles: [] }) });
+    commit(dir, "x の c", "2026-11-02T10:00:00+09:00");
+    run(dir, "mv", "x/dashboards/a.dash.json", "y/dashboards/a.dash.json");
+    commit(dir, "a を y へ", "2026-11-03T10:00:00+09:00");
+    run(dir, "rm", "-q", "-r", "x");
+    commit(dir, "x を消す", "2026-11-04T10:00:00+09:00");
+    const c = await buildCatalog({ repo: dir, env });
+    const y = project(c, "y");
+    // y: its own commits and its dashboard a's (under x), not x's c
+    expect(subjects(c, y.history)).toEqual(["a を y へ", "最初のコミット"]);
+    expect(y.deleted).toEqual([]);
+    expect(c.commits.map((x) => x.subject)).toEqual(["a を y へ", "最初のコミット"]);
+    expect(c.commits[1]!.files.map((f) => f.path)).toEqual(["x/dashboards/a.dash.json", "y/dashboards/b.dash.json"]);
+  });
+
+  it("follows a dashboard made outside the projects and moved into one", async () => {
+    const dir = repo({ "drafts/sales.dash.json": dash({ title: "下書き", tiles: [] }), "p/dashboards/a.dash.json": dash({ title: "a", tiles: [] }) });
+    write(dir, { "drafts/sales.dash.json": dash({ title: "下書き 2", tiles: [] }), "drafts/other.txt": "x\n" });
+    commit(dir, "下書きを直す", "2026-11-02T10:00:00+09:00");
+    run(dir, "mv", "drafts/sales.dash.json", "p/dashboards/sales.dash.json");
+    commit(dir, "出す", "2026-11-03T10:00:00+09:00");
+    const c = await buildCatalog({ repo: dir, env });
+    expect(c.commits.map((x) => [x.subject, x.files.map((f) => `${f.project}: ${f.status} ${f.path}`)])).toEqual([
+      ["出す", ["p: R p/dashboards/sales.dash.json"]],
+      ["下書きを直す", ["p: M drafts/sales.dash.json"]],
+      ["最初のコミット", ["p: A drafts/sales.dash.json", "p: A p/dashboards/a.dash.json"]],
+    ]);
+    const d = project(c, "p").dashboards.find((x) => x.name === "sales")!;
+    expect([d.renamedFrom, d.added, d.history.length]).toEqual([[{ name: "sales", file: "drafts/sales.dash.json", commit: 0 }], 2, 3]);
+  });
+
+  it("leaves out of a dashboard's history what changed in the files it reads before it was made", async () => {
+    const dir = repo({
+      "p/dashboards/old.dash.json": dash({ title: "old", metrics: "m", tiles: [] }),
+      "p/models/m.metrics.yaml": METRICS,
+      "p/data/売上.csv": "地域,金額\n",
+    });
+    write(dir, { "p/models/m.metrics.yaml": METRICS.replace("label: 売上", "label: 売上2") });
+    commit(dir, "指標", "2026-11-02T10:00:00+09:00");
+    write(dir, { "p/dashboards/new.dash.json": dash({ title: "new", metrics: "m", tiles: [] }) });
+    commit(dir, "足す", "2026-11-03T10:00:00+09:00");
+    write(dir, { "p/data/売上.csv": "地域,金額\n東,1\n" });
+    commit(dir, "データ", "2026-11-04T10:00:00+09:00");
+    const c = await buildCatalog({ repo: dir, env });
+    const by = (n: string) => project(c, "p").dashboards.find((d) => d.name === n)!;
+    expect(by("new").history).toEqual([
+      { commit: 0, own: false },
+      { commit: 1, own: true },
+    ]);
+    expect(by("old").history.map((h) => [c.commits[h.commit]!.subject, h.own])).toEqual([
+      ["データ", false],
+      ["指標", false],
+      ["最初のコミット", true],
+    ]);
+  });
+});
+
+describe("devbi-catalog and the history", () => {
+  const runCli = async (cwd: string, ...args: string[]) => {
+    let stdout = "";
+    let stderr = "";
+    const status = await runCatalogCommand(args, { cwd, env: {}, stdout: (t) => (stdout += t), stderr: (t) => (stderr += t) });
+    return { status, stdout, stderr };
+  };
+
+  it("takes --max-commits and --emails, and stops with --strict where a shallow clone's history stops", async () => {
+    const { dir } = history();
+    expect((await runCli(dir, "--json", "--max-commits", "x")).status).toBe(2);
+    expect((await runCli(dir, "--json", "--max-commits", "-1")).status).toBe(2);
+    const two = await runCli(dir, "--json", "--max-commits", "2", "--emails");
+    expect(two.status).toBe(0);
+    const c = JSON.parse(two.stdout) as Catalog;
+    expect([c.history, c.commits[0]!.email]).toEqual([{ max: 2, truncated: true }, "yamada@example.com"]);
+    const out = tempDir();
+    expect((await runCli(dir, "--out", out, "--max-commits", "2")).stdout).toContain("変更 2（それより前は --max-commits で省きました）");
+
+    const clone = tempDir();
+    execFileSync("git", ["clone", "-q", "--depth", "1", `file://${dir}`, clone]);
+    const shallow = await runCli(clone, "--json", "--strict");
+    expect(shallow.status).toBe(1);
+    expect(shallow.stderr).toContain("変更の履歴が途中までです");
+  });
+
+  it("notes that a partial clone may be slow", async () => {
+    const { dir } = history();
+    run(dir, "config", "uploadpack.allowFilter", "true");
+    const clone = tempDir();
+    execFileSync("git", ["clone", "-q", "--bare", "--filter=blob:none", `file://${dir}`, clone]);
+    const r = await runCli(clone, "--json");
+    expect(r.status).toBe(0);
+    expect(r.stderr).toContain("ファイルの中身を後から取りに行く clone");
+    expect((JSON.parse(r.stdout) as Catalog).commits.length).toBe(6);
   });
 });

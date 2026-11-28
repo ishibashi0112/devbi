@@ -86,8 +86,13 @@ export interface HistoryInfo {
   max: number;
   /** There are older commits than those in `commits`. */
   truncated?: true;
-  /** A shallow clone: the history stops where the clone does (a problem: CI should clone with fetch-depth: 0). */
+  /**
+   * The history stops where a shallow clone does, before `max` commits (a problem: CI should clone with fetch-depth:
+   * 0). Not when `max` commits are read first.
+   */
   shallow?: true;
+  /** The history could not be read (a Git older than 2.31, or git log failed: `problems` says which). */
+  unavailable?: true;
   /** A partial clone (--filter=blob:none): files are fetched as git needs them, which is slow for renames. */
   partial?: true;
 }

@@ -17,10 +17,16 @@ export class GitError extends Error {
 }
 
 /**
- * Run git in `repo` and hand what it writes to `onData` as it comes. When `onData` returns false, git is stopped (it
- * has written enough) and this resolves. Throws GitError when git fails.
+ * Run git in `repo` and hand what it writes to `onData` as it comes, one chunk at a time and in order (the next waits
+ * for a promise `onData` returns). When `onData` returns false (or a promise of false), git is stopped (it has written
+ * enough) and this resolves. Throws GitError when git fails.
  */
-export function gitStream(repo: string, args: readonly string[], input: string | Buffer | undefined, onData: (chunk: Buffer) => boolean | void): Promise<void> {
+export function gitStream(
+  repo: string,
+  args: readonly string[],
+  input: string | Buffer | undefined,
+  onData: (chunk: Buffer) => boolean | void | Promise<boolean | void>,
+): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn("git", ["-C", repo, ...args], {
       stdio: ["pipe", "pipe", "pipe"],
@@ -35,27 +41,43 @@ export function gitStream(repo: string, args: readonly string[], input: string |
       if (e === undefined) resolve();
       else reject(e);
     };
+    /** Stop git: close its pipes too (git then fails to write, even if what started it has not exited yet). */
+    const stop = (e?: unknown) => {
+      if (settled) return;
+      child.stdout.destroy();
+      child.stderr.destroy();
+      child.kill();
+      settle(e);
+    };
+    // One chunk at a time, in order: `pause` is only a hint (chunks already read still come), so they queue here.
+    let queue: Promise<void> = Promise.resolve();
+    let waiting = 0;
     const err: Buffer[] = [];
     child.stdout.on("data", (b: Buffer) => {
       if (settled) return;
-      let more: boolean | void;
-      try {
-        more = onData(b);
-      } catch (e) {
-        child.kill();
-        settle(e);
-        return;
-      }
-      if (more === false) {
-        child.kill();
-        settle();
-      }
+      waiting++;
+      child.stdout.pause();
+      queue = queue
+        .then(async () => {
+          if (settled) return;
+          try {
+            if ((await onData(b)) === false) stop();
+          } catch (e) {
+            stop(e);
+          }
+        })
+        .finally(() => {
+          waiting--;
+          if (!waiting && !settled) child.stdout.resume();
+        });
     });
     child.stderr.on("data", (b: Buffer) => err.push(b));
     child.on("error", (e) =>
       settle((e as NodeJS.ErrnoException).code === "ENOENT" ? new GitError(args, "git が見つかりません（git を入れて、PATH に足してください）", null) : e),
     );
-    child.on("close", (code) => settle(code === 0 ? undefined : new GitError(args, Buffer.concat(err).toString("utf8"), code)));
+    child.on("close", (code) => {
+      void queue.then(() => settle(code === 0 ? undefined : new GitError(args, Buffer.concat(err).toString("utf8"), code)));
+    });
     child.stdin.on("error", () => {
       // git may stop reading before it has all of it (it failed, or it was stopped): the close above says why.
     });

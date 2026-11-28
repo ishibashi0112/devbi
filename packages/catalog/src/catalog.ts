@@ -28,7 +28,7 @@ import {
 } from "@devbi/server/project";
 import { ConfigError, excluded, isSafeUrl, parseConfig, type CatalogConfig, type DatabaseKind, type ProjectConfig } from "./config.js";
 import { GitError, GitTree, commitSource, gitText, gitTry, isFile, isSymlink, joinPath } from "./git.js";
-import { HistoryBuilder, MIN_GIT, gitVersion, readLog, shallowCommits, tooOld } from "./history.js";
+import { HistoryBuilder, MIN_GIT, gitVersion, hasDashboards, readLog, shallowCommits, tooOld } from "./history.js";
 import { parseRemote, remoteLinks } from "./remote.js";
 import {
   CATALOG_FORMAT,
@@ -601,21 +601,22 @@ async function historyOf(
   const history: HistoryInfo = { max };
   if (max <= 0) return { history: { max: 0 }, commits: [] };
   if (tree.partial) history.partial = true;
-  const version = await gitVersion(repo);
-  if (version && tooOld(version)) {
-    problems.push(`変更の履歴を読むには Git ${MIN_GIT.join(".")} 以上が要ります（いまは ${version.join(".")}）。履歴なしで作りました`);
-    return { history, commits: [] };
-  }
-  const boundary = await shallowCommits(repo);
-  if (boundary) {
-    history.shallow = true;
-    problems.push(
-      "変更の履歴が途中までです（浅い clone なので、clone より前のコミットがありません）。CI では fetch-depth: 0（GitHub Actions の actions/checkout）か fetchDepth: 0（Azure Pipelines）で clone してください",
-    );
-  }
-  const projects = new Set(entries.map((e) => e.path));
-  const builder = new HistoryBuilder(found, entries, { max, emails: options.emails === true, date, ...(boundary ? { boundary } : {}) });
+  const builder = new HistoryBuilder(found, entries, {
+    max,
+    emails: options.emails === true,
+    date,
+    remains: (sha, folder) => hasDashboards(repo, sha, folder),
+  });
+  let boundary: Set<string> | undefined;
   try {
+    const version = await gitVersion(repo);
+    if (version && tooOld(version)) {
+      problems.push(`変更の履歴を読むには Git ${MIN_GIT.join(".")} 以上が要ります（いまは ${version.join(".")}）。履歴なしで作りました`);
+      return { history: { ...history, unavailable: true }, commits: [] };
+    }
+    boundary = await shallowCommits(repo);
+    if (boundary) builder.boundary(boundary);
+    const projects = new Set(entries.map((e) => e.path));
     await readLog(
       repo,
       commit,
@@ -638,10 +639,17 @@ async function historyOf(
       }
       for (const x of [...p.metrics, ...p.datasets, ...p.data]) delete x.lastCommit;
     }
-    return { history, commits: [] };
+    return { history: { ...history, unavailable: true }, commits: [] };
   }
   builder.finish();
   if (builder.truncated) history.truncated = true;
+  // A shallow clone whose history stops before max commits (read to its end, not to the repository's first commit).
+  if (boundary && !builder.truncated && !builder.sawRoot && builder.commits.length < max) {
+    history.shallow = true;
+    problems.push(
+      "変更の履歴が途中までです（浅い clone なので、clone より前のコミットがありません）。CI では fetch-depth: 0（GitHub Actions の actions/checkout）か fetchDepth: 0（Azure Pipelines）で clone してください",
+    );
+  }
   return { history, commits: builder.commits };
 }
 

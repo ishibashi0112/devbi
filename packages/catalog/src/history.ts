@@ -1,7 +1,7 @@
 // The history of changes (design 7): one `git log` over the commit's first parents, read once and then shared out to
 // the projects and the dashboards (rather than one git per file, which is slow with many dashboards).
 import { readFile } from "node:fs/promises";
-import { gitStream, gitText, joinPath } from "./git.js";
+import { gitStream, gitText, gitTry, joinPath } from "./git.js";
 import type { CommitEntry, CommitFile, DashboardEntry, ProjectEntry } from "./types.js";
 
 /** A commit as `git log` gives it. */
@@ -148,7 +148,12 @@ export function parseLog(out: string): LogCommit[] {
  * went into, renames found (-M), names as they are (-z). The whole repository's, not only the projects' folders: a
  * folder moved into place (a rename from outside) keeps its history.
  */
-export async function readLog(repo: string, commit: string, except: readonly string[], onCommit: (c: LogCommit) => boolean): Promise<void> {
+export async function readLog(
+  repo: string,
+  commit: string,
+  except: readonly string[],
+  onCommit: (c: LogCommit) => boolean | Promise<boolean>,
+): Promise<void> {
   const args = [
     "log",
     "--first-parent",
@@ -157,9 +162,12 @@ export async function readLog(repo: string, commit: string, except: readonly str
     "--name-status",
     "-z",
     "--no-color",
-    // Whatever the config says: paths from the root (diff.relative), no signatures in the output (log.showSignature)
+    // Whatever the config says: paths from the root (diff.relative), no signatures in the output (log.showSignature),
+    // the first commit's files too (log.showRoot), UTF-8 (i18n.logOutputEncoding, still Shift_JIS on some computers)
     "--no-relative",
     "--no-show-signature",
+    "--root",
+    "--encoding=UTF-8",
     // .mailmap's names (%aN, %cN), not as each computer spelled them
     "--use-mailmap",
     `--format=%x1e${FIELDS.join("%x00")}`,
@@ -170,11 +178,24 @@ export async function readLog(repo: string, commit: string, except: readonly str
   const input = except.length ? `--\n${except.map((f) => `:(top,exclude,literal)${f}\n`).join("")}` : undefined;
   const parser = new LogParser();
   let more = true;
-  await gitStream(repo, args, input, (chunk) => {
-    for (const c of parser.push(chunk)) if (more) more = onCommit(c);
+  const feed = async (commits: LogCommit[]) => {
+    for (const c of commits) {
+      if (!more) return;
+      more = await onCommit(c);
+    }
+  };
+  await gitStream(repo, args, input, async (chunk) => {
+    await feed(parser.push(chunk));
     return more;
   });
-  if (more) for (const c of parser.end()) if (more) more = onCommit(c);
+  if (more) await feed(parser.end());
+}
+
+/** Whether a folder's dashboards/ has a dash.json in a commit (`folder` "" for the root). */
+export async function hasDashboards(repo: string, commit: string, folder: string): Promise<boolean> {
+  // <commit>:<path> reads the path as it is (no pattern); a folder that is not there is no dashboards.
+  const out = await gitTry(repo, ["ls-tree", "-z", "--name-only", `${commit}:${folder ? `${folder}/` : ""}dashboards`]);
+  return out !== undefined && out.split("\0").some((n) => n.endsWith(".dash.json"));
 }
 
 /**
@@ -245,8 +266,11 @@ export interface HistoryOptions {
   emails: boolean;
   /** The commit's date: who changed a project most is counted over the year before it. */
   date: string;
-  /** A shallow clone's commits where it stops: the history stops before them (their files are not known). */
-  boundary?: ReadonlySet<string>;
+  /**
+   * Whether a folder still has dashboards after a commit (`hasDashboards`): then a dashboard renamed out of it is one
+   * dashboard moved, not the folder (the folder's history stays its own). Default: never.
+   */
+  remains?: (commit: string, folder: string) => Promise<boolean>;
 }
 
 /**
@@ -256,7 +280,10 @@ export interface HistoryOptions {
  */
 export class HistoryBuilder {
   readonly commits: CommitEntry[] = [];
+  /** There are older commits than `max` of them. */
   truncated = false;
+  /** Read to a commit without a parent that is not where a shallow clone stops: the whole history is here. */
+  sawRoot = false;
   private readonly owners: Owners;
   private readonly included = new Map<string, ProjectEntry>();
   private readonly byDash = new Map<string, Track>();
@@ -266,6 +293,7 @@ export class HistoryBuilder {
   private readonly last = new Map<string, { lastCommit?: number }[]>();
   private readonly counts = new Map<ProjectEntry, Map<string, number>>();
   private readonly since: number;
+  private stops: ReadonlySet<string> = new Set();
 
   constructor(
     found: readonly string[],
@@ -304,6 +332,11 @@ export class HistoryBuilder {
     }
   }
 
+  /** A shallow clone's commits where it stops: the history stops before them (git has them without their parents, so their files are not known). */
+  boundary(commits: ReadonlySet<string>): void {
+    this.stops = commits;
+  }
+
   /** The dashboards a file is of (`own`: theirs; else one they read), under the names it has at this commit. */
   private tracksOf(file: string): [Track, boolean][] {
     const out: [Track, boolean][] = [];
@@ -317,8 +350,11 @@ export class HistoryBuilder {
   }
 
   /** Read the next (older) commit. False: there are enough. */
-  add(c: LogCommit): boolean {
-    if (this.options.boundary?.has(c.sha)) return false;
+  async add(c: LogCommit): Promise<boolean> {
+    if (this.stops.has(c.sha)) return false;
+    if (!c.parent) this.sawRoot = true;
+    // A folder moved in this commit is the project's in this commit too (a dashboard deleted as it moved).
+    await this.moves(c);
     const touched = new Map<Track, boolean>();
     const files: CommitFile[] = [];
     const inc = (o: { project: string } | undefined) => (o && this.included.has(o.project) ? o.project : undefined);
@@ -326,8 +362,7 @@ export class HistoryBuilder {
       const tracks = [...this.tracksOf(f.path), ...(f.from !== undefined ? this.tracksOf(f.from) : [])];
       for (const [t, own] of tracks) touched.set(t, own || touched.get(t) === true);
       const from = f.from === undefined ? undefined : this.owners.at(f.from);
-      // A file outside the projects that a dashboard reads (`../shared/sales.csv`), or a dashboard's under a name it
-      // had outside them: that dashboard's project.
+      // A dashboard's file under a name it had outside the projects (a draft moved into one): that dashboard's project.
       const project = inc(this.owners.at(f.path)) ?? inc(from) ?? tracks[0]?.[0].project.path;
       if (project === undefined) continue;
       const fromProject = inc(from);
@@ -339,10 +374,7 @@ export class HistoryBuilder {
         ...(fromProject !== undefined && fromProject !== project ? { fromProject } : {}),
       });
     }
-    if (!files.length && !touched.size) {
-      this.moves(c);
-      return true;
-    }
+    if (!files.length && !touched.size) return true;
     if (this.commits.length >= this.options.max) {
       this.truncated = true;
       return false;
@@ -377,7 +409,6 @@ export class HistoryBuilder {
     for (const f of c.files) for (const e of this.last.get(f.path) ?? []) e.lastCommit ??= index;
     this.deletions(c, index);
     this.renames(c, index);
-    this.moves(c);
     return true;
   }
 
@@ -438,10 +469,10 @@ export class HistoryBuilder {
   }
 
   /**
-   * A project's folder moved in this commit (its dashboards renamed from `<old>/dashboards/` to `<now>/dashboards/`):
-   * for the commits before, `<old>` is that project's.
+   * A project's folder moved in this commit (its dashboards renamed from `<old>/dashboards/` to `<now>/dashboards/`,
+   * and none left in `<old>`): from this commit back, `<old>` is that project's.
    */
-  private moves(c: LogCommit): void {
+  private async moves(c: LogCommit): Promise<void> {
     const moved: [string, string][] = [];
     for (const f of c.files) {
       if (f.status !== "R" || f.from === undefined) continue;
@@ -450,9 +481,11 @@ export class HistoryBuilder {
       const rel = to.folder ? f.path.slice(to.folder.length + 1) : f.path;
       if (!DASH.test(rel) || !(f.from === rel || f.from.endsWith(`/${rel}`))) continue;
       const old = f.from === rel ? "" : f.from.slice(0, -rel.length - 1);
-      if (old !== to.folder && !this.owners.has(old)) moved.push([old, to.project]);
+      if (old !== to.folder && !this.owners.has(old) && !moved.some(([m]) => m === old)) moved.push([old, to.project]);
     }
-    for (const [old, project] of moved) this.owners.moved(old, project);
+    for (const [old, project] of moved) {
+      if (!(await this.options.remains?.(c.sha, old))) this.owners.moved(old, project);
+    }
   }
 
   /** Who changed each project most in the year before the commit: at most 3, most commits first. */
