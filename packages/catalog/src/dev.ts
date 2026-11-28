@@ -28,105 +28,161 @@ function relative(from: string, to: string): string {
   return [...a.slice(i).map(() => ".."), ...b.slice(i)].join("/") || ".";
 }
 
-/** A string literal at the start ("…", '…', or `…` with no ${…}): its text, or undefined (also for one with a \). */
+/** A string literal at the start ("…", '…', or `…` with no ${…}). */
 const STRING = /^(?:"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\$]|\\.|\$(?!\{))*)`)/;
-const stringAt = (text: string): string | undefined => {
-  const m = STRING.exec(text);
-  const value = m ? (m[1] ?? m[2] ?? m[3]) : undefined;
-  return value === undefined || value.includes("\\") ? undefined : value;
-};
+/** A value that is only a string literal: its text, or undefined (also for one with a \, which would need unescaping). */
+function literal(value: string): string | undefined {
+  const m = STRING.exec(value);
+  const text = m && m[0].length === value.length ? (m[1] ?? m[2] ?? m[3]) : undefined;
+  return text === undefined || text.includes("\\") ? undefined : text;
+}
 
-/** The text without its comments (strings kept as they are: "http://…" is not a comment). */
+/** After these, a / starts a regular expression (`replace(/^\/api\//, "")`), not a division. */
+const BEFORE_REGEX = new Set(["", "(", ",", "=", ":", "[", "!", "&", "|", "?", "{", "}", ";", "+", "-", "*", "%", "<", ">", "~", "^"]);
+
+/** Where the string or regular expression literal that starts at `i` ends (the index after it), or -1. */
+function literalEnd(text: string, i: number, prev: string): number {
+  const ch = text[i];
+  if (ch === '"' || ch === "'" || ch === "`") {
+    const m = STRING.exec(text.slice(i));
+    return m ? i + m[0].length : -1;
+  }
+  if (ch !== "/" || text[i + 1] === "/" || text[i + 1] === "*" || !BEFORE_REGEX.has(prev)) return -1;
+  let inClass = false;
+  for (let j = i + 1; j < text.length; j++) {
+    const c = text[j];
+    if (c === "\n") return -1;
+    if (c === "\\") j++;
+    else if (c === "[") inClass = true;
+    else if (c === "]") inClass = false;
+    else if (c === "/" && !inClass) return j + 1;
+  }
+  return -1;
+}
+
+/** The text without its comments (strings and regular expressions kept: "http://…" and /\/api\// are not comments). */
 function withoutComments(text: string): string {
   let out = "";
+  let prev = "";
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]!;
-    if (ch === '"' || ch === "'" || ch === "`") {
-      const m = STRING.exec(text.slice(i));
-      if (m) {
-        out += m[0];
-        i += m[0].length - 1;
-        continue;
-      }
-    } else if (ch === "/" && text[i + 1] === "/") {
-      const end = text.indexOf("\n", i);
-      i = end < 0 ? text.length : end - 1;
+    const end = literalEnd(text, i, prev);
+    if (end > 0) {
+      out += text.slice(i, end);
+      i = end - 1;
+      prev = text[i]!;
       continue;
-    } else if (ch === "/" && text[i + 1] === "*") {
-      const end = text.indexOf("*/", i + 2);
-      i = end < 0 ? text.length : end + 1;
+    }
+    if (ch === "/" && text[i + 1] === "/") {
+      const nl = text.indexOf("\n", i);
+      i = nl < 0 ? text.length : nl - 1;
+      continue;
+    }
+    if (ch === "/" && text[i + 1] === "*") {
+      const close = text.indexOf("*/", i + 2);
+      i = close < 0 ? text.length : close + 1;
       out += " ";
       continue;
     }
     out += ch;
+    if (!/\s/.test(ch)) prev = ch;
   }
   return out;
 }
 
 /**
- * What the object (text that starts with its `{`) sets `key` to: the text after `key:`, for its own key only (not one
- * of an object inside it: `hmr: { port }` is not the server's port). `{ key }` (a variable of that name) is "", which is
- * not something written out. Undefined when it does not set it.
+ * The keys an object sets (text that starts with its `{`), with what each is set to as written (trimmed): its own keys
+ * only (`hmr: { port }` is not the server's port). `{ key }` (a variable of that name) is "", which is not something
+ * written out. `spread`: it has `...x` or a computed `[key]`, so any key may be set in a way not written here.
+ * Undefined when the object does not end.
  */
-function ownValue(object: string, key: string): string | undefined {
+function entriesOf(object: string): { values: Map<string, string>; spread: boolean } | undefined {
   if (!object.startsWith("{")) return undefined;
-  const at = new RegExp(`^${key}\\s*(?::\\s*|(?=[,}]))`);
+  const values = new Map<string, string>();
+  let spread = false;
+  let start = 1;
+  const entry = (end: number) => {
+    const text = object.slice(start, end).trim();
+    start = end + 1;
+    if (!text) return;
+    if (text.startsWith("...") || text.startsWith("[")) {
+      spread = true;
+      return;
+    }
+    const m = /^(?:([A-Za-z_$][\w$]*)|"([^"\\]*)"|'([^'\\]*)')\s*(:)?\s*/.exec(text);
+    // (A method, `configureServer() {…}`, is no setting read here.)
+    if (m) values.set(m[1] ?? m[2] ?? m[3]!, m[4] ? text.slice(m[0].length) : "");
+  };
   let depth = 0;
+  let prev = "";
   for (let i = 0; i < object.length; i++) {
     const ch = object[i]!;
-    if (ch === '"' || ch === "'" || ch === "`") {
-      const m = STRING.exec(object.slice(i));
-      if (m) i += m[0].length - 1;
+    const end = literalEnd(object, i, prev);
+    if (end > 0) {
+      i = end - 1;
+      prev = object[i]!;
       continue;
     }
     if (ch === "(" || ch === "{" || ch === "[") depth++;
     else if (ch === ")" || ch === "}" || ch === "]") {
-      if (--depth === 0) return undefined;
-    } else if (depth === 1 && /[{,\s]/.test(object[i - 1]!)) {
-      const m = at.exec(object.slice(i));
-      if (m) return m[0].trimEnd().endsWith(":") ? object.slice(i + m[0].length) : "";
-    }
+      if (--depth === 0) {
+        entry(i);
+        return { values, spread };
+      }
+    } else if (ch === "," && depth === 1) entry(i);
+    if (!/\s/.test(ch)) prev = ch;
   }
   return undefined;
 }
 
 /**
- * Where a `root:` value points: a folder from the repository's root, `cwd` + a string, or the config's folder +
- * `path.resolve(import.meta.dirname, "…")` (or `__dirname`, `fileURLToPath(new URL("…", import.meta.url))`).
- * Undefined when it is not one of these.
+ * Where a `root:` value points: `cwd` + a string, or the config's folder + `path.resolve(import.meta.dirname, "…")`
+ * (or `__dirname`, `fileURLToPath(new URL("…", import.meta.url))`). Undefined when it is not one of these.
  */
 function rootOf(value: string, cwd: string, configFolder: string): string | undefined {
-  const literal = stringAt(value);
-  if (literal !== undefined) return joinPath(cwd, literal);
-  const here = /^(?:path\.)?(?:resolve|join)\(\s*(?:import\.meta\.dirname|__dirname)\s*(?:,\s*(["'])([^"'\\]*)\1\s*)?\)/.exec(value);
+  const text = literal(value);
+  if (text !== undefined) return joinPath(cwd, text);
+  const here = /^(?:path\.)?(?:resolve|join)\(\s*(?:import\.meta\.dirname|__dirname)\s*(?:,\s*(["'])([^"'\\]*)\1\s*)?\)$/.exec(value);
   if (here) return joinPath(configFolder, here[2] ?? ".");
-  const url = /^fileURLToPath\(\s*new URL\(\s*(["'])([^"'\\]*)\1\s*,\s*import\.meta\.url\s*\)\s*\)/.exec(value);
+  const url = /^fileURLToPath\(\s*new URL\(\s*(["'])([^"'\\]*)\1\s*,\s*import\.meta\.url\s*\)\s*\)$/.exec(value);
   if (url) return joinPath(configFolder, url[2]!);
-  if (/^(?:import\.meta\.dirname|__dirname)\s*[,}]/.test(value)) return configFolder;
+  if (/^(?:import\.meta\.dirname|__dirname)$/.test(value)) return configFolder;
   return undefined;
 }
 
-/** The config's options object (from its `{`): `defineConfig({ … })` or `export default { … }`. */
+/**
+ * The options object the config exports (from its `{`): `export default defineConfig({ … })`, `export default { … }`,
+ * `export default defineConfig(({ mode }) => ({ … }))`, or the same with `module.exports =`.
+ */
 function optionsOf(text: string): string | undefined {
-  const define = /\bdefineConfig\s*\(\s*(?=\{)/.exec(text) ?? /\bexport\s+default\s+(?=\{)/.exec(text);
-  return define ? text.slice(define.index + define[0].length) : undefined;
+  const m = /(?:\bexport\s+default|\bmodule\.exports\s*=)\s*(?:defineConfig\s*\(\s*(?:(?:async\s*)?(?:\([^()]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\(\s*)?)?(?=\{)/.exec(text);
+  return m ? text.slice(m.index + m[0].length) : undefined;
 }
 
-/** The project folder the config's devbi() opens (from the repository's root), and the config's options. */
-function projectOfConfig(text: string, file: string, cwd: string): { project: string; options: string } | undefined {
+/** What a config is for: the project folder its devbi() opens and its options, or "unknown" (it calls devbi(), but how is not written out). */
+type ConfigFor = { project: string; options: Map<string, string> } | "unknown";
+
+/** Undefined: the config does not call devbi(). */
+function projectOfConfig(text: string, file: string, cwd: string): ConfigFor | undefined {
   const plugin = /import\s+(\w+)\s+from\s*["']@devbi\/vite["']/.exec(text)?.[1] ?? "devbi";
   const call = new RegExp(`\\b${plugin}\\s*\\(\\s*`).exec(text);
-  const options = optionsOf(text);
-  if (!call || options === undefined) return undefined;
-  // devbi() (dir: the project's folder, "." when not given) or devbi({ … }); not devbi(options), a variable.
+  if (!call) return undefined;
+  const exported = optionsOf(text);
+  const options = exported === undefined ? undefined : entriesOf(exported);
+  if (!options || options.spread) return "unknown";
+  // devbi() (its dir is the project's folder, "."), or devbi({ … }) with dir written out; not devbi(options).
   const args = text.slice(call.index + call[0].length);
-  const dirValue = args.startsWith(")") ? undefined : ownValue(args, "dir");
-  if (!args.startsWith(")") && !args.startsWith("{")) return undefined;
-  const dir = dirValue === undefined ? "." : stringAt(dirValue);
-  const rootValue = ownValue(options, "root");
+  let dir: string | undefined = ".";
+  if (!args.startsWith(")")) {
+    const own = entriesOf(args);
+    if (!own || own.spread) return "unknown";
+    const value = own.values.get("dir");
+    if (value !== undefined) dir = literal(value);
+  }
+  const rootValue = options.values.get("root");
   const root = rootValue === undefined ? cwd : rootOf(rootValue, cwd, folderOf(file));
   const project = root === undefined || dir === undefined ? undefined : joinPath(root, dir);
-  return project === undefined ? undefined : { project, options };
+  return project === undefined ? "unknown" : { project, options: options.values };
 }
 
 /** The package manager the folder's (or a folder above's) lock file says. */
@@ -157,12 +213,50 @@ async function scriptsOf(tree: GitTree, folder: string): Promise<Record<string, 
   }
 }
 
+/** Vite's options that take a value (`--port 3000`), and those that may (`--host`, `--host 0.0.0.0`). */
+const VALUE = new Set(["--config", "-c", "--port", "--base", "--mode", "-m", "--logLevel", "-l", "--configLoader", "--filter", "-f"]);
+const MAYBE_VALUE = new Set(["--host", "--open"]);
+/** What may come before `vite` in a script's command: `cross-env X=1 vite`, `pnpm exec vite`. */
+const BEFORE_VITE = new Set(["cross-env", "npx", "bunx", "pnpm", "exec", "yarn"]);
+
+/**
+ * The options of the script's `vite` (or `vite dev`, `vite serve`) when the script starts Vite's dev server in its own
+ * folder, with no root of its own (`vite src`) and not after a `cd`. Undefined otherwise.
+ */
+function viteOptions(script: string): Map<string, string | true> | undefined {
+  for (const command of script.split(/&&|\|\||;/)) {
+    const words = command.trim().split(/\s+/).map((w) => w.replace(/^(["'])(.*)\1$/, "$2"));
+    if (words[0] === "cd") return undefined;
+    const at = words.indexOf("vite");
+    if (at < 0) continue;
+    if (!words.slice(0, at).every((w) => BEFORE_VITE.has(w) || /^[A-Za-z_]\w*=/.test(w))) return undefined;
+    const rest = words.slice(at + 1);
+    if (rest[0] === "dev" || rest[0] === "serve") rest.shift();
+    const options = new Map<string, string | true>();
+    for (let i = 0; i < rest.length; i++) {
+      const w = rest[i]!;
+      if (!w.startsWith("-")) return undefined; // build, preview, or a root
+      const eq = w.indexOf("=");
+      if (eq > 0) options.set(w.slice(0, eq), w.slice(eq + 1));
+      else if (VALUE.has(w) && i + 1 < rest.length) options.set(w, rest[++i]!);
+      else if (MAYBE_VALUE.has(w) && i + 1 < rest.length && !rest[i + 1]!.startsWith("-")) options.set(w, rest[++i]!);
+      else options.set(w, true);
+    }
+    return options;
+  }
+  return undefined;
+}
+
 /** A script that starts Vite's dev server with this config (`--config <rel>`, or none for the default one). */
-function devScript(scripts: Record<string, string>, rel: string | undefined): [string, string] | undefined {
-  const starts = Object.entries(scripts).filter(([, v]) => /(?:^|&&\s*|\s)vite(?:\s+(?:dev|serve))?(?:\s|$)/.test(v) && !/\bvite\s+(?:build|preview|optimize)\b/.test(v));
-  const config = (v: string) => /\s(?:--config|-c)(?:=|\s+)(\S+)/.exec(v)?.[1]?.replace(/^\.\//, "").replace(/^(["'])(.*)\1$/, "$2");
-  const ok = starts.filter(([, v]) => config(v) === rel);
-  return ok.find(([k]) => k === "dev") ?? ok[0];
+function devScript(scripts: Record<string, string>, rel: string | undefined): { name: string; options: Map<string, string | true> } | undefined {
+  const found = Object.entries(scripts).flatMap(([name, script]) => {
+    const options = viteOptions(script);
+    if (!options) return [];
+    const config = options.get("--config") ?? options.get("-c");
+    const named = typeof config === "string" ? config.replace(/^\.\//, "") : undefined;
+    return named === rel ? [{ name, options }] : [];
+  });
+  return found.find((x) => x.name === "dev") ?? found[0];
 }
 
 const configsIn = new WeakMap<GitTree, string[]>();
@@ -175,6 +269,44 @@ function configsOf(tree: GitTree): string[] {
     configsIn.set(tree, list);
   }
   return [...list];
+}
+
+/** The command and URL, from the config's options and the script that starts it. Undefined when they are not written out plainly. */
+async function entryOf(tree: GitTree, file: string, cwd: string, options: Map<string, string>): Promise<DevServerEntry | undefined> {
+  const rel = isDefault(nameOf(file)) && cwd === folderOf(file) ? undefined : relative(cwd, file);
+  const manager = managerOf(tree, cwd);
+  const script = devScript(await scriptsOf(tree, cwd), rel);
+  const command = script ? `${RUN[manager]} ${script.name}` : `${EXEC[manager]}${rel ? ` --config ${rel}` : ""}`;
+  const fromScript = (key: string) => {
+    const v = script?.options.get(key);
+    return typeof v === "string" ? v : undefined;
+  };
+
+  const serverValue = options.get("server");
+  const server = serverValue === undefined ? { values: new Map<string, string>(), spread: false } : entriesOf(serverValue);
+  if (!server || server.spread) return undefined;
+  const setting = (key: string) => server.values.get(key);
+
+  const portText = fromScript("--port") ?? setting("port") ?? "5173";
+  if (!/^\d{1,5}$/.test(portText)) return undefined;
+
+  const hostValue = setting("host");
+  const hostText = hostValue === undefined || hostValue === "true" ? "localhost" : literal(hostValue);
+  if (hostText === undefined) return undefined;
+  // 0.0.0.0, ::, "" (every address): opened on this computer.
+  const host = /^[A-Za-z0-9][\w.-]*$/.test(hostText) && hostText !== "0.0.0.0" ? hostText : "localhost";
+
+  const httpsValue = setting("https");
+  if (httpsValue !== undefined && httpsValue !== "true" && httpsValue !== "false" && !httpsValue.startsWith("{")) return undefined;
+  const https = httpsValue !== undefined && httpsValue !== "false";
+
+  const baseValue = options.get("base");
+  const baseText = fromScript("--base") ?? (baseValue === undefined ? "/" : literal(baseValue));
+  if (baseText === undefined) return undefined;
+  // "./" and "" (relative, for the build): the dev server is at /.
+  const base = baseText.startsWith("/") ? baseText.replace(/\/?$/, "/") : "/";
+
+  return { folder: cwd, command, url: `${https ? "https" : "http"}://${host}:${Number(portText)}${base}`, config: file };
 }
 
 /** The dev server for the project in `project` (from the repository's root), when a Vite config says it. */
@@ -199,20 +331,11 @@ export async function devServerOf(tree: GitTree, project: string): Promise<DevSe
     // Where vite runs: the config's folder for vite.config.*, else the package's folder (`vite --config e2e/x.ts`).
     const cwd = isDefault(name) ? folder : (upward(folder).find((d) => tree.files.has(inFolder(d, "package.json"))) ?? folder);
     const found = projectOfConfig(text, file, cwd);
-    if (found?.project !== project) continue;
-    const rel = isDefault(name) && cwd === folder ? undefined : relative(cwd, file);
-    const manager = managerOf(tree, cwd);
-    const script = devScript(await scriptsOf(tree, cwd), rel);
-    const command = script ? `${RUN[manager]} ${script[0]}` : `${EXEC[manager]}${rel ? ` --config ${rel}` : ""}`;
-    const server = ownValue(found.options, "server");
-    const setting = (key: string) => (server === undefined ? undefined : ownValue(server, key));
-    const port = Number((script && /--port(?:=|\s+)(\d+)/.exec(script[1])?.[1]) ?? /^\d{2,5}\b/.exec(setting("port") ?? "")?.[0] ?? 5173);
-    const host = stringAt(setting("host") ?? "");
-    const https = setting("https") !== undefined && !/^false\b/.test(setting("https")!);
-    const baseValue = ownValue(found.options, "base");
-    const base = (baseValue && stringAt(baseValue)) ?? "/";
-    const url = `${https ? "https" : "http"}://${host === undefined || !/^[\w.-]+$/.test(host) || host === "0.0.0.0" ? "localhost" : host}:${port}${base.startsWith("/") ? base.replace(/\/?$/, "/") : "/"}`;
-    return { folder: cwd, command, url, config: file };
+    // The project's own config (vite.config.* here or above) that is not written out plainly: no guess from another
+    // one that points here (an e2e config, which may do things of its own when it is run).
+    if (found === "unknown" && isDefault(name) && near(file) < chain.length) return undefined;
+    if (found === undefined || found === "unknown" || found.project !== project) continue;
+    return entryOf(tree, file, cwd, found.options);
   }
   return undefined;
 }

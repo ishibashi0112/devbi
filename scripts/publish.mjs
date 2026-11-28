@@ -128,15 +128,17 @@ if (!todo.length) {
 // Carrying on after a stop is fine, but a version that went out before this commit was made is other code: the new
 // packages would use it from npm (a package added since the last release would get dependencies without what it needs).
 const madeAt = Date.parse(output("git", ["show", "-s", "--format=%cI", "HEAD"]).stdout.trim());
+const unread = [];
 const older = packages.filter((item) => {
   if (todo.includes(item)) return false;
+  let at = Number.NaN;
   try {
-    const at = Date.parse(JSON.parse(npm(["view", item.pkg.name, "time", "--json"]).stdout)[version]);
-    return at < madeAt;
-  } catch {
-    return false;
-  }
+    at = Date.parse(JSON.parse(npm(["view", item.pkg.name, "time", "--json"]).stdout)[version]);
+  } catch {}
+  if (Number.isNaN(at) || Number.isNaN(madeAt)) unread.push(item.pkg.name);
+  return at < madeAt;
 });
+if (unread.length) notice(`${unread.join("、")} の ${version} を npm に出した日時を読めませんでした（npm view <名前> time）。少し待ってから、もう一度`);
 if (older.length) {
   notice(
     `${older.map(({ pkg }) => pkg.name).join("、")} の ${version} は、このコミット（${commit}）より前に npm に出ています。このコミットのコードとは違うので、版を上げてから出します（node scripts/version.mjs <次の版>。docs/releasing.md）`,

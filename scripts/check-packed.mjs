@@ -105,7 +105,8 @@ for (const manager of ["npm", "pnpm"]) {
     run("git", args, app, { GIT_AUTHOR_NAME: "check-packed", GIT_AUTHOR_EMAIL: "check-packed@example.com", GIT_COMMITTER_NAME: "check-packed", GIT_COMMITTER_EMAIL: "check-packed@example.com" });
   git("init", "-q", "-b", "main");
   git("add", "-A");
-  git("-c", "commit.gpgsign=false", "commit", "-q", "-m", "最初のコミット");
+  // (Not signed, and no hooks of this computer's git settings: a commit-msg check would refuse the message.)
+  git("-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", "最初のコミット");
   const catalogOut = path.join(out, `catalog-${manager}`);
   // (npm exec needs -- before the command's own options; pnpm exec would pass it on.)
   run(manager, ["exec", "devbi-catalog", ...(manager === "npm" ? ["--"] : []), "--out", catalogOut], app);

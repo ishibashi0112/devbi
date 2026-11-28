@@ -4,6 +4,8 @@
 
 - `devbi-catalog`: 管理画面（1 つのファイルの `index.html`）と、同じ中身の `catalog.json` を作る。`--open` で、作ってブラウザで開く
 
+npm には次の公開（0.1.1 の次の版）から出ます。
+
 ```sh
 npm i -D @devbi/catalog
 npx devbi-catalog --open    # リポジトリのどこかで。catalog/ に書いて、ブラウザで開く
