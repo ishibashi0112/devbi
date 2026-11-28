@@ -79,6 +79,8 @@ export interface ProjectEntry {
   owners: { name: string; commits: number }[];
   /** Dashboards that are no longer there, newest first. */
   deleted: DeletedDashboard[];
+  /** Where its built site is in production (the config's `site`): the list of its dashboards. */
+  open: Place[];
 }
 
 export interface HistoryInfo {
@@ -133,6 +135,8 @@ export interface DeletedDashboard {
   name: string;
   /** From the project, as it was. */
   file: string;
+  /** From the repository's root, as it was (the project's folder may have moved since). */
+  path: string;
   /** The commit that deleted it (a place in `commits`). */
   commit: number;
   /** The commit before that one (its first parent), where the file still is. */
@@ -158,6 +162,8 @@ export interface DashboardEntry {
   file: string;
   title?: string;
   description?: string;
+  /** The grid's columns (dash.json's `columns`, else 12), when its dash.json could be read: the tiles' x and w are in these. */
+  columns?: number;
   tiles: TileEntry[];
   /** The metrics files it reads (by name). */
   metrics: string[];
@@ -224,7 +230,7 @@ export interface MetricsEntry {
   data: string[];
   /** The SQL files its model reads (`read_api('name')`). */
   datasets: string[];
-  /** The URLs its model reads (`read_parquet('https://…')`). */
+  /** The URLs its model reads (`read_parquet('https://…')`), without a user, password, query or fragment (they may hold a key). */
   urls: string[];
   /** The dashboards that read it. */
   usedBy: string[];

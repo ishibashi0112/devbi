@@ -8,7 +8,7 @@ export {
   DEFAULT_MAX_COMMITS,
   type CatalogOptions,
 } from "./catalog.js";
-export { runCatalogCommand, type CommandIo } from "./command.js";
+export { openFile, runCatalogCommand, type CommandIo } from "./command.js";
 export {
   configJsonSchema,
   configSchema,
@@ -24,5 +24,6 @@ export {
 } from "./config.js";
 export { commitSource, git, gitStream, gitText, GitError, GitTree, normalizePath, type TreeEntry } from "./git.js";
 export { HistoryBuilder, LogParser, MIN_GIT, parseLog, prOf, readLog, type HistoryOptions, type LogCommit, type LogFile } from "./history.js";
+export { pageAssets, renderPage, scriptJson, type PageAssets } from "./page.js";
 export { linkTo, parseRemote, remoteLinks, LINK_KINDS, type LinkKind, type LinkTemplates, type Remote, type RemoteKind } from "./remote.js";
 export * from "./types.js";

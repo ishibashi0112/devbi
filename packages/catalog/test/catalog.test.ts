@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { buildCatalog, commitSource, defineConfig, GitTree, problemCount, type Catalog, type ProjectEntry } from "../src/index.js";
+import { shownUrl } from "../src/catalog.js";
 import { commit, dash, Link, repo, run, tempDir, write } from "./repo.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -278,6 +279,42 @@ describe("a project's contents", () => {
     expect(JSON.stringify(o)).not.toMatch(/127\.0\.0\.1|SECRET|x-access-token/);
   });
 
+  it("shows a URL a model reads without its user, password and query (they may hold a key)", async () => {
+    const dir = repo({
+      "p/dashboards/a.dash.json": dash({ title: "a", tiles: [] }),
+      "p/models/web.metrics.yaml": [
+        "model: >-",
+        "  SELECT * FROM read_csv('https://user:hunter2@files.example/sales.csv?X-Amz-Signature=abc#x')",
+        "  UNION ALL SELECT * FROM read_parquet('https://files.example/a%20b.parquet')",
+        "measures:",
+        "  n: { sql: COUNT(*) }",
+      ].join("\n"),
+    });
+    const c = await buildCatalog({ repo: dir, env });
+    expect(project(c, "p").metrics[0]!.urls).toEqual(["https://files.example/sales.csv", "https://files.example/a%20b.parquet"]);
+    expect(JSON.stringify(c)).not.toMatch(/hunter2|Signature/);
+    // The same text otherwise: not re-encoded, nothing dropped, and only what may hold a key taken out.
+    expect(
+      [
+        "https://u:p@files.example:99999/a.csv?sv=1&sig=x#y",
+        "https://例え.jp/データ{a,b}.csv",
+        "abfss://myfs@myaccount.dfs.core.windows.net/path/f.parquet",
+        "az://key:secret@container/f.parquet",
+        "s3://bucket/data/2024-0?.parquet",
+        "s3://bucket/f.parquet?s3_secret_access_key=abc&s3_region=x",
+        "C:\\data\\x.csv",
+      ].map(shownUrl),
+    ).toEqual([
+      "https://files.example:99999/a.csv",
+      "https://例え.jp/データ{a,b}.csv",
+      "abfss://myfs@myaccount.dfs.core.windows.net/path/f.parquet",
+      "az://container/f.parquet",
+      "s3://bucket/data/2024-0?.parquet",
+      "s3://bucket/f.parquet",
+      "C:\\data\\x.csv",
+    ]);
+  });
+
   it("leaves the SQL text out with sql: false", async () => {
     const dir = repo(reports);
     const c = await buildCatalog({ repo: dir, env, sql: false });
@@ -357,6 +394,7 @@ describe("a project's contents", () => {
     expect(c.views).toBe("../catalog-views/views.json");
     const p = project(c, "p");
     expect([p.title, p.owner]).toEqual(["売上のプロジェクト", "営業企画"]);
+    expect([p.open, project(c, "q").open]).toEqual([[{ label: "本番", url: "https://reports.corp.local/sales/" }], []]);
     expect(p.dashboards.map((d) => [d.name, d.open])).toEqual([
       ["my", [{ label: "本番", url: "https://app.corp.local/my" }]],
       [

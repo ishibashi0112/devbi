@@ -1,8 +1,8 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import Ajv from "ajv";
 import { describe, expect, it } from "vitest";
-import { configJsonSchema, excluded, parseConfig, projectKey, runCatalogCommand } from "../src/index.js";
+import { configJsonSchema, excluded, openFile, parseConfig, projectKey, runCatalogCommand } from "../src/index.js";
 import { dash, repo, tempDir } from "./repo.js";
 
 
@@ -101,10 +101,23 @@ describe("devbi-catalog.yaml", () => {
 });
 
 describe("devbi-catalog", () => {
+  const opened: string[] = [];
+  let fail = false;
   const runCli = async (cwd: string, ...args: string[]) => {
     let stdout = "";
     let stderr = "";
-    const status = await runCatalogCommand(args, { cwd, env: {}, stdout: (t) => (stdout += t), stderr: (t) => (stderr += t) });
+    const status = await runCatalogCommand(args, {
+      cwd,
+      env: {},
+      stdout: (t) => (stdout += t),
+      stderr: (t) => (stderr += t),
+      // The page's own script is tested in e2e/ (it is built by vite): here, only that the page is written.
+      page: async () => ({ script: "/* page */", style: "/* style */" }),
+      open: async (file) => {
+        if (fail) throw new Error("no browser");
+        opened.push(file);
+      },
+    });
     return { status, stdout, stderr };
   };
 
@@ -118,17 +131,50 @@ describe("devbi-catalog", () => {
     expect(r.stderr).toContain("p/dashboards/bad.dash.json: ");
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("プロジェクト 1、ダッシュボード 2、変更 1、問題 1（main の ");
+    expect(r.stdout).toContain(`${path.join(out, "index.html")}: `);
     const written = JSON.parse(readFileSync(path.join(out, "catalog.json"), "utf8"));
     expect(written.projects[0].path).toBe("p");
+    const html = readFileSync(path.join(out, "index.html"), "utf8");
+    expect(html).toContain("<script>/* page */</script>");
+    expect(JSON.parse(/<script type="application\/json" id="devbi-catalog">(.*?)<\/script>/s.exec(html)![1]!)).toEqual(written);
+    expect(opened).toEqual([]);
+    expect((await runCli(dir, "--out", out, "--open")).status).toBe(0);
+    expect(opened).toEqual([path.join(out, "index.html")]);
+    fail = true;
+    const no = await runCli(dir, "--out", out, "--open");
+    expect([no.status, no.stderr]).toEqual([0, expect.stringContaining(`ブラウザで開けませんでした。${path.join(out, "index.html")} を開いてください`)]);
+    fail = false;
 
     const json = await runCli(dir, "--json", "--no-sql");
     expect(JSON.parse(json.stdout).repo.commit).toBe(written.repo.commit);
     expect((await runCli(dir, "--json", "--strict")).status).toBe(1);
   });
 
+  it.skipIf(process.platform !== "linux")("opens a file with xdg-open, and fails when it fails at once or is not there", async () => {
+    const bin = tempDir();
+    const saved = process.env.PATH;
+    const opener = (code: number) => {
+      writeFileSync(path.join(bin, "xdg-open"), `#!/bin/sh\necho "$1" > "${bin}/opened"\nexit ${code}\n`, { mode: 0o755 });
+    };
+    try {
+      process.env.PATH = `${bin}${path.delimiter}${saved}`;
+      opener(0);
+      await expect(openFile("/a b/index.html")).resolves.toBeUndefined();
+      expect(readFileSync(path.join(bin, "opened"), "utf8")).toBe("/a b/index.html\n");
+      opener(3);
+      await expect(openFile("/x/index.html")).rejects.toThrow("終了コード 3");
+      process.env.PATH = bin;
+      rmSync(path.join(bin, "xdg-open"));
+      await expect(openFile("/x/index.html")).rejects.toThrow();
+    } finally {
+      process.env.PATH = saved;
+    }
+  });
+
   it("says what is wrong with the arguments, the repository and the config", async () => {
     const dir = repo({ "p/dashboards/ok.dash.json": dash({ title: "ok", tiles: [] }) });
     expect((await runCli(dir, "--nothing")).status).toBe(2);
+    expect((await runCli(dir, "--json", "--open")).stderr).toContain("--open と --json は一緒に使えません");
     expect((await runCli(dir, "--remote=--upload-pack=x")).status).toBe(2);
     const r = await runCli(dir, "--ref", "nothing", "--json");
     expect([r.status, r.stderr]).toEqual([2, expect.stringContaining("nothing というコミットがありません")]);
