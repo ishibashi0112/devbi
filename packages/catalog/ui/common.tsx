@@ -137,7 +137,8 @@ export const lastCommit = (c: Catalog, history: readonly number[] | readonly { c
   return first === undefined ? undefined : c.commits[typeof first === "number" ? first : first.commit];
 };
 
-export const problemTotal = (c: Catalog) => c.problems.length + c.projects.reduce((n, p) => n + p.problems.length, 0);
+export const problemTotal = (c: Catalog) =>
+  c.problems.length + c.projects.reduce((n, p) => n + p.problems.length, 0) + (c.viewCounts?.problems.length ?? 0);
 
 export const dashboardOf = (p: ProjectEntry, name: string): DashboardEntry | undefined => p.dashboards.find((d) => d.name === name);
 

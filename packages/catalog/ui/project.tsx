@@ -20,6 +20,7 @@ import {
   useCatalog,
   type Tab,
 } from "./common.js";
+import { Tally, viewsOf } from "./views.js";
 
 const TAB_LABEL: Record<Tab, string> = {
   dashboards: "ダッシュボード",
@@ -68,6 +69,7 @@ function Dashboards({ c, p }: { c: Catalog; p: ProjectEntry }) {
                 <th>指標ファイル</th>
                 <th>データの元</th>
                 <th>最後の変更</th>
+                {c.viewCounts ? <th className="r">この 30 日の閲覧</th> : null}
                 <th>本番</th>
               </tr>
             </thead>
@@ -89,6 +91,11 @@ function Dashboards({ c, p }: { c: Catalog; p: ProjectEntry }) {
                   <td>
                     <LastChange c={c} index={d.history[0]?.commit} />
                   </td>
+                  {c.viewCounts ? (
+                    <td className="r">
+                      <Tally t={viewsOf(c, p.path, d.name)?.periods["30"]} users={c.viewCounts.users} />
+                    </td>
+                  ) : null}
                   <td>
                     {d.open.length ? (
                       d.open.map((o) => (

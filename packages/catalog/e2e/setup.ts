@@ -102,5 +102,33 @@ export default function setup() {
   const out = path.join(dir, "out");
   execFileSync(process.execPath, [bin, "--repo", repo, "--out", out], { env, stdio: "pipe" });
   process.env.DEVBI_CATALOG_PAGE = path.join(out, "index.html");
+
+  // The same, with the views of an IIS log (Windows sign-in: the names, and the 401s before them): a few days back.
+  const logs = path.join(dir, "logs", "W3SVC1");
+  mkdirSync(logs, { recursive: true });
+  const at = (daysBack: number, minute = 0) => new Date(Date.now() - daysBack * 86_400_000 + minute * 60_000).toISOString().slice(0, 19).replace("T", " ");
+  const line = (time: string, query: string, user: string, status = 200, stem = "/sales/devbi-view.txt") =>
+    `${time} 10.0.0.1 GET ${stem} ${query} 443 ${user} 10.0.0.5 Mozilla/5.0 - ${status} 0 0 3`;
+  const sales = (dashboard: string, via = "app") => `project=reports%2Fsales&dashboard=${encodeURIComponent(dashboard)}&via=${via}`;
+  writeFileSync(
+    path.join(logs, "u_ex261201.log"),
+    [
+      "#Software: Microsoft Internet Information Services 10.0",
+      "#Fields: date time s-ip cs-method cs-uri-stem cs-uri-query s-port cs-username c-ip cs(User-Agent) cs(Referer) sc-status sc-substatus sc-win32-status time-taken",
+      line(at(100), sales("sales"), "CORP\\yamada"),
+      line(at(2), sales("sales"), "-", 401),
+      line(at(2), sales("sales"), "CORP\\yamada"),
+      line(at(2, 5), sales("sales"), "CORP\\suzuki"),
+      line(at(1), sales("sales-db", "embed"), "CORP\\sato"),
+      line(at(20), sales("team"), "CORP\\yamada"),
+      // hr is built with views: true too (a name it no longer has), so its dashboards can be said not to be opened
+      line(at(40), "project=reports%2Fhr&dashboard=gone&via=app", "CORP\\yamada", 200, "/hr/devbi-view.txt"),
+      // A name no dashboard has, that would run if the page read it as HTML
+      line(at(1), sales('<img src=x onerror="window.__xss=3">'), "CORP\\yamada"),
+    ].join("\r\n"),
+  );
+  const withViews = path.join(dir, "out-views");
+  execFileSync(process.execPath, [bin, "--repo", repo, "--out", withViews, "--access-log", path.join(dir, "logs")], { env: { ...env, TZ: "Asia/Tokyo" }, stdio: "pipe" });
+  process.env.DEVBI_CATALOG_VIEWS_PAGE = path.join(withViews, "index.html");
   return () => rmSync(dir, { recursive: true, force: true });
 }

@@ -46,6 +46,7 @@ import {
   type RepoInfo,
   type TileEntry,
 } from "./types.js";
+import { countViews } from "./views.js";
 
 export interface CatalogOptions {
   /** The repository: a working tree (any folder in it) or a bare repository. Default: the current folder. */
@@ -70,6 +71,10 @@ export interface CatalogOptions {
   emails?: boolean;
   /** Told what git said when the history could not be read (catalog.json only says that it could not). */
   warn?: (message: string) => void;
+  /** The web server's access logs (files, or folders with them): count the dashboards' views from them (`viewCounts`). */
+  accessLogs?: readonly string[];
+  /** The time zone the views' days are in. Default: this computer's. */
+  timeZone?: string;
 }
 
 export const CONFIG_FILE = "devbi-catalog.yaml";
@@ -594,7 +599,7 @@ export async function buildCatalog(options: CatalogOptions = {}): Promise<Catalo
     ...(remote ? { remote } : {}),
     links: config.links !== undefined ? config.links : remote ? (remoteLinks(remote) ?? null) : null,
   };
-  return {
+  const catalog: Catalog = {
     format: CATALOG_FORMAT,
     title: config.title ?? DEFAULT_TITLE,
     ...(config.notice ? { notice: config.notice } : {}),
@@ -607,6 +612,10 @@ export async function buildCatalog(options: CatalogOptions = {}): Promise<Catalo
     commits,
     problems,
   };
+  if (options.accessLogs?.length) {
+    catalog.viewCounts = await countViews(catalog, { accessLogs: options.accessLogs, ...(options.timeZone ? { timeZone: options.timeZone } : {}) });
+  }
+  return catalog;
 }
 
 /** The history of changes (design 7), shared out to the entries. What stops it is a problem, not a failure. */
@@ -679,5 +688,5 @@ async function historyOf(
 
 /** How many problems a catalog has: the projects' and the others (for --strict). */
 export function problemCount(catalog: Catalog): number {
-  return catalog.problems.length + catalog.projects.reduce((n, p) => n + p.problems.length, 0);
+  return catalog.problems.length + catalog.projects.reduce((n, p) => n + p.problems.length, 0) + (catalog.viewCounts?.problems.length ?? 0);
 }

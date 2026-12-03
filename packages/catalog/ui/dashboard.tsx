@@ -15,6 +15,7 @@ import {
   placeOf,
   useCatalog,
 } from "./common.js";
+import { DashboardViewsCard } from "./views.js";
 
 /** A tile's kind, for its color in the layout. */
 type Kind = "kpi" | "chart" | "table" | "filter" | "text" | "custom";
@@ -403,6 +404,7 @@ export function Dashboard({ project, name }: { project: string; name: string }) 
           <Flow c={c} p={p} d={d} />
         </section>
       </div>
+      <DashboardViewsCard p={p} d={d} />
       <section className="card" aria-labelledby="tiles">
         <h2 id="tiles">
           タイル<span className="sub">{d.tiles.length} 個</span>
