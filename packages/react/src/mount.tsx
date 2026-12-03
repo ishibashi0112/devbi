@@ -89,6 +89,7 @@ export function mountDashboard(element: Element, project: Project, options: Moun
       project={p}
       name={name}
       isolate={options.isolate ?? true}
+      via="embed"
       exports={exportsOption(options.exports)}
       {...(options.theme ? { theme: options.theme } : {})}
       {...(options.params ? { params: options.params } : {})}

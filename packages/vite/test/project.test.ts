@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -354,5 +354,75 @@ describe("readProject's error and files", () => {
     expect(p.watched).toEqual(["models/10.metrics.yaml", "models/9.metrics.yaml", "dashboards/a.dash.json", "dashboards/b.dash.json"].map((f) => path.join(dir, f)));
     expect(p.data).toEqual(["data/n.csv"]);
     expect(p.dashboards.a).toEqual({ path: "/dashboards/a.dash.json", spec: JSON.parse(dash({ metrics: "10" })) });
+  });
+});
+
+describe("views: true", () => {
+  const repo = () => {
+    const root = mkdtempSync(path.join(tmpdir(), "devbi-views-"));
+    mkdirSync(path.join(root, ".git"));
+    mkdirSync(path.join(root, "reports", "営業"), { recursive: true });
+    return root;
+  };
+
+  it("names the project by its folder's place in the git repository, as devbi-catalog does", async () => {
+    const { viewsProject } = await import("../src/index.js");
+    const root = repo();
+    expect(viewsProject(path.join(root, "reports", "営業"), true)).toBe("reports/営業");
+    expect(viewsProject(root, true)).toBe(".");
+    expect(viewsProject(root, false)).toBeUndefined();
+    expect(viewsProject(root, undefined)).toBeUndefined();
+    // A worktree or a submodule: .git is a file
+    const worktree = mkdtempSync(path.join(tmpdir(), "devbi-views-"));
+    writeFileSync(path.join(worktree, ".git"), "gitdir: /elsewhere\n");
+    mkdirSync(path.join(worktree, "sales"));
+    expect(viewsProject(path.join(worktree, "sales"), true)).toBe("sales");
+  });
+
+  it("takes the place as given (outside a repository), and refuses one that is not a place in a repository", async () => {
+    const { viewsProject } = await import("../src/index.js");
+    const outside = mkdtempSync(path.join(tmpdir(), "devbi-views-"));
+    expect(() => viewsProject(outside, true)).toThrow(/git のリポジトリの中にないので.*views: \{ project: "reports\/sales" \}/);
+    expect(viewsProject(outside, { project: "reports/sales" })).toBe("reports/sales");
+    expect(viewsProject(outside, { project: "./reports\\sales/" })).toBe("reports/sales");
+    expect(viewsProject(outside, { project: "." })).toBe(".");
+    expect(viewsProject(outside, { project: "" })).toBe(".");
+    for (const bad of ["../sales", "a/../b", "a/./b", "/reports", "C:/reports", "a\nb", "a\u202eb", "x".repeat(201)]) {
+      expect(() => viewsProject(outside, { project: bad }), bad).toThrow(/views\.project/);
+    }
+    expect(() => viewsProject(outside, { project: 1 } as never)).toThrow(/views\.project は/);
+  });
+
+  it("puts the place into virtual:devbi and writes devbi-view.txt next to the data in a build; nothing on the dev server", async () => {
+    const devbi = (await import("../src/index.js")).default;
+    // The sales example (this repository): @devbi/react and DuckDB-wasm resolve from there
+    const root = path.resolve(import.meta.dirname, "../../../examples/sales");
+    const load = async (command: "build" | "serve", views: boolean) => {
+      const plugin = devbi({ views });
+      (plugin.configResolved as (c: unknown) => void)({ root, command, mode: "production", envDir: root, logger: { warn() {}, info() {} }, server: {}, build: { outDir: "dist" } });
+      const code = String(await (plugin.load as (this: unknown, id: string) => Promise<unknown>).call({ addWatchFile() {} }, "\0virtual:devbi"));
+      return { plugin, code };
+    };
+    const built = await load("build", true);
+    expect(built.code).toContain(`views: {"project":"examples/sales"},`);
+    expect((await load("build", false)).code).not.toContain("views:");
+    expect((await load("serve", true)).code).not.toContain("views:");
+
+    const out = mkdtempSync(path.join(tmpdir(), "devbi-views-out-"));
+    await (built.plugin.writeBundle as (this: unknown, o: { dir: string }) => Promise<void>).call({}, { dir: out });
+    expect(readFileSync(path.join(out, "devbi-view.txt"), "utf8")).toMatch(/^DevBI: /);
+    const quiet = await load("build", false);
+    const out2 = mkdtempSync(path.join(tmpdir(), "devbi-views-out-"));
+    await (quiet.plugin.writeBundle as (this: unknown, o: { dir: string }) => Promise<void>).call({}, { dir: out2 });
+    expect(existsSync(path.join(out2, "devbi-view.txt"))).toBe(false);
+  });
+
+  it("stops the build when the project cannot be named", async () => {
+    const devbi = (await import("../src/index.js")).default;
+    const plugin = devbi({ views: true });
+    const outside = mkdtempSync(path.join(tmpdir(), "devbi-views-"));
+    expect(() => (plugin.configResolved as (c: unknown) => void)({ root: outside, command: "build", logger: { warn() {} } })).toThrow(/^devbi: views: true ですが/);
+    // The dev server does not count views, so it starts
+    (plugin.configResolved as (c: unknown) => void)({ root: outside, command: "serve", logger: { warn() {} } });
   });
 });

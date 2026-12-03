@@ -747,6 +747,7 @@ createRoot(document.getElementById("root")!).render(<DevbiApp project={project} 
 | `dir` | `dashboards/`、`models/`、`data/` のあるフォルダ。Vite の root からの相対パス。既定は root |
 | `extensionRepository` | DuckDB の拡張（Parquet・JSON・`current_date` などの ICU）を取りに行く場所。社内のサーバーに置いた拡張を使うとき。ブラウザは `<場所>/v2.0.0/wasm_eh/<名前>.duckdb_extension.wasm` を読む。相対パスはページではなく `assets/` から数えるので、サーバーの根元からのパス（`/sales/duckdb-ext`）か URL で書く（[社外に出られないネットワーク](deploying.md#社外に出られないネットワーク)） |
 | `embed` | `true` で、ビルドのときに `devbi-embed.js` も作る（[ほかのアプリの画面に埋め込む](#ほかのアプリの画面に埋め込む)）。`base` は `"./"` にしておく（`/` で始まると警告）。既定は `false` |
+| `views` | `true` で、ビルドしたダッシュボードが、開いたときに `devbi-view.txt?…` を読む（Web サーバーのアクセスログから閲覧数を数えるため。[閲覧数](#閲覧数views)）。git のリポジトリの外でビルドするときは `{ project: "reports/sales" }`。既定は `false` |
 
 - `virtual:devbi` は、検証済みのダッシュボードと指標、自作タイル、DuckDB-wasm のファイルの URL を `<DevbiApp>` に渡す形で出します。[`explore`](#探索explore) のタイルか自作タイル（`component`。「コードにする」で書き出した explore もこれ）のあるダッシュボードがあるとき（と開発サーバー）は、Perspective の WebAssembly の URL も入れます（ビルドでは、そのときだけ `dist/` に入ります。ブラウザが読むのは explore のタイルを出すときだけ）。TypeScript の型は tsconfig の `"types"` に `"@devbi/vite/client"` を足すと入ります。
 - 開発サーバーでは、dash.json・metrics.yaml・data/・api/ のファイルを保存したときと、`dashboards/` に自作タイルのファイル（`.tsx`・`.jsx`）を足したり消したりしたときに、ページを読み込み直します（GUI エディタで編集中は[別の動き](#ほかで書き換えたとき)）。自作タイルのファイルを直したときは、Vite（React）の決まりどおりです（`export const query` のあるファイルは、ページを読み込み直します）。
@@ -2053,6 +2054,25 @@ URL を書くところ（`links`、`site`、`url`、`dashboards`、`views`）は
 | `commits[]` | 変更の履歴（新しい順）: `sha`、`date`（committer の日時）、`author`、`email`（`--emails` のとき）、`committer`・`committerEmail`（書いた人と違うとき）、`subject`、`pr`、`files`（プロジェクトのファイルの変更: `project`・`status`（`A`・`M`・`D`・`R`・`T`）・`path`・`from`（名前の変更の前）・`fromProject`（ほかのプロジェクトから動かしたとき）） |
 | `problems` | プロジェクトのものでない問題（設定に書いたのにないプロジェクト、浅い clone、履歴を読めないなど） |
 
+### 閲覧数（views）
+
+ダッシュボードがどれだけ開かれているかを、Web サーバー（IIS、nginx など）のアクセスログから数えます（[設計書の 10.7](design/admin-console.md#107-web-サーバーのアクセスログから数える)）。ダッシュボードの切り替えは URL の `#` のあと（`#/sales`）で、`#` のあとはサーバーに届かずログに残らないので、ダッシュボードのほうから「開いた」をサーバーに知らせます。
+
+```ts
+// vite.config.ts
+plugins: [react(), devbi({ views: true })],
+```
+
+- `views: true` でビルドしたダッシュボードは、開いたときに 1 回、データの隣の `devbi-view.txt` を読みます（`GET devbi-view.txt?project=examples%2Fsales&dashboard=sales&via=app`）。`?` のあとは、アクセスログ（IIS の `cs-uri-query`）に残ります
+  - 送るのは、`<DevbiApp>` でそのダッシュボードに移ったとき（`via=app`）、`devbi-embed.js` と `mountDashboard` で置いたとき（`via=embed`）、React の `<Dashboard>` を置いたとき（`via=react`）です。パラメーター、期間、クロスフィルタ、「更新」では送りません。ページを読み込み直したときは、また開いたことになります
+  - `project` は、git のリポジトリのルートから見たプロジェクトのフォルダ（`devbi({ dir })` の場所）で、管理画面のプロジェクトの名前と同じです（ルートなら `.`）。ビルドのときに、上の `.git` から決めます。git の外でビルドする（`.git` を写さない Docker など）ときは `views: { project: "reports/sales" }` と書きます。書かなければ、ビルドが止まります
+  - ブラウザのキャッシュで 2 回目からが届かないことがないよう、キャッシュを使わずに読みます（`cache: "no-store"`）。答えは待たず、失敗しても画面には何も出しません。開いてすぐ閉じても届くよう `keepalive` で送ります
+- ビルドは、`devbi-view.txt`（1 行の説明の文だけのファイル）をデータの隣に書きます（`dir` が Vite の root なら `dist/` の直下で、`devbi-embed.js` の隣）。`dist/` と一緒に置いてください。ないと、ログに `404` の行が残るだけで数えられません
+- 開発サーバー（`vite`）では送りません（作っている人の閲覧で数が増えないように）。`vite preview` と `devbi-serve` では送りますが、ファイルを返すだけで、数えるのはアクセスログです
+- **だれが見たかが、Web サーバーのログに残ります。** Windows 認証の IIS なら、ログの `cs-username` に、どのダッシュボードをだれが開いたかが ID のまま（`CORP\yamada`）入ります。ログを読める人と残す期間は、Web サーバーの決まりのままです。社員の閲覧の記録になるので、社内の決まりに合わせて知らせてください
+- 閲覧数は目安です。ほかのページからでも、`<img src=".../devbi-view.txt?project=…">` で数を増やせます
+- ログを数えて管理画面に出すコマンド（`devbi-catalog views --access-log`）は、作っているところです
+
 ファイルの場所（`file`、`data[].file`、`deleted[].file`）はプロジェクトから、`path`（`deleted[].path` も）と `package.file` と `connections[].from`、`commits[].files` と `renamedFrom[].file` と `movedTo` はリポジトリのルートからです。リンクは `@devbi/catalog` の `linkTo(links, "file", { sha, path })` で作れます。`catalog.json` から `index.html` を作るのは `renderPage(catalog, await pageAssets())` です（データの JSON は `scriptJson` で、`<` などを `\u003c` にして入れます）。
 
 ## @devbi/react
@@ -2063,7 +2083,7 @@ URL を書くところ（`links`、`site`、`url`、`dashboards`、`views`）は
 | `<Dashboard project={…} name="sales" back?="#/" theme? isolate? exports? actions? params? onParamsChange? paramsInUrl? />` | ダッシュボード 1 つ。`params` と `onParamsChange` は[パラメーターの値](#url埋め込みreact-から値を渡す)を渡す口と聞く口。`paramsInUrl` で値を URL（`#/<名前>?from=…`）に読み書きする（`<DevbiApp>` が付ける）。見出しの右に「ファイル出力」のメニュー（[ファイル出力](#ファイル出力)。`exports={false}` で出さない、`exports={["xlsx", "pdf"]}` でそれだけ）。`actions` はその右に置くボタンなど。`project` は `loadProject()` の戻り値で、毎回同じものを渡す（別のものだと最初から）。`theme` は `"auto"`（既定。OS の設定）、`"light"`、`"dark"`。`isolate` で、ページの CSS の要素の名前だけの指定を打ち消す（[埋め込み](#2-画面に-2-行を足す)と同じ）。幅が 720px より狭いとタイルを 1 列に並べる |
 | `mountDashboard(要素, project, { dashboard?, theme?, apiUrl?, fetch?, isolate?, exports?, params?, onParamsChange? })` / `unmountDashboard(要素)` | React を使っていないページの要素に、ダッシュボードを出す / 消す。`devbi-embed.js` の `mount` の中身 |
 | `startEmbed(input, { auto?, global? })` | `devbi-embed.js` の中身。`data-devbi` の要素に出し（`auto: false` で出さない）、`window.DevBI` を作って `devbi:ready` を出す（`global: false` でしない）。ふつうは `@devbi/vite` の `embed` が使う |
-| `loadProject(input)` | `virtual:devbi` の中身（`ProjectInput`）を検証して `Project` にする。`<DevbiApp>` は中でこれを呼ぶ。`ProjectInput.snapshots` は、`-- snapshot:` の行がある SQL の名前と時刻（`@devbi/vite` が入れる）。`ProjectInput.datasets` は、`api/*.sql` ごとのパラメーターと `-- key:`（`{ parameters, key? }`。`@devbi/vite` が入れる）。`ProjectInput.perspective` は Perspective の WebAssembly の URL（`{ server, client }`。`explore` が使う。`@devbi/vite` が入れる）。`ProjectInput.dev` は開発サーバーでだけ `@devbi/vite` が入れる（GUI エディタ、ファイルの変更の知らせ、ページを開いたあとに書き出した自作タイルを読む `importTile(path)`、`devUsers` の一覧 `users`（`{ name, note? }[]`。`<DevbiApp>` の「表示する利用者」）。型は `DevServer`） |
+| `loadProject(input)` | `virtual:devbi` の中身（`ProjectInput`）を検証して `Project` にする。`<DevbiApp>` は中でこれを呼ぶ。`ProjectInput.snapshots` は、`-- snapshot:` の行がある SQL の名前と時刻（`@devbi/vite` が入れる）。`ProjectInput.datasets` は、`api/*.sql` ごとのパラメーターと `-- key:`（`{ parameters, key? }`。`@devbi/vite` が入れる）。`ProjectInput.perspective` は Perspective の WebAssembly の URL（`{ server, client }`。`explore` が使う。`@devbi/vite` が入れる）。`ProjectInput.views` は閲覧数のためのプロジェクトの場所（`{ project }`。`views: true` のビルドで `@devbi/vite` が入れる。[閲覧数](#閲覧数views)）。`ProjectInput.dev` は開発サーバーでだけ `@devbi/vite` が入れる（GUI エディタ、ファイルの変更の知らせ、ページを開いたあとに書き出した自作タイルを読む `importTile(path)`、`devUsers` の一覧 `users`（`{ name, note? }[]`。`<DevbiApp>` の「表示する利用者」）。型は `DevServer`） |
 | `EXPORT_KINDS` / `ExportKind` | 「ファイル出力」の種類（`"xlsx"`・`"pdf"`・`"csv"`）。`exports` に並べる |
 | `themeAttribute(theme)` / `injectStyles()` | `.devbi-root` に付ける `data-theme` / DevBI の CSS をページに入れる（`<Dashboard>` は自分で入れる）。GUI エディタが使う |
 | `snapshotTimesOf(project, dashboard)` | そのダッシュボードが読むスナップショットの時刻（`["06:00"]` など。なければ空）。一覧の「毎日 6:00 の時点のデータ」に使っている |

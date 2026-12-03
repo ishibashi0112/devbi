@@ -18,6 +18,7 @@ import { formatTimesOfDay, loadProject, snapshotTimesOf, viewsOf, type Project, 
 import { ParamBar } from "./ParamBar.js";
 import { injectStyles } from "./styles.js";
 import { TileFrame } from "./TileFrame.js";
+import { sendView } from "./views.js";
 
 function ActiveFilters() {
   const ctx = useDevbi();
@@ -225,6 +226,7 @@ export function Dashboard({
   params,
   onParamsChange,
   paramsInUrl,
+  via,
 }: {
   project: Project;
   name: string;
@@ -248,8 +250,17 @@ export function Dashboard({
   onParamsChange?: (values: Record<string, ParamValue>) => void;
   /** The parameters' values are in the address (`#/<name>?from=2026-04-01`): DevbiApp's. */
   paramsInUrl?: boolean;
+  /** What a view (the project's `views`) says showed the dashboard: DevbiApp and mountDashboard set it. Default `react`. */
+  via?: "app" | "embed" | "react";
 }) {
   useInsertionEffect(injectStyles, []);
+  // One view each time the dashboard is put on the page (not for parameters, filters or 更新). By value, so a project
+  // object made again for the same place does not count again.
+  const viewKey = project.views && !project.dev && Object.hasOwn(project.dashboards, name) ? `${project.baseUrl}\n${project.views.project}` : "";
+  useEffect(() => {
+    if (viewKey) sendView(project, name, via ?? "react");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewKey, name]);
   // The element printed (ファイル出力 → 印刷・PDF), and narrow layout by its width.
   const rootEl = useRef<HTMLDivElement | null>(null);
   const rootRef = useCallback((el: HTMLDivElement | null) => {
@@ -542,6 +553,7 @@ export function DevbiApp({
         exports={exports}
         actions={actions || undefined}
         paramsInUrl
+        via="app"
         {...(names.length > 1 ? { back: "#/" } : {})}
       />
     );

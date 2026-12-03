@@ -567,6 +567,7 @@ Next.js のアプリ（`examples/nextjs`）の「担当の売上」で、アプ�
 | 234 | 「ライブデモ（npm と GitHub の数）」の見出しの「本番で開く」と、`#/oss` の行の「本番」 | <https://ishibashi0112.github.io/devbi/demo/> と、その `#/oss` が新しいタブで開く（設定の `site`） |
 | 235 | `catalog/index.html` をテキストエディタで開き、`DEVBI_DB` と `sqlite:db` を探す | `DEVBI_DB` は変数の名前とデータベースの種類（`sqlite`）だけで、`.env` の URL（`sqlite:db/sales.sqlite`）は入っていない |
 | 236 | 公開したサイト <https://ishibashi0112.github.io/devbi/> の上の「開発」→「このリポジトリの管理画面」 | <https://ishibashi0112.github.io/devbi/catalog/> で、228 と同じ管理画面が開く（`.github/workflows/pages.yml` が毎朝と main に入るたびに作る）。`pnpm docs:dev` では 404 |
+| 237 | `pnpm example:serve` で <http://localhost:8080/embed-demo.html> を開き、開発者ツールの「ネットワーク」で `devbi-view` を探す。「レポート」で「売上ダッシュボード」を選び、地域を 1 つクリックする | 開いたときに `devbi-view.txt?project=examples%2Fsales&dashboard=sales-db&via=embed` が 1 回（`200`）。選び直すと `dashboard=sales` でもう 1 回。地域のクリックでは増えない。<http://localhost:8080/#/sales> では `via=app`（`examples/sales/vite.config.ts` の `views: true`。[閲覧数](reference.md#閲覧数views)）。`pnpm example:dev` の開発サーバーでは出ない |
 
 ## 4. 自分の Excel で試す
 
