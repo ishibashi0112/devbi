@@ -126,6 +126,10 @@ describe("countViews from IIS's W3C logs", () => {
   });
 
   it("says when there are no logs, or no lines of the view file", async () => {
+    // an empty file (logrotate has just emptied it) is a file read, with no lines
+    const empty = await countViews(SALES, { accessLogs: [logs({ "access.log": "" })] });
+    expect(empty).toMatchObject({ files: 1, problems: [] });
+    expect(empty.notes).toContain("devbi-view.txt の行がありません（ダッシュボードを views: true でビルドしたか、このサーバーのログか確かめてください）");
     const none = await countViews(SALES, { accessLogs: [tempDir()] });
     expect(none.problems).toEqual(["アクセスログのファイルがありません（IIS は u_ex….log、nginx は access.log を探します）"]);
     const missing = await countViews(SALES, { accessLogs: [path.join(tempDir(), "nope")] });

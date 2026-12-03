@@ -331,15 +331,18 @@ async function scanFile(file: string, onView: (line: ViewLine) => void, scan: Lo
   })();
   // When the file fails part way (a .gz cut short), the reading ends with the failure, not with this.
   read.catch(() => undefined);
+  let done = false;
   try {
     await Promise.race([read, failure]);
+    done = true;
   } finally {
     // Closed at once (on Windows, an open file keeps the log locked), and what was read is kept: the views counted
     // before the failure, with the times they are between.
     input.destroy();
     if (stream !== input) stream.destroy();
-    // A file is read when any of its lines was (one that fails part way too: its views are in the counts)
-    if (first !== undefined || last || bad) scan.files.push(file);
+    // A file is read when it was read to its end (an empty one too: logrotate has just emptied it), or any of its lines
+    // was (one that fails part way: its views are in the counts)
+    if (done || first !== undefined || last || bad) scan.files.push(file);
     if (bad) scan.unreadable.set(file, bad);
     const end = last ? timeOf(last.line, last.columns) : undefined;
     for (const t of [first, end]) {
