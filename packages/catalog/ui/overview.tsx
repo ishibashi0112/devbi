@@ -1,6 +1,7 @@
 // 6.1 全体: the numbers, the problems, what to look at, the projects and the latest changes.
 import type { Catalog, ProjectEntry } from "../src/types.js";
 import { CommitRow, Empty, HistoryNotes, Link, lastCommit, placeOf, problemTotal, useCatalog, within, formatDate } from "./common.js";
+import { ViewsCard, coveredDays, unopened } from "./views.js";
 
 /** The DevBI packages whose versions differ between projects (they may be on purpose, so not a problem). */
 function versionGaps(c: Catalog): { name: string; versions: { version: string; projects: string[] }[] }[] {
@@ -39,6 +40,9 @@ export function Overview() {
   const gaps = versionGaps(c);
   const unused = unusedSql(c);
   const notCommitted = c.projects.flatMap((p) => p.data.filter((d) => !d.committed).map((d) => ({ p, d })));
+  const notOpened = unopened(c);
+  const viewDays = coveredDays(c, 90);
+  const views30 = c.viewCounts?.dashboards.reduce((n, d) => n + d.periods["30"].views, 0);
   return (
     <div className="wrap">
       <div className="top">
@@ -49,6 +53,7 @@ export function Overview() {
         <Stat k="ダッシュボード" v={dashboards} />
         <Stat k="SQL" v={sql} />
         <Stat k="この 30 日の変更" v={recent} to={{ page: "history", days: 30 }} />
+        {views30 !== undefined ? <Stat k="この 30 日の閲覧" v={views30} /> : null}
         <Stat k="問題" v={problems} tone={problems ? "bad" : "ok"} />
       </div>
       <HistoryNotes />
@@ -58,6 +63,11 @@ export function Overview() {
           <ul className="list">
             {c.problems.map((p, i) => (
               <li key={`c${i}`}>{p}</li>
+            ))}
+            {c.viewCounts?.problems.map((p, i) => (
+              <li key={`v${i}`}>
+                <span className="pill bad">閲覧数</span> {p}
+              </li>
             ))}
             {c.projects.flatMap((p) =>
               p.problems.map((x, i) => (
@@ -126,7 +136,8 @@ export function Overview() {
         )}
         {c.excluded.length ? <p className="note">設定の exclude で外したもの: {c.excluded.map(placeOf).join("、")}</p> : null}
       </section>
-      {gaps.length || unused.length || notCommitted.length ? (
+      <ViewsCard />
+      {gaps.length || unused.length || notCommitted.length || notOpened.length ? (
         <section className="card" aria-labelledby="watch">
           <h2 id="watch">
             見ておきたいもの<span className="sub">問題ではありません（わざとそうしていることもあります）</span>
@@ -154,6 +165,17 @@ export function Overview() {
                     {placeOf(p.path)}/{d.file}
                   </Link>{" "}
                   ダッシュボードからは使っていません（API からは読めます）
+                </span>
+              </li>
+            ))}
+            {notOpened.map(({ p, d }) => (
+              <li key={`${p.path}#${d.name}`}>
+                <span className="pill off">開かれていない</span>
+                <span>
+                  <Link to={{ page: "dashboard", project: p.path, name: d.name }} className="mono">
+                    {placeOf(p.path)} #/{d.name}
+                  </Link>{" "}
+                  {viewDays < 90 ? `ログのある ${viewDays} 日の間` : "この 90 日"}、開かれていません（片付けるか、知らせるか）
                 </span>
               </li>
             ))}

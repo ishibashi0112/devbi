@@ -20,6 +20,8 @@ export interface Catalog {
   excluded: string[];
   /** Where views.json is, as the admin console sees it (the config's `views`). */
   views?: string;
+  /** The views counted from the web server's access logs (`--access-log`), when it was given. */
+  viewCounts?: ViewCounts;
   /** How much of the history there is. */
   history: HistoryInfo;
   /**
@@ -29,6 +31,50 @@ export interface Catalog {
   commits: CommitEntry[];
   /** Problems that are not of one project (the config's projects that are not there…). */
   problems: string[];
+}
+
+/**
+ * The views of the dashboards, counted from the web server's access logs (design 10.7): the lines of
+ * `devbi-view.txt?project=…&dashboard=…` that a dashboard built with `views: true` reads when it opens.
+ */
+export interface ViewCounts {
+  /** The first and last line's time in the logs read (ISO 8601, UTC): the period they cover. */
+  from?: string;
+  to?: string;
+  /** How many log files were read. */
+  files: number;
+  /** Whether the logs name who opened them (IIS's cs-username): else there are counts only, no people. */
+  users: boolean;
+  /** The views counted, of any dashboard (one person's opening of one dashboard once a minute). */
+  total: number;
+  /** The catalog's dashboards that were opened (by their names now, the views of their names before too). */
+  dashboards: DashboardViews[];
+  /** Views of names that no dashboard of the commit has (deleted ones, names a page made up), the most first. */
+  unknown: { views: number; top: { project: string; dashboard: string; views: number }[] };
+  /** What stops the counting (no cs-uri-query, devbi-view.txt not there): problems of the catalog too. */
+  problems: string[];
+  /** What makes the counts partial (no names, logs shorter than 90 days, lines of another shape). */
+  notes: string[];
+}
+
+export interface DashboardViews {
+  /** The project's place ("" for the root) and the dashboard's name, as in `projects`. */
+  project: string;
+  name: string;
+  /** The last 7, 30 and 90 days, back from `generatedAt`. */
+  periods: { "7": ViewTally; "30": ViewTally; "90": ViewTally };
+  /** The days it was opened (in the time zone of the computer that counted), oldest first; 400 days at most. */
+  days: ({ date: string } & ViewTally)[];
+  /** Where it was opened: DevbiApp (`app`), devbi-embed.js (`embed`), React's <Dashboard> (`react`). */
+  via: Partial<Record<"app" | "embed" | "react", number>>;
+  /** The last view (ISO 8601, UTC). */
+  last?: string;
+}
+
+/** How often, and by how many people (only when the logs have names). */
+export interface ViewTally {
+  views: number;
+  users?: number;
 }
 
 export interface RepoInfo {

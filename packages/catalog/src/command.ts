@@ -1,5 +1,6 @@
 // devbi-catalog [--repo <repository>] [--ref HEAD] [--branch main] [--remote origin] [--config devbi-catalog.yaml]
 //               [--out catalog] [--open] [--json] [--no-sql] [--max-commits 5000] [--emails] [--strict]
+//               [--access-log <folder or file>]...
 // The admin console of a repository's DevBI projects, read from one commit: index.html (the page, with the data in it)
 // and catalog.json (the same data, for other tools).
 import { spawn } from "node:child_process";
@@ -14,7 +15,7 @@ import { pageAssets, renderPage, type PageAssets } from "./page.js";
 const USAGE = [
   "使い方: devbi-catalog [--repo <リポジトリ>] [--ref HEAD] [--branch main] [--remote origin]",
   "                      [--config devbi-catalog.yaml] [--out catalog] [--open] [--json] [--no-sql]",
-  "                      [--max-commits 5000] [--emails] [--strict]",
+  "                      [--max-commits 5000] [--emails] [--strict] [--access-log <ログのフォルダ>]...",
   "  --repo     リポジトリ（作業フォルダのどこか、または bare リポジトリ）。既定はいまのフォルダ",
   "  --ref      読むコミット（ブランチの名前、コミットの番号）。既定は HEAD。コミットしたファイルだけを読みます",
   "  --branch   ブランチの名前（ブランチの今の中身へのリンクに使う）。既定は --ref、CI の環境変数、HEAD の順",
@@ -27,6 +28,7 @@ const USAGE = [
   "  --max-commits  変更の履歴に入れるコミットの数（プロジェクトのファイルを変えた、新しいほうから）。既定は 5000。0 で履歴なし",
   "  --emails   変更の履歴に、メールアドレスも入れる（既定は名前だけ）",
   "  --strict   読めないファイルや浅い clone などの問題があれば、終了コード 1",
+  "  --access-log  Web サーバーのアクセスログ（IIS の W3C、nginx の combined）のフォルダかファイル。ダッシュボードの閲覧数を数えて入れる。何度でも書ける",
 ].join("\n");
 
 export interface CommandIo {
@@ -96,6 +98,7 @@ export async function runCatalogCommand(args: string[], io: CommandIo): Promise<
         "max-commits": { type: "string" },
         emails: { type: "boolean", default: false },
         strict: { type: "boolean", default: false },
+        "access-log": { type: "string", multiple: true },
         help: { type: "boolean", short: "h", default: false },
       },
       strict: true,
@@ -123,6 +126,7 @@ export async function runCatalogCommand(args: string[], io: CommandIo): Promise<
       emails: values.emails,
       ...(io.env ? { env: io.env } : {}),
       warn: (message) => io.stderr(`${message}\n`),
+      ...(values["access-log"]?.length ? { accessLogs: values["access-log"].map((p) => path.resolve(cwd, p)) } : {}),
     });
     const json = `${JSON.stringify(catalog, null, 2)}\n`;
     const count = problemCount(catalog);
@@ -138,7 +142,8 @@ export async function runCatalogCommand(args: string[], io: CommandIo): Promise<
       const dashboards = catalog.projects.reduce((n, p) => n + p.dashboards.length, 0);
       const at = `${catalog.repo.branch ?? catalog.repo.ref} の ${catalog.repo.commit.slice(0, 7)}`;
       const commits = `変更 ${catalog.commits.length}${catalog.history.truncated ? "（それより前は --max-commits で省きました）" : ""}`;
-      io.stdout(`${page}: プロジェクト ${catalog.projects.length}、ダッシュボード ${dashboards}、${commits}、問題 ${count}（${at}）\n`);
+      const views = catalog.viewCounts ? `、閲覧 ${catalog.viewCounts.total}（ログ ${catalog.viewCounts.files} ファイル${catalog.viewCounts.users ? "" : "、人数なし"}）` : "";
+      io.stdout(`${page}: プロジェクト ${catalog.projects.length}、ダッシュボード ${dashboards}、${commits}${views}、問題 ${count}（${at}）\n`);
       if (values.open) {
         try {
           await (io.open ?? openFile)(page);
@@ -152,6 +157,8 @@ export async function runCatalogCommand(args: string[], io: CommandIo): Promise<
     }
     for (const p of catalog.problems) io.stderr(`${p}\n`);
     for (const project of catalog.projects) for (const p of project.problems) io.stderr(`${project.path ? `${project.path}/` : ""}${p}\n`);
+    for (const p of catalog.viewCounts?.problems ?? []) io.stderr(`閲覧数: ${p}\n`);
+    for (const p of catalog.viewCounts?.notes ?? []) io.stderr(`閲覧数のメモ: ${p}\n`);
     return values.strict && count > 0 ? 1 : 0;
   } catch (e) {
     // Exit code 2, never 1 (which is --strict's: CI must tell a problem in the files from a run that failed).

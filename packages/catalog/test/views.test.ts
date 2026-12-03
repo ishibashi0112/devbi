@@ -1,0 +1,198 @@
+import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { gzipSync } from "node:zlib";
+import { describe, expect, it } from "vitest";
+import { countViews, runCatalogCommand, scanAccessLogs, type Catalog } from "../src/index.js";
+import { tempDir } from "./repo.js";
+
+const IIS_FIELDS = "#Fields: date time s-ip cs-method cs-uri-stem cs-uri-query s-port cs-username c-ip cs(User-Agent) cs(Referer) sc-status sc-substatus sc-win32-status time-taken";
+/** One line of IIS's default W3C fields. */
+const iis = (time: string, stem: string, query: string, user: string, status: number) =>
+  `${time} 10.0.0.1 GET ${stem} ${query} 443 ${user} 10.0.0.5 Mozilla/5.0+(Windows+NT+10.0) - ${status} 0 0 3`;
+const view = (dashboard: string, via = "app", project = "examples%2Fsales") => `project=${project}&dashboard=${dashboard}&via=${via}`;
+
+/** A catalog with only what counting reads: the projects' dashboards, their names before, and their sites. */
+function catalogOf(projects: { path: string; site?: string; dashboards: (string | { name: string; before: string })[] }[]): Catalog {
+  return {
+    generatedAt: "2026-12-03T00:00:00.000Z",
+    projects: projects.map((p) => ({
+      path: p.path,
+      open: p.site ? [{ label: "本番", url: p.site }] : [],
+      dashboards: p.dashboards.map((d) =>
+        typeof d === "string"
+          ? { name: d, renamedFrom: [] }
+          : { name: d.name, renamedFrom: [{ name: d.before, file: `${p.path ? `${p.path}/` : ""}dashboards/${d.before}.dash.json`, commit: 0 }] },
+      ),
+    })),
+  } as unknown as Catalog;
+}
+
+const SALES = catalogOf([
+  { path: "examples/sales", dashboards: ["sales", "月次", { name: "report", before: "old-report" }] },
+  { path: "", site: "https://reports.corp.local/root/", dashboards: ["top"] },
+]);
+
+function logs(files: Record<string, string | Buffer>): string {
+  const dir = tempDir();
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    writeFileSync(path.join(dir, name), text);
+  }
+  return dir;
+}
+
+describe("countViews from IIS's W3C logs", () => {
+  const dir = logs({
+    "W3SVC1/u_ex261201.log": [
+      "#Software: Microsoft Internet Information Services 10.0",
+      "#Version: 1.0",
+      "#Date: 2026-12-01 00:00:00",
+      IIS_FIELDS,
+      iis("2026-12-01 01:00:00", "/sales/index.html", "-", "CORP\\yamada", 200),
+      // Windows sign-in (NTLM): two 401s with no name first, then the answer
+      iis("2026-12-01 01:00:01", "/sales/devbi-view.txt", view("sales"), "-", 401),
+      iis("2026-12-01 01:00:01", "/sales/devbi-view.txt", view("sales"), "-", 401),
+      // ARR adds its own parameters
+      iis("2026-12-01 01:00:01", "/sales/devbi-view.txt", `${view("sales")}&X-ARR-CACHE-HIT=0&X-ARR-LOG-ID=1f2e`, "CORP\\yamada", 200),
+      // the same person, the same dashboard, the same minute: once
+      iis("2026-12-01 01:00:30", "/sales/devbi-view.txt", view("sales"), "CORP\\yamada", 200),
+      // another minute, the name in another case: the same person
+      iis("2026-12-01 01:02:00", "/sales/devbi-view.txt", view("sales"), "corp\\YAMADA", 304),
+      // 2026-12-02 in Tokyo; a Japanese name
+      iis("2026-12-01 16:00:00", "/sales/devbi-view.txt", view(encodeURIComponent("月次")), "CORP\\suzuki", 200),
+      "this is not a log line",
+    ].join("\r\n"),
+    // The fields change in the file
+    "W3SVC1/u_ex261202.log": [
+      "#Fields: date time cs-method cs-uri-stem cs-uri-query cs-username sc-status",
+      "2026-12-02 02:00:00 GET /sales/devbi-view.txt project=examples%2Fsales&dashboard=old-report&via=embed CORP\\suzuki 200",
+      "2026-12-02 02:00:00 GET /sales/devbi-view.txt project=examples%2Fsales&dashboard=gone&via=app CORP\\suzuki 200",
+      "2026-12-02 03:00:00 GET /old/devbi-view.txt project=examples%2Fsales&dashboard=sales&via=app CORP\\suzuki 404",
+      "2026-12-02 03:00:01 GET /sales/devbi-view.txt - CORP\\suzuki 200",
+      "2026-12-02 03:00:02 HEAD /sales/devbi-view.txt project=examples%2Fsales&dashboard=sales CORP\\suzuki 200",
+    ].join("\n"),
+  });
+
+  it("counts each person's opening of each dashboard once a minute, by the days of a time zone", async () => {
+    const v = await countViews(SALES, { accessLogs: [dir], timeZone: "Asia/Tokyo" });
+    expect(v.files).toBe(2);
+    expect(v.users).toBe(true);
+    expect(v.from).toBe("2026-12-01T01:00:00.000Z");
+    expect(v.to).toBe("2026-12-02T03:00:02.000Z");
+    const sales = v.dashboards.find((d) => d.name === "sales")!;
+    expect(sales.periods).toEqual({ "7": { views: 2, users: 1 }, "30": { views: 2, users: 1 }, "90": { views: 2, users: 1 } });
+    expect(sales.days).toEqual([{ date: "2026-12-01", views: 2, users: 1 }]);
+    expect(sales.via).toEqual({ app: 2 });
+    expect(sales.last).toBe("2026-12-01T01:02:00.000Z");
+    expect(v.dashboards.find((d) => d.name === "月次")!.days).toEqual([{ date: "2026-12-02", views: 1, users: 1 }]);
+    // The name it had before
+    expect(v.dashboards.find((d) => d.name === "report")).toMatchObject({ project: "examples/sales", periods: { "7": { views: 1, users: 1 } }, via: { embed: 1 } });
+    expect(v.unknown).toEqual({ views: 1, top: [{ project: "examples/sales", dashboard: "gone", views: 1 }] });
+    expect(v.total).toBe(5);
+  });
+
+  it("says what is missing for the counts, and what makes them partial", async () => {
+    const v = await countViews(SALES, { accessLogs: [dir], timeZone: "Asia/Tokyo" });
+    expect(v.problems).toEqual([expect.stringMatching(/^devbi-view\.txt がありません（404 が 1 行。.*: \/old\/devbi-view\.txt$/)]);
+    expect(v.notes).toEqual([
+      "ログは 2026-12-01 からなので、90 日の数はそれより後の分だけです",
+      expect.stringMatching(/^形のわからない行が 1 行ありました.*u_ex261201\.log$/),
+      "devbi-view.txt の行のうち 1 行は、project と dashboard が読めないので数えていません",
+    ]);
+  });
+
+  it("finds no names in a site anyone can open, and no dashboard without cs-uri-query", async () => {
+    const anonymous = logs({ "u_ex261201.log": [IIS_FIELDS, iis("2026-12-01 01:00:00", "/sales/devbi-view.txt", view("sales"), "-", 200), iis("2026-12-01 01:00:10", "/sales/devbi-view.txt", view("sales"), "-", 200)].join("\n") });
+    const a = await countViews(SALES, { accessLogs: [anonymous] });
+    expect(a.users).toBe(false);
+    // without names, each line is a view
+    expect(a.dashboards[0]!.periods["7"]).toEqual({ views: 2 });
+    expect(a.notes).toContain("ログに名前がないので、人数は数えられません（回数だけ）。サイトに匿名でも入れるときは、Windows 認証にすると数えられます");
+
+    const noQuery = logs({ "u_ex261201.log": ["#Fields: date time cs-method cs-uri-stem sc-status", "2026-12-01 01:00:00 GET /sales/devbi-view.txt 200"].join("\n") });
+    const q = await countViews(SALES, { accessLogs: [noQuery] });
+    expect(q.problems).toEqual([expect.stringMatching(/^ログに cs-uri-query の項目がないので/)]);
+    expect(q.notes).toContain("ログに cs-username の項目がないので、人数は数えられません（回数だけ）: " + path.join(noQuery, "u_ex261201.log"));
+    expect(q.total).toBe(0);
+  });
+
+  it("says when there are no logs, or no lines of the view file", async () => {
+    const none = await countViews(SALES, { accessLogs: [tempDir()] });
+    expect(none.problems).toEqual(["アクセスログのファイルがありません（IIS は u_ex….log、nginx は access.log を探します）"]);
+    const missing = await countViews(SALES, { accessLogs: [path.join(tempDir(), "nope")] });
+    expect(missing.problems).toEqual([expect.stringMatching(/^アクセスログを読めませんでした: .*nope: ありません$/)]);
+    const other = logs({ "u_ex261201.log": [IIS_FIELDS, iis("2026-12-01 01:00:00", "/sales/index.html", "-", "CORP\\yamada", 200)].join("\n") });
+    expect((await countViews(SALES, { accessLogs: [other] })).notes).toContain(
+      "devbi-view.txt の行がありません（ダッシュボードを views: true でビルドしたか、このサーバーのログか確かめてください）",
+    );
+    // A file last written more than 400 days before: not read (a server that keeps years of logs)
+    const old = logs({ "u_ex250101.log": [IIS_FIELDS, iis("2025-01-01 01:00:00", "/sales/devbi-view.txt", view("sales"), "CORP\\yamada", 200)].join("\n") });
+    const longAgo = new Date("2025-01-02T00:00:00Z");
+    utimesSync(path.join(old, "u_ex250101.log"), longAgo, longAgo);
+    const o = await countViews(SALES, { accessLogs: [old] });
+    expect(o).toMatchObject({ files: 0, total: 0, problems: [] });
+    expect(o.notes).toContain("400 日より前に書いたログの 1 ファイルは、読んでいません");
+  });
+});
+
+describe("countViews from nginx's logs", () => {
+  it("reads the combined shape, rotated and gzipped files, and the name where $remote_user is", async () => {
+    // nginx writes the bytes of what is not ASCII as \xE5…: 山田
+    const yamada = [..."山田"].flatMap((c) => [...Buffer.from(c)]).map((b) => `\\x${b.toString(16).toUpperCase()}`).join("");
+    const line = (time: string, target: string, user: string, status: number) => `10.0.0.9 - ${user} [${time} +0900] "GET ${target} HTTP/1.1" ${status} 120 "-" "Mozilla/5.0"`;
+    const dir = logs({
+      "nginx/access.log.1": [
+        line("02/Dec/2026:10:00:00", "/root/devbi-view.txt?project=.&dashboard=top&via=react", "-", 200),
+        // another site with a project at its root too: not this one's (the config's site is /root/)
+        line("02/Dec/2026:10:00:10", "/other/devbi-view.txt?project=.&dashboard=top&via=app", "-", 200),
+      ].join("\n"),
+      "nginx/access.log.2.gz": gzipSync(line("01/Dec/2026:09:00:00", "/root/devbi-view.txt?project=.&dashboard=top&via=app", yamada, 304)),
+      "nginx/error.log.txt": "2026/12/01 09:00:00 [error] not an access log",
+    });
+    const v = await countViews(SALES, { accessLogs: [dir], timeZone: "Asia/Tokyo" });
+    expect(v.files).toBe(2);
+    expect(v.dashboards).toEqual([
+      {
+        project: "",
+        name: "top",
+        periods: { "7": { views: 2, users: 1 }, "30": { views: 2, users: 1 }, "90": { views: 2, users: 1 } },
+        days: [
+          { date: "2026-12-01", views: 1, users: 1 },
+          { date: "2026-12-02", views: 1, users: 0 },
+        ],
+        via: { app: 1, react: 1 },
+        last: "2026-12-02T01:00:00.000Z",
+      },
+    ]);
+    expect(v.from).toBe("2026-12-01T00:00:00.000Z");
+    expect(v.notes).toContain("設定の site と違う場所の devbi-view.txt の行（1 行）は、数えていません（同じ名前のほかのサイト）");
+  });
+
+  it("reads lines as they come, whatever their number", async () => {
+    const lines: string[] = [];
+    const scan = await scanAccessLogs([logs({ "a.log": [IIS_FIELDS, iis("2026-12-01 01:00:00", "/x/DEVBI-VIEW.TXT", view("sales"), "CORP\\a+b", 200)].join("\n") })], (l) => lines.push(`${l.project} ${l.dashboard} ${l.user} ${l.path}`));
+    expect(scan.files).toHaveLength(1);
+    // IIS writes a space as +
+    expect(lines).toEqual(["examples/sales sales CORP\\a b /x/DEVBI-VIEW.TXT"]);
+  });
+});
+
+describe("devbi-catalog --access-log", () => {
+  it("puts the views into catalog.json and says how many", async () => {
+    const dir = logs({ "u_ex261201.log": [IIS_FIELDS, iis(new Date().toISOString().slice(0, 19).replace("T", " "), "/sales/devbi-view.txt", view("sales"), "CORP\\yamada", 200)].join("\n") });
+    let stdout = "";
+    let stderr = "";
+    const out = tempDir();
+    const status = await runCatalogCommand(["--repo", path.resolve(import.meta.dirname, "../../.."), "--max-commits", "0", "--out", out, "--access-log", dir], {
+      env: {},
+      stdout: (t) => (stdout += t),
+      stderr: (t) => (stderr += t),
+      page: async () => ({ script: "/* page */", style: "/* style */" }),
+    });
+    expect(status).toBe(0);
+    expect(stdout).toMatch(/、閲覧 1（ログ 1 ファイル）、問題 0/);
+    expect(stderr).toContain("閲覧数のメモ: ログは ");
+    const catalog = JSON.parse((await import("node:fs")).readFileSync(path.join(out, "catalog.json"), "utf8")) as Catalog;
+    expect(catalog.viewCounts?.dashboards).toEqual([expect.objectContaining({ project: "examples/sales", name: "sales", periods: expect.objectContaining({ "7": { views: 1, users: 1 } }) })]);
+  });
+});

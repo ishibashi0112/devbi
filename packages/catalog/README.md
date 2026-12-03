@@ -3,6 +3,7 @@
 [DevBI](https://github.com/ishibashi0112/devbi) の管理画面。リポジトリの中の DevBI のプロジェクト（ダッシュボード、SQL、データのファイル、つながり）を、git のコミットから読んで 1 か所にまとめます（作業フォルダのない bare リポジトリでも動きます）。
 
 - `devbi-catalog`: 管理画面（1 つのファイルの `index.html`）と、同じ中身の `catalog.json` を作る。`--open` で、作ってブラウザで開く
+- `--access-log <フォルダ>`: Web サーバー（IIS、nginx）のアクセスログから、ダッシュボードの閲覧数を数えて入れる（ダッシュボードを `@devbi/vite` の `views: true` でビルドしたとき）
 
 npm には次の公開（0.1.1 の次の版）から出ます。
 
