@@ -39,13 +39,13 @@ describe("sendView", () => {
     vi.stubGlobal("document", { baseURI: page });
     vi.stubGlobal("fetch", fetch);
     sendView({ baseUrl: "./", views: { project: "." } }, "sales", "app");
-    expect(fetch).toHaveBeenCalledWith("https://reports.corp.local/sales/devbi-view.txt?project=.&dashboard=sales&via=app", { cache: "no-store", keepalive: true });
+    expect(fetch).toHaveBeenCalledWith("https://reports.corp.local/sales/devbi-view.txt?project=.&dashboard=sales&via=app", { cache: "no-store" });
     await Promise.resolve();
     sendView({ baseUrl: "./" }, "sales", "app");
     expect(fetch).toHaveBeenCalledTimes(1);
     // a fetch that throws at once
     vi.stubGlobal("fetch", () => {
-      throw new TypeError("keepalive");
+      throw new TypeError("blocked");
     });
     expect(() => sendView({ baseUrl: "./", views: { project: "." } }, "sales", "app")).not.toThrow();
   });

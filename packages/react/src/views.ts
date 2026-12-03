@@ -19,9 +19,10 @@ export function viewUrl(project: Pick<Project, "baseUrl" | "views" | "dev">, das
 }
 
 /**
- * Tell the web server that a dashboard was opened: one GET of the view file, not answered (nothing shows if it
- * fails). `cache: "no-store"` so a second view is not left in the browser's cache; `keepalive` so it goes out when
- * the page is closed at once.
+ * Tell the web server that a dashboard was opened: one GET of the view file, not answered (nothing shows on the page
+ * if it fails; the browser's console says so). `cache: "no-store"` so a second view is not left in the browser's
+ * cache. No `keepalive`: the view goes out when the dashboard is shown, not when the page closes, and a plain request
+ * is the one Windows authentication is known to sign in (the name in the log).
  */
 export function sendView(project: Pick<Project, "baseUrl" | "views" | "dev">, dashboard: string, via: ViewVia): void {
   if (typeof document === "undefined" || typeof fetch !== "function") return;
@@ -33,8 +34,8 @@ export function sendView(project: Pick<Project, "baseUrl" | "views" | "dev">, da
   }
   if (!url) return;
   try {
-    void fetch(url, { cache: "no-store", keepalive: true }).catch(() => undefined);
+    void fetch(url, { cache: "no-store" }).catch(() => undefined);
   } catch {
-    // a fetch that throws at once (keepalive's quota): no view, nothing else changes
+    // a fetch that throws at once: no view, nothing else changes
   }
 }

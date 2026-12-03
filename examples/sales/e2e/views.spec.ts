@@ -63,4 +63,17 @@ test("an embedded dashboard says it was embedded", async ({ page }) => {
   await page.goto("/embed-demo.html");
   await expect(kpi(page)).toHaveText(/^¥[\d,]+$/);
   await expect.poll(() => views).toEqual([view("sales-db", "embed")]);
+  // Another dashboard in the same place: one view of it
+  await page.getByLabel("レポート").selectOption("sales");
+  await expect(page.locator('[data-tile="period"]')).toBeVisible();
+  await expect.poll(() => views).toEqual([view("sales-db", "embed"), view("sales", "embed")]);
+  // Mounted again with another theme only, or with a name no dashboard has: no view
+  await page.evaluate(async () => {
+    const { mount } = (await import("./devbi-embed.js" as string)) as { mount: (el: string, o: object) => void };
+    mount("#report-area", { dashboard: "sales", theme: "dark" });
+    mount("#report-area", { dashboard: "no-such-dashboard" });
+  });
+  await expect(page.locator("#report-area")).toContainText("no-such-dashboard");
+  await page.waitForTimeout(300);
+  expect(views).toEqual([view("sales-db", "embed"), view("sales", "embed")]);
 });

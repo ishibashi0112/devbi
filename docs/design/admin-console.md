@@ -326,7 +326,7 @@ devbi({ views: true }); // 既定は false（送らない）
   - `project` は、ビルドのときに `@devbi/vite` が入れる、git のルートから見たプロジェクトのフォルダの場所です（リポジトリのルートそのものなら `.`）。git の外でビルドするときは `views: { project: "reports/sales" }` で書き、書かなければビルドを止めます（どのプロジェクトの記録かわからなくなるため）。
   - `via` は、`app`（`DevbiApp`）、`embed`（`devbi-embed.js` と `mount`）、`react`（`<Dashboard>`）のどれかです。
 - ホストが API の呼び出しに `fetch` を渡していれば（`mount` の `fetch` など。CSRF のトークンやログインのヘッダーを足すとき。[API とログイン](../reference.md#4-api-とログイン)）、それで送ります（`api/query` と同じ）。
-- `keepalive` を付けた `fetch` で送ります（開いてすぐ別の画面に移ったり、閉じたりしても届くように）。答えは待たず、失敗しても画面には何も出しません。今の `api/query` と同じく `Content-Type: application/json` で送ります。`view` を知らない古いサーバーは `404` を返すだけです。
+- `fetch` で送ります（`keepalive` は付けません。開いたときに送るので要らず、Windows 認証のサイトで届くかを確かめていないため。4a で決めた）。答えは待たず、失敗しても画面には何も出しません。今の `api/query` と同じく `Content-Type: application/json` で送ります。`view` を知らない古いサーバーは `404` を返すだけです。
 - API のない置き方（静的なサイト）では、`views: true` にしません（送っても、受け取るサーバーがない）。静的なサイトの閲覧数は [10.7](#107-web-サーバーのアクセスログから数える) です。
 - 開発サーバー（`vite`）では送りません（作っている人の閲覧で数が増えないように）。
 
@@ -411,7 +411,7 @@ devbi-catalog views --view-log D:\devbi\views --catalog C:\inetpub\catalog\catal
 
 [15 章](#15-決めること確かめること)の 2 で、先に作ることにした A です。IIS などがファイルを配るだけの置き方には DevBI のサーバーがないので、B では数えられません。A なら、IIS の Windows 認証でログインさせ、`devbi-view.txt` に匿名のアクセスを許していないとき、`devbi-serve` と ASP.NET のアプリの閲覧も、同じログから人数まで数えられます。
 
-- ブラウザが、開いたときに `GET devbi-view.txt?project=…&dashboard=…&via=…`（`dist/` に置く空のファイル）を読む。`#` のあとと違い、`?` のあとは Web サーバーのアクセスログに残る。送るときと中身は 10.2 と同じ（`views: true`、ビルドのときに入る `project`）。
+- ブラウザが、開いたときに `GET devbi-view.txt?project=…&dashboard=…&via=…`（`dist/` に置く、1 行の説明の文だけのファイル）を読む。`#` のあとと違い、`?` のあとは Web サーバーのアクセスログに残る。`?` のあとはブラウザの `URLSearchParams` の形（空白は `+`）なので、ログを読むときも `URLSearchParams` で戻す（`decodeURIComponent` では `+` が残る）。送るときと中身は 10.2 と同じ（`views: true`、ビルドのときに入る `project`）。
 - `devbi-view.txt` は、ビルドのたびにデータの隣（`baseUrl`。`dir` が Vite の root なら `dist/` の直下で、`devbi-embed.js` の隣）に書く。なければ `404` になって数えられないので、`404` の行は数えず、「`devbi-view.txt` がありません」と問題に出す。
 - ブラウザのキャッシュで 2 回目からが届かないことがないよう、`cache: "no-store"` で読む。
 - `devbi-catalog views --access-log <フォルダ>` が、IIS のログ（W3C の形）と nginx のログを読んで数える。
@@ -607,7 +607,7 @@ call C:\devbi-tools\node_modules\.bin\devbi-catalog.cmd --repo C:\git\reports.gi
 
    2026-12-03 に 2 つに分けた。
 
-   - **4a**: ブラウザの部分。`@devbi/vite` の `views: true`（と `{ project }`）、ビルドのときの `project`、ビルドごとの `devbi-view.txt`、`DevbiApp`・`devbi-embed.js` と `mountDashboard`・`<Dashboard>` が開いたときに読むこと。e2e と reference.md。 **作りました。** 作るときに決めたこと: `devbi-view.txt` は、`dist/` の直下ではなく、データの隣（`baseUrl`）に書く（`devbi-embed.js` も `DevbiApp` も、データと同じ場所から読めるので。ふつうは `dist/` の直下で同じ）。中身は 1 行の説明の文（開いた管理者がわかるように）。`project` は、`dir` のフォルダから上へ `.git`（フォルダかファイル。worktree とサブモジュールはファイル）を探して決め、見つからなければビルドを止める（開発サーバーは止めない。送らないので）。`views.project` は、`\` を `/` に、先頭の `./` と最後の `/` を外して、`..`・`.`・絶対パス・200 文字より長いもの・改行や制御文字や文字の向きを変える文字を断る（10.4 と同じ）。送るのは `<Dashboard>` の中で、置いたときに 1 回（名前と、`baseUrl` と `project` の値が変わったときだけ。ホストが `loadProject` を描くたびに呼んでも増えない）。`via` は `<Dashboard>` の `via` で、`DevbiApp` が `app`、`mountDashboard`（`devbi-embed.js` も）が `embed`、既定が `react`。開発サーバーでは `virtual:devbi` に入れず、`project.dev` があっても送らない。`vite preview` と `devbi-serve` では送る（ファイルを返すだけ）。`fetch` は `cache: "no-store"` と `keepalive` で、ホストの `fetch` ではなくブラウザのものを使う（静的なファイルなので。資格情報は、データのファイルと同じく同じオリジンのときだけ）。このリポジトリの `examples/sales` は `views: true` にした（e2e と、管理画面の見本のため）。
+   - **4a**: ブラウザの部分。`@devbi/vite` の `views: true`（と `{ project }`）、ビルドのときの `project`、ビルドごとの `devbi-view.txt`、`DevbiApp`・`devbi-embed.js` と `mountDashboard`・`<Dashboard>` が開いたときに読むこと。e2e と reference.md。 **作りました。** 作るときに決めたこと: `devbi-view.txt` は、`dist/` の直下ではなく、データの隣（`baseUrl`）に書く（`devbi-embed.js` も `DevbiApp` も、データと同じ場所から読めるので。ふつうは `dist/` の直下で同じ）。中身は 1 行の説明の文（開いた管理者がわかるように）。`project` は、`dir` のフォルダの本当の場所（シンボリックリンクを辿り、Windows ではフォルダの大文字・小文字のとおり）から上へ `.git`（フォルダかファイル。worktree とサブモジュールはファイル）を探して決め、見つからなければビルドを止める（開発サーバーは止めない。送らないので）。`views.project` は、`\` を `/` に、先頭の `./` と最後の `/` を外して、`..`・`.`・絶対パス・200 文字より長いもの・改行や制御文字や文字の向きを変える文字、前後の空白を断る（10.4 と同じ。書いたものは開発サーバーでも確かめる）。送るのは `<Dashboard>` の中で、置いたときに 1 回（名前と、`baseUrl` と `project` の値が変わったときだけ。ホストが `loadProject` を描くたびに呼んでも増えない）。`via` は `<Dashboard>` の `via` で、`DevbiApp` が `app`、`mountDashboard`（`devbi-embed.js` も）が `embed`、既定が `react`。開発サーバーでは `virtual:devbi` に入れず、`project.dev` があっても送らない。`vite preview` と `devbi-serve` では送る（ファイルを返すだけ）。`fetch` は `cache: "no-store"` だけで（`keepalive` は付けない。開いたときに送るので要らず、Windows 認証のサイトで確かめていないので）、ホストの `fetch` ではなくブラウザのものを使う（静的なファイルなので。資格情報は、データのファイルと同じく同じオリジンのときだけ）。このリポジトリの `examples/sales` は `views: true` にした（e2e と、管理画面の見本のため）。
    - **4b**: `devbi-catalog views --access-log`（IIS と nginx のログを読んで `views.json` を書く）、管理画面の閲覧数の欄、deploying.md（ログのフォルダを読めるアカウント、残す期間、Windows 認証、社員に知らせること、IIS を管理する人に確かめること）。
 5. **閲覧の記録（DevBI のサーバー。あとで）**: ログを触れない置き場所のための B。Node と `devbi-serve`: ブラウザの `views: true` と `POST api/view`（`DevbiApp`・埋め込み・`<Dashboard>`、ホストの `fetch`）、`@devbi/vite` が入れる `project`、Node の `views` と `fileViews`、`devbi-serve --view-log`・`--view-days`・`--view-user`・`--view-key-file`、API の口の一覧（`apiPathPattern`）への `view` の追加、開発サーバーと `vite preview` の `204`、守り（[10.4](#104-守り)）、`devbi-catalog views`（`--catalog`、`--with-users`）、閲覧数の画面。reference.md の「API の形」、deploying.md（記録のフォルダのアクセス権、社員に知らせること）。Next.js の見本に `views` を足す。ドキュメントのサイトの管理画面には、作ったサンプルの閲覧数を入れる（サンプルだと画面に書く）。 C#: ASP.NET Core の `MapDevBIApi`（今は `api/schema` と `api/query` だけ）と WebForms の `DevBIHttpHandler` の両方に `api/view`、`DevBIOptions.ViewLog`・`ViewLogDays`・`OnView`、API と同じ利用者（`user:` と `UserOf`）、パリティのテスト（`project`・`dashboard` の確かめ、ハッシュ、記録の 1 行の形）。 ブラウザが送るものは、4 と同じ `GET devbi-view.txt?…` を記録する形にするかを、そのときに決める（10.7 の最後）。
 6. あとで: 本番に出ている版（ビルドのときに `dist/devbi-build.json` にコミットを書き、管理画面が読んで「本番は 3 コミット前」と出す。管理画面とダッシュボードのオリジンが違えば CORS が要る）、`devbi-check` のファイルの検査の結果、差分、CODEOWNERS から担当、利用者の ID を人の名前にして出すこと、リモートでファイルを直す画面へのリンク（GitHub の `/edit/`、Azure DevOps の編集）。
@@ -651,7 +651,7 @@ call C:\devbi-tools\node_modules\.bin\devbi-catalog.cmd --repo C:\git\reports.gi
 - Azure Pipelines の既定の clone の深さ（`fetchDepth`）と、パイプラインの設定画面の「浅い取得」が YAML より優先されるか。
 - `--diff-merges=first-parent` が要る Git の版（2.31 のつもり）と、Windows の CI のエージェントや社内サーバーの Git の版。
 - Git for Windows で、ファイル共有の bare リポジトリを別のアカウントで読むときの `safe.directory`。
-- `keepalive` の `fetch` が、Windows 認証（NTLM・Kerberos）のサイトで届くか（開いてすぐ閉じたときも）。
+- Windows 認証（NTLM・Kerberos）のサイトで、`fetch` で読んだ `devbi-view.txt` の `200` の行の `cs-username` に名前が入るか。
 - 大きなリポジトリ（コミット 1 万、ファイル 10 万）で、`git log` と `git cat-file --batch` が何秒かかるか。
 - IIS の W3C ログの `cs-uri-query` と `cs-username` に、`devbi-view.txt` の `?` のあとと Windows 認証の名前が入ること。ARR で `devbi-serve` に渡したリクエストと、ASP.NET のアプリの中のファイルでも同じか。会社の IIS のログを残している期間と、ログのフォルダを読めるアカウント（15 章の 2 の A のため）。
 

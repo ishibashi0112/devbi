@@ -74,12 +74,18 @@ export function viewsProject(dir: string, views: DevbiOptions["views"]): string 
     const given = (views as { project?: unknown }).project;
     if (typeof given !== "string") throw new Error(`views.project は、git のリポジトリから見たプロジェクトのフォルダの場所の文字列です（"reports/sales"。ルートなら "."）`);
     const p = given.replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/\/+$/, "").replace(/\/{2,}/g, "/") || ".";
-    if (p.length > 200 || BAD_LETTERS.test(p) || p.startsWith("/") || /^[a-z]:/i.test(p) || p.split("/").some((part) => part === ".." || (part === "." && p !== "."))) {
-      throw new Error(`views.project ${JSON.stringify(given)} は、git のリポジトリのルートから見た場所で書きます（"reports/sales"。ルートなら "."。200 文字まで、改行や .. なし）`);
+    if (p.length > 200 || BAD_LETTERS.test(p) || /^[\\/]/.test(given) || p.trim() !== p || p.startsWith("/") || /^[a-z]:/i.test(p) || p.split("/").some((part) => part === ".." || (part === "." && p !== "."))) {
+      throw new Error(`views.project ${JSON.stringify(given)} は、git のリポジトリのルートから見た場所で書きます（"reports/sales"。ルートなら "."。200 文字まで、改行や .. や前後の空白なし）`);
     }
     return p;
   }
-  const folder = path.resolve(dir);
+  // The real path (on Windows, the case the folders have; no symlinks), as git names the project's files.
+  let folder = path.resolve(dir);
+  try {
+    folder = realpathSync.native(folder);
+  } catch {
+    // a folder not made yet: as it is written
+  }
   for (let d = folder; ; d = path.dirname(d)) {
     if (existsSync(path.join(d, ".git"))) {
       const rel = posix(path.relative(d, folder)) || ".";
@@ -584,7 +590,9 @@ export default function devbi(options: DevbiOptions = {}): Plugin {
       if (relDir.startsWith("..")) throw new Error(`devbi: dir はVite の root の中にしてください: ${dir}`);
       // The dev server never counts a view (the people making the dashboards would count).
       try {
-        viewsAt = c.command === "build" ? viewsProject(dir, options.views) : undefined;
+        // views.project is checked on the dev server too, so a wrong one shows before the first build.
+        const at = c.command === "build" || typeof options.views === "object" ? viewsProject(dir, options.views) : undefined;
+        viewsAt = c.command === "build" ? at : undefined;
       } catch (e) {
         throw new Error(`devbi: ${(e as Error).message}`);
       }

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { isSnapshotPath, readProject } from "../src/index.js";
 
 describe("readProject and read_api", () => {
@@ -358,8 +358,17 @@ describe("readProject's error and files", () => {
 });
 
 describe("views: true", () => {
+  const temps: string[] = [];
+  const temp = (prefix = "devbi-views-") => {
+    const t = mkdtempSync(path.join(tmpdir(), prefix));
+    temps.push(t);
+    return t;
+  };
+  afterAll(() => {
+    for (const t of temps) rmSync(t, { recursive: true, force: true });
+  });
   const repo = () => {
-    const root = mkdtempSync(path.join(tmpdir(), "devbi-views-"));
+    const root = temp();
     mkdirSync(path.join(root, ".git"));
     mkdirSync(path.join(root, "reports", "営業"), { recursive: true });
     return root;
@@ -373,21 +382,25 @@ describe("views: true", () => {
     expect(viewsProject(root, false)).toBeUndefined();
     expect(viewsProject(root, undefined)).toBeUndefined();
     // A worktree or a submodule: .git is a file
-    const worktree = mkdtempSync(path.join(tmpdir(), "devbi-views-"));
+    const worktree = temp();
     writeFileSync(path.join(worktree, ".git"), "gitdir: /elsewhere\n");
     mkdirSync(path.join(worktree, "sales"));
     expect(viewsProject(path.join(worktree, "sales"), true)).toBe("sales");
+    // Built through a link to the folder: the place the folder really has, as git names its files
+    const link = path.join(temp(), "link");
+    symlinkSync(path.join(root, "reports", "営業"), link, "dir");
+    expect(viewsProject(link, true)).toBe("reports/営業");
   });
 
   it("takes the place as given (outside a repository), and refuses one that is not a place in a repository", async () => {
     const { viewsProject } = await import("../src/index.js");
-    const outside = mkdtempSync(path.join(tmpdir(), "devbi-views-"));
+    const outside = temp();
     expect(() => viewsProject(outside, true)).toThrow(/git のリポジトリの中にないので.*views: \{ project: "reports\/sales" \}/);
     expect(viewsProject(outside, { project: "reports/sales" })).toBe("reports/sales");
     expect(viewsProject(outside, { project: "./reports\\sales/" })).toBe("reports/sales");
     expect(viewsProject(outside, { project: "." })).toBe(".");
     expect(viewsProject(outside, { project: "" })).toBe(".");
-    for (const bad of ["../sales", "a/../b", "a/./b", "/reports", "C:/reports", "a\nb", "a\u202eb", "x".repeat(201)]) {
+    for (const bad of ["../sales", "a/../b", "a/./b", "/reports", "/", "\\", "C:/reports", " sales", "sales ", "a\nb", "a\u202eb", "x".repeat(201)]) {
       expect(() => viewsProject(outside, { project: bad }), bad).toThrow(/views\.project/);
     }
     expect(() => viewsProject(outside, { project: 1 } as never)).toThrow(/views\.project は/);
@@ -408,11 +421,11 @@ describe("views: true", () => {
     expect((await load("build", false)).code).not.toContain("views:");
     expect((await load("serve", true)).code).not.toContain("views:");
 
-    const out = mkdtempSync(path.join(tmpdir(), "devbi-views-out-"));
+    const out = temp("devbi-views-out-");
     await (built.plugin.writeBundle as (this: unknown, o: { dir: string }) => Promise<void>).call({}, { dir: out });
     expect(readFileSync(path.join(out, "devbi-view.txt"), "utf8")).toMatch(/^DevBI: /);
     const quiet = await load("build", false);
-    const out2 = mkdtempSync(path.join(tmpdir(), "devbi-views-out-"));
+    const out2 = temp("devbi-views-out-");
     await (quiet.plugin.writeBundle as (this: unknown, o: { dir: string }) => Promise<void>).call({}, { dir: out2 });
     expect(existsSync(path.join(out2, "devbi-view.txt"))).toBe(false);
   });
@@ -420,9 +433,12 @@ describe("views: true", () => {
   it("stops the build when the project cannot be named", async () => {
     const devbi = (await import("../src/index.js")).default;
     const plugin = devbi({ views: true });
-    const outside = mkdtempSync(path.join(tmpdir(), "devbi-views-"));
+    const outside = temp();
     expect(() => (plugin.configResolved as (c: unknown) => void)({ root: outside, command: "build", logger: { warn() {} } })).toThrow(/^devbi: views: true ですが/);
     // The dev server does not count views, so it starts
     (plugin.configResolved as (c: unknown) => void)({ root: outside, command: "serve", logger: { warn() {} } });
+    // A views.project that is wrong shows on the dev server already
+    const wrong = devbi({ views: { project: "../sales" } });
+    expect(() => (wrong.configResolved as (c: unknown) => void)({ root: outside, command: "serve", logger: { warn() {} } })).toThrow(/^devbi: views\.project/);
   });
 });
