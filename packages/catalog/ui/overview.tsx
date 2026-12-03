@@ -1,7 +1,7 @@
 // 6.1 全体: the numbers, the problems, what to look at, the projects and the latest changes.
 import type { Catalog, ProjectEntry } from "../src/types.js";
 import { CommitRow, Empty, HistoryNotes, Link, lastCommit, placeOf, problemTotal, useCatalog, within, formatDate } from "./common.js";
-import { ViewsCard, coveredDays, unopened } from "./views.js";
+import { ViewsCard, unopened } from "./views.js";
 
 /** The DevBI packages whose versions differ between projects (they may be on purpose, so not a problem). */
 function versionGaps(c: Catalog): { name: string; versions: { version: string; projects: string[] }[] }[] {
@@ -41,7 +41,6 @@ export function Overview() {
   const unused = unusedSql(c);
   const notCommitted = c.projects.flatMap((p) => p.data.filter((d) => !d.committed).map((d) => ({ p, d })));
   const notOpened = unopened(c);
-  const viewDays = coveredDays(c, 90);
   const views30 = c.viewCounts?.dashboards.reduce((n, d) => n + d.periods["30"].views, 0);
   return (
     <div className="wrap">
@@ -168,14 +167,14 @@ export function Overview() {
                 </span>
               </li>
             ))}
-            {notOpened.map(({ p, d }) => (
+            {notOpened.map(({ p, d, days, added }) => (
               <li key={`${p.path}#${d.name}`}>
                 <span className="pill off">開かれていない</span>
                 <span>
                   <Link to={{ page: "dashboard", project: p.path, name: d.name }} className="mono">
                     {placeOf(p.path)} #/{d.name}
                   </Link>{" "}
-                  {viewDays < 90 ? `ログのある ${viewDays} 日の間` : "この 90 日"}、開かれていません（片付けるか、知らせるか）
+                  {added ? `足してからの ${days} 日の間` : days < 90 ? `ログのある ${days} 日の間` : "この 90 日"}、開かれていません（片付けるか、知らせるか）
                 </span>
               </li>
             ))}

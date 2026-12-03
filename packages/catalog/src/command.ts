@@ -31,6 +31,15 @@ const USAGE = [
   "  --access-log  Web サーバーのアクセスログ（IIS の W3C、nginx の combined）のフォルダかファイル。ダッシュボードの閲覧数を数えて入れる。何度でも書ける",
 ].join("\n");
 
+/**
+ * A problem as one line of the terminal: the repository's and the logs' text may hold controls (escape sequences that
+ * set the window's title or erase a line), line breaks (a line that looks like another), or letters that turn text
+ * around. Each becomes a `?`.
+ */
+function oneLine(text: string): string {
+  return text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069\u061c]/g, "?");
+}
+
 export interface CommandIo {
   stdout: (text: string) => void;
   stderr: (text: string) => void;
@@ -125,7 +134,7 @@ export async function runCatalogCommand(args: string[], io: CommandIo): Promise<
       ...(maxCommits !== undefined ? { maxCommits: Number(maxCommits) } : {}),
       emails: values.emails,
       ...(io.env ? { env: io.env } : {}),
-      warn: (message) => io.stderr(`${message}\n`),
+      warn: (message) => io.stderr(`${oneLine(message)}\n`),
       ...(values["access-log"]?.length ? { accessLogs: values["access-log"].map((p) => path.resolve(cwd, p)) } : {}),
     });
     const json = `${JSON.stringify(catalog, null, 2)}\n`;
@@ -155,10 +164,10 @@ export async function runCatalogCommand(args: string[], io: CommandIo): Promise<
     if (catalog.history.partial) {
       io.stderr("メモ: ファイルの中身を後から取りに行く clone（--filter=blob:none）なので、名前の変更を探すときに git がファイルを取りに行き、時間がかかることがあります\n");
     }
-    for (const p of catalog.problems) io.stderr(`${p}\n`);
-    for (const project of catalog.projects) for (const p of project.problems) io.stderr(`${project.path ? `${project.path}/` : ""}${p}\n`);
-    for (const p of catalog.viewCounts?.problems ?? []) io.stderr(`閲覧数: ${p}\n`);
-    for (const p of catalog.viewCounts?.notes ?? []) io.stderr(`閲覧数のメモ: ${p}\n`);
+    for (const p of catalog.problems) io.stderr(`${oneLine(p)}\n`);
+    for (const project of catalog.projects) for (const p of project.problems) io.stderr(`${oneLine(`${project.path ? `${project.path}/` : ""}${p}`)}\n`);
+    for (const p of catalog.viewCounts?.problems ?? []) io.stderr(`閲覧数: ${oneLine(p)}\n`);
+    for (const p of catalog.viewCounts?.notes ?? []) io.stderr(`閲覧数のメモ: ${oneLine(p)}\n`);
     return values.strict && count > 0 ? 1 : 0;
   } catch (e) {
     // Exit code 2, never 1 (which is --strict's: CI must tell a problem in the files from a run that failed).

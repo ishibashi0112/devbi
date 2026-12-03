@@ -41,15 +41,27 @@ export interface ViewCounts {
   /** The first and last line's time in the logs read (ISO 8601, UTC): the period they cover. */
   from?: string;
   to?: string;
+  /** The time zone the days are in (the counting computer's, or TZ): `Asia/Tokyo`. */
+  timeZone: string;
+  /** The day the console was made, in that time zone (`2026-12-03`): the last of the days. */
+  today: string;
   /** How many log files were read. */
   files: number;
   /** Whether the logs name who opened them (IIS's cs-username): else there are counts only, no people. */
   users: boolean;
   /** The views counted, of any dashboard (one person's opening of one dashboard once a minute). */
   total: number;
+  /**
+   * The catalog's projects ("" for the root) with lines in the logs, of any dashboard name: the projects built with
+   * `views: true` and served where the logs are. Only their dashboards can be said not to be opened.
+   */
+  projects: { project: string; views: number }[];
   /** The catalog's dashboards that were opened (by their names now, the views of their names before too). */
   dashboards: DashboardViews[];
-  /** Views of names that no dashboard of the commit has (deleted ones, names a page made up), the most first. */
+  /**
+   * Views of names that no dashboard of the commit has (deleted ones, other repositories', names a page made up), the
+   * most first; the project as in `projects` ("" for the root).
+   */
   unknown: { views: number; top: { project: string; dashboard: string; views: number }[] };
   /** What stops the counting (no cs-uri-query, devbi-view.txt not there): problems of the catalog too. */
   problems: string[];

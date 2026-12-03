@@ -93,7 +93,7 @@ describe("countViews from IIS's W3C logs", () => {
 
   it("says what is missing for the counts, and what makes them partial", async () => {
     const v = await countViews(SALES, { accessLogs: [dir], timeZone: "Asia/Tokyo" });
-    expect(v.problems).toEqual([expect.stringMatching(/^devbi-view\.txt がありません（404 が 1 行。.*: \/old\/devbi-view\.txt$/)]);
+    expect(v.problems).toEqual([expect.stringMatching(/^devbi-view\.txt がありません（この 7 日に 404 が 1 行。.*: \/old\/devbi-view\.txt$/)]);
     expect(v.notes).toEqual([
       "ログは 2026-12-01 からなので、90 日の数はそれより後の分だけです",
       expect.stringMatching(/^形のわからない行が 1 行ありました.*u_ex261201\.log$/),
@@ -112,8 +112,17 @@ describe("countViews from IIS's W3C logs", () => {
     const noQuery = logs({ "u_ex261201.log": ["#Fields: date time cs-method cs-uri-stem sc-status", "2026-12-01 01:00:00 GET /sales/devbi-view.txt 200"].join("\n") });
     const q = await countViews(SALES, { accessLogs: [noQuery] });
     expect(q.problems).toEqual([expect.stringMatching(/^ログに cs-uri-query の項目がないので/)]);
-    expect(q.notes).toContain("ログに cs-username の項目がないので、人数は数えられません（回数だけ）: " + path.join(noQuery, "u_ex261201.log"));
     expect(q.total).toBe(0);
+    // An FTP or SMTP log (or the days before the field was added) has no cs-uri-query either: not views, no problem
+    const ftp = logs({
+      "FTPSVC2/u_ex261201.log": ["#Fields: date time c-ip cs-username cs-method cs-uri-stem sc-status", "2026-12-01 01:00:00 10.0.0.5 CORP\\yamada RETR /a.txt 226"].join("\n"),
+      "W3SVC1/u_ex261201.log": ["#Fields: date time cs-method cs-uri-stem sc-status", "2026-12-01 00:59:00 GET /sales/index.html 200", "#Fields: date time cs-method cs-uri-stem cs-uri-query sc-status", iis("2026-12-01 01:00:00", "/sales/devbi-view.txt", view("sales"), "-", 200).split(" ").filter((_, i) => [0, 1, 3, 4, 5, 11].includes(i)).join(" ")].join("\n"),
+    });
+    const f = await countViews(SALES, { accessLogs: [ftp] });
+    expect(f.problems).toEqual([]);
+    expect(f.total).toBe(1);
+    // the view lines of the second #Fields: have no cs-username: counts only
+    expect(f.notes).toContain(`ログに cs-username の項目がないので、人数は数えられません（回数だけ）: ${path.join(ftp, "W3SVC1", "u_ex261201.log")}`);
   });
 
   it("says when there are no logs, or no lines of the view file", async () => {
@@ -177,6 +186,79 @@ describe("countViews from nginx's logs", () => {
   });
 });
 
+describe("what the logs are let say", () => {
+  // generatedAt is 2026-12-03T00:00:00Z
+  it("says a 404 of the view file only for this repository's projects, lately, and while it is still missing", async () => {
+    const dir = logs({
+      "u_ex261202.log": [
+        IIS_FIELDS,
+        // still missing: a problem
+        iis("2026-12-02 01:00:00", "/sales/devbi-view.txt", view("sales"), "CORP\\yamada", 404),
+        // missing while it was copied, read after: none
+        iis("2026-12-02 02:00:00", "/b/devbi-view.txt", view("sales"), "CORP\\yamada", 404),
+        iis("2026-12-02 02:05:00", "/b/devbi-view.txt", view("sales"), "CORP\\yamada", 200),
+        // another repository's project: none
+        iis("2026-12-02 03:00:00", "/x/devbi-view.txt", "project=x&dashboard=y", "CORP\\yamada", 404),
+        // a path with controls (a terminal's escapes, a line break, letters that turn text around): not shown at all
+        iis("2026-12-02 04:00:00", "/x%1B]0;owned%07%1B[2K%0A問題%E2%80%AE/devbi-view.txt", view("sales"), "-", 404),
+      ].join("\n"),
+      // more than 7 days ago: none
+      "u_ex261120.log": [IIS_FIELDS, iis("2026-11-20 01:00:00", "/old/devbi-view.txt", view("sales"), "CORP\\yamada", 404)].join("\n"),
+    });
+    const v = await countViews(SALES, { accessLogs: [dir] });
+    expect(v.problems).toEqual(["devbi-view.txt がありません（この 7 日に 404 が 1 行。ビルドした dist/ を全部置いたか確かめてください）: /sales/devbi-view.txt"]);
+    expect(v.notes).toContain("devbi-view.txt の行のうち 1 行は、project と dashboard が読めないので数えていません");
+    expect(JSON.stringify(v)).not.toMatch(/owned/);
+  });
+
+  it("reads logrotate's names, not error logs, and keeps what a broken .gz had before it broke", async () => {
+    const line = (time: string, dashboard: string) => `10.0.0.9 - - [${time} +0900] "GET /s/devbi-view.txt?project=examples%2Fsales&dashboard=${dashboard}&via=app HTTP/2.0" 200 1 "-" "M"`;
+    const many = Array.from({ length: 3000 }, (_, i) => line(`01/Dec/2026:10:${String(Math.floor(i / 60) % 60).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}`, "sales")).join("\n");
+    const gz = gzipSync(many);
+    const dir = logs({
+      "nginx/access.log-20261202": line("02/Dec/2026:10:00:00", "sales"),
+      "nginx/access.log-20261130.gz": gzipSync(line("30/Nov/2026:10:00:00", "sales")),
+      "nginx/error.log": "2026/12/01 09:00:00 [error] 1#1: open() failed",
+      "nginx/error.log-20261201.gz": gzipSync("2026/12/01 09:00:00 [error] 1#1: open() failed"),
+      "broken/access.log.3.gz": gz.subarray(0, Math.floor(gz.length * 0.8)),
+    });
+    const v = await countViews(SALES, { accessLogs: [path.join(dir, "nginx")], timeZone: "Asia/Tokyo" });
+    expect(v.files).toBe(2);
+    expect(v).toMatchObject({ total: 2, problems: [], from: "2026-11-30T01:00:00.000Z" });
+    expect(v.notes.join()).not.toMatch(/形のわからない行/);
+
+    const b = await countViews(SALES, { accessLogs: [path.join(dir, "broken")], timeZone: "Asia/Tokyo" });
+    expect(b.problems).toEqual([expect.stringMatching(/^アクセスログを読めませんでした: .*access\.log\.3\.gz: /)]);
+    expect(b.files).toBe(0);
+    // the lines before it broke: counted, with the times they are between
+    expect(b.total).toBeGreaterThan(0);
+    expect(b.from).toBe("2026-12-01T01:00:00.000Z");
+    expect(b.to).toBeDefined();
+  });
+
+  it("counts no line older than 400 days, keeps 10 names no dashboard has, and says which projects the logs have", async () => {
+    const dir = logs({
+      "u_ex261202.log": [
+        IIS_FIELDS,
+        iis("2025-10-01 01:00:00", "/sales/devbi-view.txt", view("sales"), "CORP\\yamada", 200),
+        iis("2026-12-02 01:00:00", "/sales/devbi-view.txt", view("sales"), "CORP\\yamada", 200),
+        ...Array.from({ length: 12 }, (_, i) => iis(`2026-12-02 02:${String(i).padStart(2, "0")}:00`, "/root/devbi-view.txt", `project=.&dashboard=gone-${String(i).padStart(2, "0")}&via=app`, "CORP\\yamada", 200)),
+        iis("2026-12-02 03:00:00", "/root/devbi-view.txt", "project=.&dashboard=gone-11&via=app", "CORP\\suzuki", 200),
+      ].join("\n"),
+    });
+    const v = await countViews(SALES, { accessLogs: [dir] });
+    expect(v.dashboards.find((d) => d.name === "sales")!.days).toHaveLength(1);
+    expect(v.unknown.views).toBe(13);
+    expect(v.unknown.top).toHaveLength(10);
+    expect(v.unknown.top[0]).toEqual({ project: "", dashboard: "gone-11", views: 2 });
+    expect(v.projects).toEqual([
+      { project: "", views: 13 },
+      { project: "examples/sales", views: 1 },
+    ]);
+    expect(v.today).toBe(new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(Date.parse("2026-12-03T00:00:00Z")));
+  });
+});
+
 describe("devbi-catalog --access-log", () => {
   it("puts the views into catalog.json and says how many", async () => {
     const dir = logs({ "u_ex261201.log": [IIS_FIELDS, iis(new Date().toISOString().slice(0, 19).replace("T", " "), "/sales/devbi-view.txt", view("sales"), "CORP\\yamada", 200)].join("\n") });
@@ -194,5 +276,19 @@ describe("devbi-catalog --access-log", () => {
     expect(stderr).toContain("閲覧数のメモ: ログは ");
     const catalog = JSON.parse((await import("node:fs")).readFileSync(path.join(out, "catalog.json"), "utf8")) as Catalog;
     expect(catalog.viewCounts?.dashboards).toEqual([expect.objectContaining({ project: "examples/sales", name: "sales", periods: expect.objectContaining({ "7": { views: 1, users: 1 } }) })]);
+  });
+
+  it("writes each problem as one line, whatever the text in it", async () => {
+    let stderr = "";
+    const out = tempDir();
+    const status = await runCatalogCommand(["--repo", path.resolve(import.meta.dirname, "../../.."), "--max-commits", "0", "--out", out, "--access-log", path.join(tempDir(), "a\u001b[2K\nb")], {
+      env: {},
+      stdout: () => undefined,
+      stderr: (t) => (stderr += t),
+      page: async () => ({ script: "", style: "" }),
+    });
+    expect(status).toBe(0);
+    expect(stderr).toMatch(/^閲覧数: アクセスログを読めませんでした: .*a\?\[2K\?b: ありません$/m);
+    expect(stderr).not.toMatch(/\u001b/);
   });
 });

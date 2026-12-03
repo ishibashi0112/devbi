@@ -121,6 +121,8 @@ export default function setup() {
       line(at(2, 5), sales("sales"), "CORP\\suzuki"),
       line(at(1), sales("sales-db", "embed"), "CORP\\sato"),
       line(at(20), sales("team"), "CORP\\yamada"),
+      // hr is built with views: true too (a name it no longer has), so its dashboards can be said not to be opened
+      line(at(40), "project=reports%2Fhr&dashboard=gone&via=app", "CORP\\yamada", 200, "/hr/devbi-view.txt"),
       // A name no dashboard has, that would run if the page read it as HTML
       line(at(1), sales('<img src=x onerror="window.__xss=3">'), "CORP\\yamada"),
     ].join("\r\n"),

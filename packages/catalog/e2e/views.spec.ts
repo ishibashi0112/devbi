@@ -39,7 +39,8 @@ test("全体: the views of the last 30 days, the most opened, the unopened, and 
   await expect(views).toContainText('#/<img src=x onerror="window.__xss=3">（1）');
   expect(await page.evaluate(() => (window as { __xss?: number }).__xss)).toBeUndefined();
   // 見ておきたいもの: the dashboard no one opened in 90 days
-  await expect(page.locator("li", { hasText: "開かれていない" })).toContainText("reports/hr #/people");
+  // (of the projects the logs have lines of; people was added after the logs begin)
+  await expect(page.locator("li", { hasText: "開かれていない" })).toContainText(/reports\/hr #\/people 足してからの \d+ 日の間、開かれていません/);
   await expect(page.locator("li", { hasText: "開かれていない" })).toHaveCount(1);
   await noOverflow(page);
   expect(errors).toEqual([]);

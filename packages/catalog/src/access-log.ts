@@ -50,8 +50,14 @@ export interface LogScan {
 export const VIEW_FILE = "devbi-view.txt";
 const VIEW_PATH = /(^|\/)devbi-view\.txt$/i;
 const MENTIONS_VIEW = /devbi-view\.txt/i;
-/** A log file, by its name: IIS's u_ex261203.log, nginx's access.log, access.log.1 and access.log.2.gz. */
-const LOG_NAME = /(\.log|_log)(\.\d+)?(\.gz)?$/i;
+/**
+ * A log file, by its name: IIS's u_ex261203.log, nginx's access.log, access.log.1 and access.log.2.gz, and logrotate's
+ * dates (access.log-20261202, access.log-20261201.gz). Not error logs (error.log, ssl_error_log).
+ */
+const LOG_NAME = /(\.log|_log)([.-][0-9][0-9-]*)?(\.gz)?$/i;
+const ERROR_LOG = /(^|[._-])error[._]log/i;
+/** The longest path of a view line kept (a path is the log's text, as a name is). */
+const MAX_PATH = 1000;
 /** How deep in the folders given the log files are looked for (IIS: LogFiles\W3SVC1\u_ex….log). */
 const MAX_DEPTH = 4;
 /** Letters a name may not have: line breaks, controls, and those that turn text around (design 10.4). */
@@ -76,8 +82,20 @@ export async function logFiles(paths: readonly string[], failed: string[]): Prom
     }
     for (const e of entries) {
       const full = path.join(dir, e.name);
-      if (e.isDirectory() && depth < MAX_DEPTH) await walk(full, depth + 1);
-      else if (e.isFile() && LOG_NAME.test(e.name)) out.add(full);
+      let isDir = e.isDirectory();
+      let isFile = e.isFile();
+      if (e.isSymbolicLink()) {
+        // a link to a file or a folder (the depth stops a link to a folder above)
+        try {
+          const s = await stat(full);
+          isDir = s.isDirectory();
+          isFile = s.isFile();
+        } catch {
+          continue; // a link to nothing
+        }
+      }
+      if (isDir && depth < MAX_DEPTH) await walk(full, depth + 1);
+      else if (isFile && LOG_NAME.test(e.name) && !ERROR_LOG.test(e.name)) out.add(full);
     }
   };
   for (const p of paths) {
@@ -120,9 +138,9 @@ export async function scanAccessLogs(
         // read it, and say why it cannot be
       }
     }
-    scan.files.push(file);
     try {
       await scanFile(file, onView, scan);
+      scan.files.push(file);
     } catch (e) {
       scan.failed.push(`${file}: ${reason(e)}`);
     }
@@ -196,7 +214,8 @@ function viewOf(stem: string, query: string, time: number, user: string, status:
   const q = new URLSearchParams(query.startsWith("?") ? query.slice(1) : query);
   const project = nameOf(q.get("project"));
   const dashboard = nameOf(q.get("dashboard"));
-  if (project === undefined || dashboard === undefined) {
+  // The path is the log's text too (anyone can ask for /x%1B…/devbi-view.txt): one line, not too long.
+  if (project === undefined || dashboard === undefined || p.length > MAX_PATH || BAD_LETTERS.test(p)) {
     scan.badQuery++;
     return undefined;
   }
@@ -239,12 +258,7 @@ async function scanFile(file: string, onView: (line: ViewLine) => void, scan: Lo
       const line = raw.replace(/^\uFEFF/, "");
       if (!line.trim()) continue;
       if (line.startsWith("#")) {
-        if (/^#Fields:/i.test(line)) {
-          columns = w3cColumns(line);
-          if (columns.query < 0) scan.noQuery.add(file);
-          if (columns.user < 0) scan.noUser.add(file);
-          if (columns.status < 0) scan.noStatus.add(file);
-        }
+        if (/^#Fields:/i.test(line)) columns = w3cColumns(line);
         continue;
       }
       if (columns) {
@@ -254,10 +268,20 @@ async function scanFile(file: string, onView: (line: ViewLine) => void, scan: Lo
           bad++;
           continue;
         }
-        if (first === undefined) first = timeOf(line, columns);
+        if (first === undefined) {
+          const t = timeOf(line, columns);
+          if (!Number.isNaN(t)) first = t;
+        }
         last = { line, columns };
-        // Without cs-uri-query, which dashboard is not in the line (a problem of the file, said once)
-        if (columns.query < 0 || !MENTIONS_VIEW.test(parts[columns.stem]!)) continue;
+        if (!MENTIONS_VIEW.test(parts[columns.stem]!)) continue;
+        // A line of the view file without cs-uri-query: which dashboard is not in it (a problem of the file, said
+        // once). Only for these lines: an FTP or SMTP log, or the days before the field was added, are not views.
+        if (columns.query < 0) {
+          scan.noQuery.add(file);
+          continue;
+        }
+        if (columns.user < 0) scan.noUser.add(file);
+        if (columns.status < 0) scan.noStatus.add(file);
         if (columns.method >= 0 && parts[columns.method]!.toUpperCase() !== "GET") continue;
         const time = Date.parse(`${parts[columns.date]}T${parts[columns.time]}Z`);
         if (Number.isNaN(time)) {
@@ -266,7 +290,9 @@ async function scanFile(file: string, onView: (line: ViewLine) => void, scan: Lo
         }
         const query = parts[columns.query]!;
         const status = columns.status >= 0 ? Number(parts[columns.status]) : 200;
-        const view = viewOf(parts[columns.stem]!, query === "-" ? "" : query, time, columns.user >= 0 ? parts[columns.user]!.replace(/\+/g, " ") : "", status, scan);
+        // IIS writes a space in any field as +, the path's too
+        const stem = parts[columns.stem]!.replace(/\+/g, " ");
+        const view = viewOf(stem, query === "-" ? "" : query, time, columns.user >= 0 ? parts[columns.user]!.replace(/\+/g, " ") : "", status, scan);
         if (view) onView(view);
         continue;
       }
@@ -292,12 +318,21 @@ async function scanFile(file: string, onView: (line: ViewLine) => void, scan: Lo
       if (view) onView(view);
     }
   })();
-  await Promise.race([read, failure]);
-  if (bad) scan.unreadable.set(file, bad);
-  const end = last ? timeOf(last.line, last.columns) : undefined;
-  for (const t of [first, end]) {
-    if (t === undefined || Number.isNaN(t)) continue;
-    if (scan.first === undefined || t < scan.first) scan.first = t;
-    if (scan.last === undefined || t > scan.last) scan.last = t;
+  // When the file fails part way (a .gz cut short), the reading ends with the failure, not with this.
+  read.catch(() => undefined);
+  try {
+    await Promise.race([read, failure]);
+  } finally {
+    // Closed at once (on Windows, an open file keeps the log locked), and what was read is kept: the views counted
+    // before the failure, with the times they are between.
+    input.destroy();
+    if (stream !== input) stream.destroy();
+    if (bad) scan.unreadable.set(file, bad);
+    const end = last ? timeOf(last.line, last.columns) : undefined;
+    for (const t of [first, end]) {
+      if (t === undefined || Number.isNaN(t)) continue;
+      if (scan.first === undefined || t < scan.first) scan.first = t;
+      if (scan.last === undefined || t > scan.last) scan.last = t;
+    }
   }
 }

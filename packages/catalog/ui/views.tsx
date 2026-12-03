@@ -16,15 +16,20 @@ export function coveredDays(c: Catalog, days: number): number {
   return Math.max(0, Math.min(days, Math.ceil((Date.parse(c.generatedAt) - Date.parse(from)) / DAY)));
 }
 
-/** `12 回・5 人`, or `12 回` when the logs have no names. */
+/** `12 回・5 人`, or `12 回` when the logs have no names (or none for these views: a site open to anyone too). */
 export function Tally({ t, users }: { t: ViewTally | undefined; users: boolean }) {
   const views = t?.views ?? 0;
   if (!views) return <span className="muted">0</span>;
   return (
     <span className="num nowrap">
-      {formatNumber(views)} 回{users && t?.users !== undefined ? <span className="muted">・{formatNumber(t.users)} 人</span> : null}
+      {formatNumber(views)} 回{users && t?.users ? <span className="muted">・{formatNumber(t.users)} 人</span> : null}
     </span>
   );
+}
+
+/** Whether the logs have lines of the project (built with views: true, served where the logs are). */
+export function inLogs(c: Catalog, project: string): boolean {
+  return !!c.viewCounts?.projects.some((p) => p.project === project);
 }
 
 /** The period the logs cover, and whether they name people: what every count here depends on. */
@@ -45,14 +50,31 @@ export function ViewsPeriod({ c }: { c: Catalog }) {
   );
 }
 
+/** At least so many days without a view before a dashboard is said not to be opened. */
+const UNOPENED_DAYS = 30;
+
 /**
- * The dashboards no view was counted for in the period the logs cover (up to 90 days). None when the logs could not
- * be counted (a problem such as no cs-uri-query would make every dashboard look unopened).
+ * The dashboards no view was counted for in the last 90 days, with the days that says (since the logs begin, or since
+ * the dashboard was added if later). Only of the projects the logs have lines of (a project not built with
+ * views: true, or served elsewhere, has none), when the logs cover 30 days of it, and the counting had no problem (no
+ * cs-uri-query would make every dashboard look unopened).
  */
-export function unopened(c: Catalog): { p: ProjectEntry; d: DashboardEntry }[] {
+export function unopened(c: Catalog): { p: ProjectEntry; d: DashboardEntry; days: number; added: boolean }[] {
   const v = c.viewCounts;
-  if (!v?.from || v.problems.length || !v.total) return [];
-  return c.projects.flatMap((p) => p.dashboards.filter((d) => !viewsOf(c, p.path, d.name)?.periods["90"].views).map((d) => ({ p, d })));
+  if (!v?.from || v.problems.length) return [];
+  const now = Date.parse(c.generatedAt);
+  const from = Math.max(Date.parse(v.from), now - 90 * DAY);
+  return c.projects
+    .filter((p) => inLogs(c, p.path))
+    .flatMap((p) =>
+      p.dashboards.flatMap((d) => {
+        if (viewsOf(c, p.path, d.name)?.periods["90"].views) return [];
+        const addedAt = d.added !== undefined ? Date.parse(c.commits[d.added]?.date ?? "") : NaN;
+        const since = Number.isNaN(addedAt) ? from : Math.max(from, addedAt);
+        const days = Math.floor((now - since) / DAY);
+        return days >= UNOPENED_DAYS ? [{ p, d, days, added: since > from }] : [];
+      }),
+    );
 }
 
 /** 全体: the most opened dashboards, and what the logs lacked. */
@@ -123,7 +145,7 @@ export function ViewsCard() {
             <span key={i}>
               {i ? "、" : ""}
               <span className="mono">
-                {placeOf(u.project === "." ? "" : u.project)} #/{u.dashboard}
+                {placeOf(u.project)} #/{u.dashboard}
               </span>
               （{formatNumber(u.views)}）
             </span>
@@ -141,6 +163,19 @@ export function DashboardViewsCard({ p, d }: { p: ProjectEntry; d: DashboardEntr
   const v = viewsOf(c, p.path, d.name);
   const users = c.viewCounts.users;
   const days = coveredDays(c, 90);
+  if (!v && !inLogs(c, p.path)) {
+    // No line of the project at all: not built with views: true, or served where these logs are not
+    return (
+      <section className="card" aria-labelledby="views">
+        <h2 id="views">閲覧数</h2>
+        <p className="note">
+          このプロジェクトの閲覧は、読んだアクセスログにありません（<span className="mono">views: true</span>{" "}
+          でビルドしていないか、ほかの Web サーバーに置いているか）。
+        </p>
+        <ViewsPeriod c={c} />
+      </section>
+    );
+  }
   return (
     <section className="card" aria-labelledby="views">
       <h2 id="views">
@@ -175,10 +210,10 @@ const VIA = { app: "ダッシュボードのサイト", embed: "ほかのアプ�
 
 /** One bar a day for the last 90 days (the days the logs cover), with each day's numbers on hover and for readers. */
 function DayBars({ c, v, users }: { c: Catalog; v: DashboardViews; users: boolean }) {
-  const end = Date.parse(c.generatedAt);
   const byDate = new Map(v.days.map((d) => [d.date, d]));
-  const fmt = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" });
-  const days = Array.from({ length: 90 }, (_, i) => fmt.format(end - (89 - i) * DAY));
+  // The days back from the day the console was made, in the time zone counted in (not the viewer's), by the calendar
+  const [y, m, day] = c.viewCounts!.today.split("-").map(Number) as [number, number, number];
+  const days = Array.from({ length: 90 }, (_, i) => new Date(Date.UTC(y, m - 1, day - (89 - i))).toISOString().slice(0, 10));
   const max = Math.max(1, ...days.map((d) => byDate.get(d)?.views ?? 0));
   const total = days.reduce((n, d) => n + (byDate.get(d)?.views ?? 0), 0);
   const w = 6;

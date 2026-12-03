@@ -1,6 +1,6 @@
 // Counting the views (design 10.5 and 10.7): the access logs' lines of the view file, given out to the catalog's
 // dashboards by project and name (and the names they had before), by day and for the last 7, 30 and 90 days.
-import { emptyScan, scanAccessLogs, type LogScan, type ViewLine } from "./access-log.js";
+import { emptyScan, scanAccessLogs, VIEW_FILE, type LogScan, type ViewLine } from "./access-log.js";
 import type { Catalog, DashboardViews, ViewCounts, ViewTally } from "./types.js";
 
 /** The periods counted back from when the catalog is made. */
@@ -10,6 +10,13 @@ const KEPT_DAYS = 400;
 const DAY = 86_400_000;
 /** At most so many of the names no dashboard has, the most opened first. */
 const UNKNOWN_SHOWN = 10;
+/** At most so many names no dashboard has are told apart (anyone can make up names): the rest count in the total. */
+const UNKNOWN_KEPT = 10_000;
+/** A 404 of the view file is a problem for so many days, unless the file was read there after it. */
+const MISSING_DAYS = 7;
+/** At most so many places of a missing view file are kept, and so many shown. */
+const MISSING_KEPT = 100;
+const MISSING_SHOWN = 3;
 
 export interface CountOptions {
   /** The access logs: files, or folders with them. */
@@ -54,11 +61,13 @@ interface Counter {
  */
 export async function countViews(catalog: Catalog, options: CountOptions): Promise<ViewCounts> {
   const now = Date.parse(catalog.generatedAt);
-  const dayOf = dayFormat(options.timeZone);
+  const timeZone = options.timeZone ?? new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const dayOf = dayFormat(timeZone);
   // The dashboards by the names their views have: their own, and the ones they had before (renamedFrom).
   const known = new Map<string, string>();
   const current = new Set<string>();
   const sites = new Map<string, string[]>();
+  const projects = new Set(catalog.projects.map((p) => (p.path === "" ? "." : p.path)));
   for (const p of catalog.projects) {
     const folders = p.open.map((o) => siteFolder(o.url));
     // Only when every place is a URL with a folder: a relative one could be anywhere.
@@ -81,30 +90,51 @@ export async function countViews(catalog: Catalog, options: CountOptions): Promi
   }
   const counters = new Map<string, Counter>();
   const unknown = new Map<string, number>();
-  const seen = new Set<string>();
-  const missing = new Map<string, number>();
+  /** The views counted once a minute, as numbers (a hash of the dashboard, the person and the minute): less memory. */
+  const seen = new Set<number>();
+  /** The folders a 404 of the view file came from (lower case): its last time, and lines. */
+  const missing = new Map<string, { last: number; lines: number }>();
+  /** The folders the view file was read from (lower case), by the last time. */
+  const read = new Map<string, number>();
+  /** The catalog's projects with lines in the logs (any dashboard name): only of these can a dashboard be unopened. */
+  const lines = new Map<string, number>();
   let named = 0;
   let total = 0;
   let unknownTotal = 0;
   let other = 0;
   const onView = (v: ViewLine) => {
-    if (v.status === 404) {
-      missing.set(v.path, (missing.get(v.path) ?? 0) + 1);
-      return;
-    }
-    if (!((v.status >= 200 && v.status < 300) || v.status === 304)) return; // 401 before Windows sign-in, and errors
+    const ok = (v.status >= 200 && v.status < 300) || v.status === 304;
+    if (!ok && v.status !== 404) return; // 401 before Windows sign-in, and errors
     if (now - v.time > KEPT_DAYS * DAY) return;
-    const raw = keyOf(v.project === "." ? "" : v.project, v.dashboard);
     const site = sites.get(v.project);
-    const key = known.get(raw);
     if (site && !site.some((f) => v.path.toLowerCase().startsWith(f))) {
       other++; // another site's dashboard of the same place (one log for many repositories' sites)
       return;
     }
+    const folder = v.path.slice(0, v.path.lastIndexOf("/") + 1).toLowerCase();
+    if (!projects.has(v.project)) {
+      // Not this repository's project: a view of a name it does not have, and its 404s are not its problem.
+      if (v.status === 404) return;
+    } else if (v.status === 404) {
+      // A 404 of this repository's project, lately: the file was not put there (or not yet, while it was copied)
+      if (now - v.time <= MISSING_DAYS * DAY && v.time <= now) {
+        const m = missing.get(folder);
+        if (m) {
+          m.lines++;
+          m.last = Math.max(m.last, v.time);
+        } else if (missing.size < MISSING_KEPT) missing.set(folder, { last: v.time, lines: 1 });
+      }
+      return;
+    } else {
+      read.set(folder, Math.max(read.get(folder) ?? v.time, v.time));
+      lines.set(v.project, (lines.get(v.project) ?? 0) + 1);
+    }
+    const raw = keyOf(v.project === "." ? "" : v.project, v.dashboard);
+    const key = known.get(raw);
     const user = v.user?.toLowerCase();
     if (user !== undefined) {
       // Windows names are the same in any case: CORP\Yamada is corp\yamada
-      const once = `${raw}\u0000${user}\u0000${Math.floor(v.time / 60_000)}`;
+      const once = hash53(`${raw}\u0000${user}\u0000${Math.floor(v.time / 60_000)}`);
       if (seen.has(once)) return;
       seen.add(once);
       named++;
@@ -112,7 +142,7 @@ export async function countViews(catalog: Catalog, options: CountOptions): Promi
     total++;
     if (key === undefined) {
       unknownTotal++;
-      unknown.set(raw, (unknown.get(raw) ?? 0) + 1);
+      if (unknown.has(raw) || unknown.size < UNKNOWN_KEPT) unknown.set(raw, (unknown.get(raw) ?? 0) + 1);
       return;
     }
     let c = counters.get(key);
@@ -132,6 +162,8 @@ export async function countViews(catalog: Catalog, options: CountOptions): Promi
     if (c.last === undefined || v.time > c.last) c.last = v.time;
   };
   const scan = await scanAccessLogs(options.accessLogs, onView, emptyScan(), now - KEPT_DAYS * DAY);
+  // Still missing: no read of the file in that folder after its last 404
+  const stillMissing = [...missing].filter(([folder, m]) => (read.get(folder) ?? -Infinity) < m.last);
   const users = named > 0;
   const tally = (t: { views: number; users: Set<string> }): ViewTally => ({ views: t.views, ...(users ? { users: t.users.size } : {}) });
   const dashboards: DashboardViews[] = [...counters.values()]
@@ -147,13 +179,16 @@ export async function countViews(catalog: Catalog, options: CountOptions): Promi
       };
     })
     .sort((a, b) => (a.project < b.project ? -1 : a.project > b.project ? 1 : a.name < b.name ? -1 : 1));
-  const { problems, notes } = findings(scan, { total, named, missing, other, now, dayOf });
+  const { problems, notes } = findings(scan, { total, named, missing: stillMissing, other, now, dayOf });
   return {
     ...(scan.first !== undefined ? { from: new Date(scan.first).toISOString() } : {}),
     ...(scan.last !== undefined ? { to: new Date(scan.last).toISOString() } : {}),
+    timeZone,
+    today: dayOf(now),
     files: scan.files.length,
     users,
     total,
+    projects: [...lines].sort(([a], [b]) => (a < b ? -1 : 1)).map(([project, views]) => ({ project: project === "." ? "" : project, views })),
     dashboards,
     unknown: {
       views: unknownTotal,
@@ -161,8 +196,9 @@ export async function countViews(catalog: Catalog, options: CountOptions): Promi
         .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
         .slice(0, UNKNOWN_SHOWN)
         .map(([key, views]) => {
+          // the root as the projects have it: ""
           const [project, dashboard] = key.split("\u0000") as [string, string];
-          return { project, dashboard, views };
+          return { project: project === "." ? "" : project, dashboard, views };
         }),
     },
     problems,
@@ -173,7 +209,7 @@ export async function countViews(catalog: Catalog, options: CountOptions): Promi
 /** What the reading says about the logs: what stops the counting (problems), and what makes it partial (notes). */
 function findings(
   scan: LogScan,
-  counted: { total: number; named: number; missing: Map<string, number>; other: number; now: number; dayOf: (t: number) => string },
+  counted: { total: number; named: number; missing: [string, { last: number; lines: number }][]; other: number; now: number; dayOf: (t: number) => string },
 ): { problems: string[]; notes: string[] } {
   const problems: string[] = [];
   const notes: string[] = [];
@@ -183,12 +219,17 @@ function findings(
   if (scan.noQuery.size) {
     problems.push(`ログに cs-uri-query の項目がないので、どのダッシュボードかわかりません（IIS の「ログ記録」の「フィールドの選択」で URI クエリを足す）: ${names(scan.noQuery)}`);
   }
-  if (counted.missing.size) {
-    const lines = [...counted.missing.values()].reduce((a, b) => a + b, 0);
-    problems.push(`devbi-view.txt がありません（404 が ${lines} 行。ビルドした dist/ を全部置いたか確かめてください）: ${[...counted.missing.keys()].slice(0, 3).join("、")}`);
+  if (counted.missing.length) {
+    const lines = counted.missing.reduce((a, [, m]) => a + m.lines, 0);
+    const places = counted.missing.map(([folder]) => `${folder}${VIEW_FILE}`);
+    problems.push(
+      `devbi-view.txt がありません（この ${MISSING_DAYS} 日に 404 が ${lines} 行。ビルドした dist/ を全部置いたか確かめてください）: ` +
+        places.slice(0, MISSING_SHOWN).join("、") +
+        (places.length > MISSING_SHOWN ? ` ほか ${places.length - MISSING_SHOWN}` : ""),
+    );
   }
   if (scan.noStatus.size) notes.push(`ログに sc-status の項目がないので、断ったアクセス（401）も数えています: ${names(scan.noStatus)}`);
-  if (scan.files.length && !counted.total && !counted.missing.size && !scan.noQuery.size) {
+  if (scan.files.length && !counted.total && !counted.missing.length && !scan.noQuery.size) {
     notes.push("devbi-view.txt の行がありません（ダッシュボードを views: true でビルドしたか、このサーバーのログか確かめてください）");
   }
   if (scan.noUser.size) notes.push(`ログに cs-username の項目がないので、人数は数えられません（回数だけ）: ${names(scan.noUser)}`);
@@ -206,8 +247,22 @@ function findings(
   return { problems, notes };
 }
 
+/** A string as a number below 2^53 (cyrb53): a key that takes less memory than the string. */
+function hash53(text: string): number {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return 4294967296 * (2097151 & h2) + (h1 >>> 0);
+}
+
 /** The day of a time, in a time zone: `2026-12-03`. */
-function dayFormat(timeZone: string | undefined): (time: number) => string {
+function dayFormat(timeZone: string): (time: number) => string {
   const f = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
   return (time) => f.format(time);
 }
