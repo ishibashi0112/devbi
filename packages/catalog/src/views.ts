@@ -16,6 +16,8 @@ const UNKNOWN_KEPT = 10_000;
 const MISSING_DAYS = 7;
 /** At most so many places of a missing view file are kept, and so many shown. */
 const MISSING_KEPT = 100;
+/** At most so many folders the view file was read from lately are kept (to tell a 404 that was put right). */
+const READ_KEPT = 10_000;
 const MISSING_SHOWN = 3;
 
 export interface CountOptions {
@@ -94,10 +96,10 @@ export async function countViews(catalog: Catalog, options: CountOptions): Promi
   const seen = new Set<number>();
   /** The folders a 404 of the view file came from (lower case): its last time, and lines. */
   const missing = new Map<string, { last: number; lines: number }>();
-  /** The folders the view file was read from (lower case), by the last time. */
-  const read = new Map<string, number>();
-  /** The catalog's projects with lines in the logs (any dashboard name): only of these can a dashboard be unopened. */
-  const lines = new Map<string, number>();
+  /** The folders the view file was read from lately (a hash of the folder in lower case), by the last time. */
+  const read = new Map<number, number>();
+  /** The catalog's projects with lines in the logs (any dashboard name), and their first line: only of these can a dashboard be unopened. */
+  const lines = new Map<string, { views: number; from: number }>();
   let named = 0;
   let total = 0;
   let unknownTotal = 0;
@@ -126,8 +128,18 @@ export async function countViews(catalog: Catalog, options: CountOptions): Promi
       }
       return;
     } else {
-      read.set(folder, Math.max(read.get(folder) ?? v.time, v.time));
-      lines.set(v.project, (lines.get(v.project) ?? 0) + 1);
+      // Only lately (what a 404 is compared with), and so many folders (anyone can ask for any path the server answers)
+      if (now - v.time <= MISSING_DAYS * DAY) {
+        const h = hash53(folder);
+        const t = read.get(h);
+        if (t !== undefined) read.set(h, Math.max(t, v.time));
+        else if (read.size < READ_KEPT) read.set(h, v.time);
+      }
+      const l = lines.get(v.project);
+      if (l) {
+        l.views++;
+        l.from = Math.min(l.from, v.time);
+      } else lines.set(v.project, { views: 1, from: v.time });
     }
     const raw = keyOf(v.project === "." ? "" : v.project, v.dashboard);
     const key = known.get(raw);
@@ -163,7 +175,7 @@ export async function countViews(catalog: Catalog, options: CountOptions): Promi
   };
   const scan = await scanAccessLogs(options.accessLogs, onView, emptyScan(), now - KEPT_DAYS * DAY);
   // Still missing: no read of the file in that folder after its last 404
-  const stillMissing = [...missing].filter(([folder, m]) => (read.get(folder) ?? -Infinity) < m.last);
+  const stillMissing = [...missing].filter(([folder, m]) => (read.get(hash53(folder)) ?? -Infinity) < m.last);
   const users = named > 0;
   const tally = (t: { views: number; users: Set<string> }): ViewTally => ({ views: t.views, ...(users ? { users: t.users.size } : {}) });
   const dashboards: DashboardViews[] = [...counters.values()]
@@ -188,7 +200,9 @@ export async function countViews(catalog: Catalog, options: CountOptions): Promi
     files: scan.files.length,
     users,
     total,
-    projects: [...lines].sort(([a], [b]) => (a < b ? -1 : 1)).map(([project, views]) => ({ project: project === "." ? "" : project, views })),
+    projects: [...lines]
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([project, l]) => ({ project: project === "." ? "" : project, views: l.views, from: new Date(l.from).toISOString() })),
     dashboards,
     unknown: {
       views: unknownTotal,

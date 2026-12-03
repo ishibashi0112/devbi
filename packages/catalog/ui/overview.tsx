@@ -174,7 +174,7 @@ export function Overview() {
                   <Link to={{ page: "dashboard", project: p.path, name: d.name }} className="mono">
                     {placeOf(p.path)} #/{d.name}
                   </Link>{" "}
-                  {added ? `足してからの ${days} 日の間` : days < 90 ? `ログのある ${days} 日の間` : "この 90 日"}、開かれていません（片付けるか、知らせるか）
+                  {added ? `足してからの ${days} 日の間` : days < 90 ? `ログに閲覧のある ${days} 日の間` : "この 90 日"}、開かれていません（片付けるか、知らせるか）
                 </span>
               </li>
             ))}

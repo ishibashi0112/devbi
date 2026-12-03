@@ -3,7 +3,7 @@
 // columns there are) and nginx's (the `combined` shape, with the name where `$remote_user` is). Read as a stream:
 // a server's logs may be gigabytes.
 import { createReadStream } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
+import { readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { createGunzip } from "node:zlib";
@@ -69,9 +69,21 @@ export function emptyScan(): LogScan {
   return { files: [], old: 0, unreadable: new Map(), noQuery: new Set(), noUser: new Set(), noStatus: new Set(), badQuery: 0, failed: [] };
 }
 
-/** The log files under the paths given (files as they are; folders searched for names like logs'), sorted. */
+/**
+ * The log files under the paths given (files as they are; folders searched for names like logs'), sorted; each file
+ * once (a link to a file beside it, or two paths given to the same folder, would count its views twice).
+ */
 export async function logFiles(paths: readonly string[], failed: string[]): Promise<string[]> {
-  const out = new Set<string>();
+  const out = new Map<string, string>();
+  const add = async (file: string) => {
+    let real = file;
+    try {
+      real = await realpath(file);
+    } catch {
+      // read it as it is, and say why it cannot be
+    }
+    if (!out.has(real)) out.set(real, file);
+  };
   const walk = async (dir: string, depth: number) => {
     let entries;
     try {
@@ -95,7 +107,7 @@ export async function logFiles(paths: readonly string[], failed: string[]): Prom
         }
       }
       if (isDir && depth < MAX_DEPTH) await walk(full, depth + 1);
-      else if (isFile && LOG_NAME.test(e.name) && !ERROR_LOG.test(e.name)) out.add(full);
+      else if (isFile && LOG_NAME.test(e.name) && !ERROR_LOG.test(e.name)) await add(full);
     }
   };
   for (const p of paths) {
@@ -107,9 +119,9 @@ export async function logFiles(paths: readonly string[], failed: string[]): Prom
       continue;
     }
     if (s.isDirectory()) await walk(p, 1);
-    else out.add(p);
+    else await add(p);
   }
-  return [...out].sort();
+  return [...out.values()].sort();
 }
 
 function reason(e: unknown): string {
@@ -140,7 +152,6 @@ export async function scanAccessLogs(
     }
     try {
       await scanFile(file, onView, scan);
-      scan.files.push(file);
     } catch (e) {
       scan.failed.push(`${file}: ${reason(e)}`);
     }
@@ -327,6 +338,8 @@ async function scanFile(file: string, onView: (line: ViewLine) => void, scan: Lo
     // before the failure, with the times they are between.
     input.destroy();
     if (stream !== input) stream.destroy();
+    // A file is read when any of its lines was (one that fails part way too: its views are in the counts)
+    if (first !== undefined || last || bad) scan.files.push(file);
     if (bad) scan.unreadable.set(file, bad);
     const end = last ? timeOf(last.line, last.columns) : undefined;
     for (const t of [first, end]) {

@@ -29,7 +29,20 @@ export function Tally({ t, users }: { t: ViewTally | undefined; users: boolean }
 
 /** Whether the logs have lines of the project (built with views: true, served where the logs are). */
 export function inLogs(c: Catalog, project: string): boolean {
-  return !!c.viewCounts?.projects.some((p) => p.project === project);
+  return projectFrom(c, project) !== undefined;
+}
+
+/** When the project's lines in the logs begin (it was built with views: true later than the logs begin): ms. */
+function projectFrom(c: Catalog, project: string): number | undefined {
+  const from = c.viewCounts?.projects.find((p) => p.project === project)?.from;
+  return from ? Date.parse(from) : undefined;
+}
+
+/** How many days back a project's views are counted (since its lines begin, at most the period asked). */
+function projectDays(c: Catalog, project: string, days: number): number {
+  const from = projectFrom(c, project);
+  if (from === undefined) return coveredDays(c, days);
+  return Math.max(0, Math.min(days, Math.ceil((Date.parse(c.generatedAt) - from) / DAY)));
 }
 
 /** The period the logs cover, and whether they name people: what every count here depends on. */
@@ -63,18 +76,19 @@ export function unopened(c: Catalog): { p: ProjectEntry; d: DashboardEntry; days
   const v = c.viewCounts;
   if (!v?.from || v.problems.length) return [];
   const now = Date.parse(c.generatedAt);
-  const from = Math.max(Date.parse(v.from), now - 90 * DAY);
   return c.projects
     .filter((p) => inLogs(c, p.path))
-    .flatMap((p) =>
-      p.dashboards.flatMap((d) => {
+    .flatMap((p) => {
+      // since the project's lines begin (views: true may be newer than the logs), at most 90 days
+      const from = Math.max(projectFrom(c, p.path)!, now - 90 * DAY);
+      return p.dashboards.flatMap((d) => {
         if (viewsOf(c, p.path, d.name)?.periods["90"].views) return [];
         const addedAt = d.added !== undefined ? Date.parse(c.commits[d.added]?.date ?? "") : NaN;
         const since = Number.isNaN(addedAt) ? from : Math.max(from, addedAt);
         const days = Math.floor((now - since) / DAY);
         return days >= UNOPENED_DAYS ? [{ p, d, days, added: since > from }] : [];
-      }),
-    );
+      });
+    });
 }
 
 /** 全体: the most opened dashboards, and what the logs lacked. */
@@ -162,7 +176,7 @@ export function DashboardViewsCard({ p, d }: { p: ProjectEntry; d: DashboardEntr
   if (!c.viewCounts) return null;
   const v = viewsOf(c, p.path, d.name);
   const users = c.viewCounts.users;
-  const days = coveredDays(c, 90);
+  const days = projectDays(c, p.path, 90);
   if (!v && !inLogs(c, p.path)) {
     // No line of the project at all: not built with views: true, or served where these logs are not
     return (
@@ -227,7 +241,7 @@ function DayBars({ c, v, users }: { c: Catalog; v: DashboardViews; users: boolea
           return n ? (
             <rect key={day} x={i * w + 1} y={h - bh} width={w - 2} height={bh} rx={1}>
               <title>
-                {day}: {n.views} 回{users && n.users !== undefined ? `・${n.users} 人` : ""}
+                {day}: {n.views} 回{users && n.users ? `・${n.users} 人` : ""}
               </title>
             </rect>
           ) : null;

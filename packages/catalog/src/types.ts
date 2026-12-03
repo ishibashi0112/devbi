@@ -53,9 +53,10 @@ export interface ViewCounts {
   total: number;
   /**
    * The catalog's projects ("" for the root) with lines in the logs, of any dashboard name: the projects built with
-   * `views: true` and served where the logs are. Only their dashboards can be said not to be opened.
+   * `views: true` and served where the logs are, and their first line's time (since when the project is counted).
+   * Only their dashboards can be said not to be opened.
    */
-  projects: { project: string; views: number }[];
+  projects: { project: string; views: number; from: string }[];
   /** The catalog's dashboards that were opened (by their names now, the views of their names before too). */
   dashboards: DashboardViews[];
   /**

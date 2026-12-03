@@ -1,4 +1,4 @@
-import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
@@ -229,11 +229,19 @@ describe("what the logs are let say", () => {
 
     const b = await countViews(SALES, { accessLogs: [path.join(dir, "broken")], timeZone: "Asia/Tokyo" });
     expect(b.problems).toEqual([expect.stringMatching(/^アクセスログを読めませんでした: .*access\.log\.3\.gz: /)]);
-    expect(b.files).toBe(0);
+    // read part way: a file read (its views are counted), and a problem
+    expect(b.files).toBe(1);
     // the lines before it broke: counted, with the times they are between
     expect(b.total).toBeGreaterThan(0);
     expect(b.from).toBe("2026-12-01T01:00:00.000Z");
     expect(b.to).toBeDefined();
+  });
+
+  it("reads a file once, by its real place (a link beside it, the same folder given twice)", async () => {
+    const dir = logs({ "W3SVC1/u_ex261202.log": [IIS_FIELDS, iis("2026-12-02 01:00:00", "/sales/devbi-view.txt", view("sales"), "-", 200)].join("\n") });
+    symlinkSync(path.join(dir, "W3SVC1", "u_ex261202.log"), path.join(dir, "W3SVC1", "current.log"));
+    const v = await countViews(SALES, { accessLogs: [dir, path.join(dir, "W3SVC1")] });
+    expect(v).toMatchObject({ files: 1, total: 1 });
   });
 
   it("counts no line older than 400 days, keeps 10 names no dashboard has, and says which projects the logs have", async () => {
@@ -251,9 +259,10 @@ describe("what the logs are let say", () => {
     expect(v.unknown.views).toBe(13);
     expect(v.unknown.top).toHaveLength(10);
     expect(v.unknown.top[0]).toEqual({ project: "", dashboard: "gone-11", views: 2 });
+    // the first line of each project (the 400-day-old line is not counted)
     expect(v.projects).toEqual([
-      { project: "", views: 13 },
-      { project: "examples/sales", views: 1 },
+      { project: "", views: 13, from: "2026-12-02T02:00:00.000Z" },
+      { project: "examples/sales", views: 1, from: "2026-12-02T01:00:00.000Z" },
     ]);
     expect(v.today).toBe(new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(Date.parse("2026-12-03T00:00:00Z")));
   });
