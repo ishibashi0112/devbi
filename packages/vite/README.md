@@ -12,6 +12,7 @@ export default defineConfig({ base: "./", plugins: [react(), devbi()] });
 ```
 
 - `devbi({ embed: true })`: ほかのアプリの画面に script 1 本で埋め込む `devbi-embed.js` も作る
+- `devbi({ views: true })`: ダッシュボードを開いたときに `devbi-view.txt?…` を読み、Web サーバーのアクセスログから閲覧数を数えられるようにする（管理画面の `devbi-catalog views`）
 - `devbi-gen`: `.devbi/` に、dash.json・metrics.yaml の補完（JSON Schema）と自作タイルの型を書く
 - `devbi-check`: 指標とすべてのタイルのクエリをデータに流して、表示できるかを確かめる（DuckDB-wasm を Node で動かす）
 - `devbi-inspect <ファイル>`: データのファイルの列、型、範囲、多い値を見る

@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
-import { copyFile, mkdir, readFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { isIP } from "node:net";
 import path from "node:path";
@@ -44,6 +44,61 @@ export interface DevbiOptions {
    * build, `vite preview` or `devbi-serve`.
    */
   devUsers?: Record<string, DevUser>;
+  /**
+   * Count the dashboards' views from the web server's access log (the admin console: `devbi-catalog views`). In a
+   * build, each dashboard reads `devbi-view.txt?project=…&dashboard=…&via=…` once when it opens, and the build writes
+   * that small file next to the data. `project` is the project folder's place in its git repository
+   * (`examples/sales`, `.` at the root), found from `.git`; give it (`{ project: "reports/sales" }`) to build outside a
+   * repository. Default off. Never on the dev server.
+   */
+  views?: boolean | { project: string };
+}
+
+/** The file whose access log lines count the views (`views`), next to the build's data. */
+export const VIEW_FILE = "devbi-view.txt";
+
+/** What the view file says to whoever opens it (its content is not read). */
+const VIEW_FILE_TEXT = "DevBI: the web server's access log of this file counts how often each dashboard is opened (devbi-catalog views).\n";
+
+/** Letters a project's place may not have: line breaks, controls, and those that turn text around (design 10.4). */
+const BAD_LETTERS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069\u061c]/;
+
+/**
+ * The project's place in its git repository, as `devbi-catalog` names projects (`examples/sales`, `.` at the root):
+ * `views.project` as given, else from the `.git` above the folder. Undefined when views are off. Throws when it
+ * cannot be known, or is not a place in a repository.
+ */
+export function viewsProject(dir: string, views: DevbiOptions["views"]): string | undefined {
+  if (!views) return undefined;
+  if (typeof views === "object") {
+    const given = (views as { project?: unknown }).project;
+    if (typeof given !== "string") throw new Error(`views.project は、git のリポジトリから見たプロジェクトのフォルダの場所の文字列です（"reports/sales"。ルートなら "."）`);
+    const p = given.replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/\/+$/, "").replace(/\/{2,}/g, "/") || ".";
+    if (p.length > 200 || BAD_LETTERS.test(p) || /^[\\/]/.test(given) || p.trim() !== p || p.startsWith("/") || /^[a-z]:/i.test(p) || p.split("/").some((part) => part === ".." || (part === "." && p !== "."))) {
+      throw new Error(`views.project ${JSON.stringify(given)} は、git のリポジトリのルートから見た場所で書きます（"reports/sales"。ルートなら "."。200 文字まで、改行や .. や前後の空白なし）`);
+    }
+    return p;
+  }
+  // The real path (on Windows, the case the folders have; no symlinks), as git names the project's files.
+  let folder = path.resolve(dir);
+  try {
+    folder = realpathSync.native(folder);
+  } catch {
+    // a folder not made yet: as it is written
+  }
+  for (let d = folder; ; d = path.dirname(d)) {
+    if (existsSync(path.join(d, ".git"))) {
+      const rel = posix(path.relative(d, folder)) || ".";
+      if (rel.length > 200 || BAD_LETTERS.test(rel)) throw new Error(`views: プロジェクトのフォルダの場所 ${JSON.stringify(rel)} は使えません（200 文字まで、改行なし）。views: { project } で書いてください`);
+      return rel;
+    }
+    if (path.dirname(d) === d) {
+      throw new Error(
+        `views: true ですが、${folder} は git のリポジトリの中にないので、どのプロジェクトの閲覧か決められません。` +
+          `vite.config に views: { project: "reports/sales" }（リポジトリのルートから見たプロジェクトのフォルダ）と書いてください`,
+      );
+    }
+  }
 }
 
 /** A user of `devUsers`: as the host app would pass them to the API (`{ id, roles, attrs }`). */
@@ -386,6 +441,8 @@ export default function devbi(options: DevbiOptions = {}): Plugin {
   let lastData: string[] = [];
   let embedWarnings: string[] = [];
   let editor: { linked: boolean } | undefined;
+  /** `views`: the project's place in its repository (a build only). */
+  let viewsAt: string | undefined;
   /** The editor's last save of each file: a change to that content is the saving page's own (no reload there). */
   const lastWrites = new Map<string, { version: string; client: string | undefined }>();
   /** The dev server's API (api/*.sql), which also tells .devbi/ the datasets' columns. */
@@ -531,6 +588,14 @@ export default function devbi(options: DevbiOptions = {}): Plugin {
       dir = path.resolve(c.root, options.dir ?? ".");
       relDir = posix(path.relative(c.root, dir));
       if (relDir.startsWith("..")) throw new Error(`devbi: dir はVite の root の中にしてください: ${dir}`);
+      // The dev server never counts a view (the people making the dashboards would count).
+      try {
+        // views.project is checked on the dev server too, so a wrong one shows before the first build.
+        const at = c.command === "build" || typeof options.views === "object" ? viewsProject(dir, options.views) : undefined;
+        viewsAt = c.command === "build" ? at : undefined;
+      } catch (e) {
+        throw new Error(`devbi: ${(e as Error).message}`);
+      }
     },
     resolveId(id) {
       return id === VIRTUAL ? RESOLVED : id === EMBED ? RESOLVED_EMBED : undefined;
@@ -605,6 +670,7 @@ export default function devbi(options: DevbiOptions = {}): Plugin {
         `  duckdb: { mainModule, mainWorker },`,
         psp ? `  perspective: { server: perspectiveServer, client: perspectiveClient },` : "",
         options.extensionRepository ? `  extensionRepository: ${JSON.stringify(options.extensionRepository)},` : "",
+        viewsAt !== undefined && !dev ? `  views: ${JSON.stringify({ project: viewsAt })},` : "",
         dev
           ? [
               `  dev: {`,
@@ -691,6 +757,12 @@ export default function devbi(options: DevbiOptions = {}): Plugin {
         const target = path.join(outDir, relDir, rel);
         await mkdir(path.dirname(target), { recursive: true });
         await copyFile(path.join(dir, rel), target);
+      }
+      // views: the file the dashboards read when they open (next to the data: under baseUrl), whose log lines count.
+      if (viewsAt !== undefined) {
+        const target = path.join(outDir, relDir, VIEW_FILE);
+        await mkdir(path.dirname(target), { recursive: true });
+        await writeFile(target, VIEW_FILE_TEXT);
       }
     },
   };

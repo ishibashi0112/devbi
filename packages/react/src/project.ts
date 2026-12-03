@@ -51,6 +51,13 @@ export interface ProjectInput {
    * `explore` tile (always on its dev server).
    */
   perspective?: PerspectiveBundle;
+  /**
+   * Count each dashboard's views from the web server's access log: when one opens, the page reads
+   * `devbi-view.txt?project=<project>&dashboard=<name>&via=…` under `baseUrl` (the admin console counts those lines).
+   * `@devbi/vite` sets it in a build with `views: true`, `project` being the project folder's place in its git
+   * repository (`examples/sales`, `.` at the root). Not sent on the dev server (`dev`).
+   */
+  views?: { project: string };
   /** Set by `@devbi/vite` on its dev server (the GUI editor and file change notices); never in a build. */
   dev?: DevServer;
 }
@@ -73,6 +80,7 @@ export interface Project {
   duckdb: DuckDBBundle;
   extensionRepository?: string;
   perspective?: PerspectiveBundle;
+  views?: { project: string };
   dev?: DevServer;
 }
 
@@ -96,6 +104,7 @@ export function loadProject(input: ProjectInput): Project {
     duckdb: input.duckdb,
     ...(input.extensionRepository ? { extensionRepository: input.extensionRepository } : {}),
     ...(input.perspective ? { perspective: input.perspective } : {}),
+    ...(input.views && typeof input.views.project === "string" ? { views: { project: input.views.project } } : {}),
     ...(input.dev ? { dev: input.dev } : {}),
   };
 }

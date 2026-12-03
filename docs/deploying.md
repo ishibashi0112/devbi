@@ -47,6 +47,7 @@ npm run build      # dist/ ができる（npm run preview で http://localhost:4
 | `assets/` | JavaScript、CSS、DuckDB のエンジン（WebAssembly）。名前に中身のハッシュが付く |
 | `data/` | `models/` の `read_xlsx` などが読むファイル（使っているものだけを、同じ名前で写す） |
 | `devbi-embed.js` | 埋め込み用のスクリプト（`devbi({ embed: true })` のときだけ。[3](#3-社内のアプリに埋め込む)） |
+| `devbi-view.txt` | 閲覧数のためのファイル（`devbi({ views: true })` のときだけ。開くたびにブラウザが読み、Web サーバーのアクセスログに残る。[閲覧数](reference.md#閲覧数views)） |
 | `snapshots/` | 毎朝のスナップショット。ビルドでは作られず、`devbi-serve` か `devbi-snapshot` が作る |
 
 - `vite.config.ts` の `base: "./"`（`create-devbi` の雛形はそうなっています）で、`dist/` をどのフォルダ（`/reports/sales/` など）に置いても動きます。
