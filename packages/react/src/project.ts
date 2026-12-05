@@ -18,6 +18,8 @@ import type { DuckDBBundle } from "./engine.js";
 export interface TileModule {
   default: ComponentType<TileProps>;
   query?: Query;
+  /** A dataset table's options (a table written out as code): `rows: "server"` reads it a block at a time. */
+  options?: Record<string, unknown>;
 }
 
 /** What `virtual:devbi` (the Vite plugin) provides. Can also be built by hand. */

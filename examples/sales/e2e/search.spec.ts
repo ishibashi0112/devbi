@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 
 // dashboards/sales-search.dash.json: the same dataset as sales-report (api/order_lines.sql), with `"onOpen": "wait"`:
-// like a company's lookup screen, nothing is read until the conditions are in and 表示 is pressed.
+// like a company's lookup screen, nothing is read until the conditions are in and 表示 is pressed. Its table is a
+// server-side one (`"rows": "server"`): 表示 reads its first block (api/rows), not every row.
 const bar = (page: Page) => page.locator(".devbi-params");
 const field = (page: Page, name: string) => bar(page).locator(`[data-param="${name}"]`);
 const lines = (page: Page) => page.locator('[data-tile="lines"]');
@@ -9,12 +10,15 @@ const show = (page: Page) => bar(page).getByRole("button", { name: "表示" });
 
 function watch(page: Page) {
   const api: { name: string; params: Record<string, unknown> }[] = [];
+  const blocks: { name: string; params: Record<string, unknown>; start: number; count?: boolean }[] = [];
   page.on("request", (r) => {
     if (r.url().endsWith("/api/query")) api.push(r.postDataJSON());
+    if (r.url().endsWith("/api/rows")) blocks.push(r.postDataJSON());
   });
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  return { api, errors, reads: () => api.filter((a) => a.name === "order_lines").map((a) => a.params) };
+  // The table's readings: its first block and count, with the parameters' values.
+  return { api, errors, reads: () => blocks.filter((a) => a.name === "order_lines" && a.start === 0 && a.count).map((a) => a.params) };
 }
 
 test("onOpen: wait reads nothing until 表示, then reads again only on 表示", async ({ page }) => {
@@ -28,6 +32,7 @@ test("onOpen: wait reads nothing until 表示, then reads again only on 表示",
   // Only the choices' datasets are read (the regions may come from their morning snapshot).
   await expect.poll(() => seen.api.map((a) => a.name)).toContain("customers");
   expect(seen.reads()).toEqual([]);
+  expect(seen.api.map((a) => a.name)).not.toContain("order_lines");
 
   // Conditions in: still nothing read.
   await field(page, "from").getByLabel("受注日（から）").fill("2024-04-01");

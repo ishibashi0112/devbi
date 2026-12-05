@@ -1,7 +1,7 @@
 {
   "$schema": "../.devbi/dash.schema.json",
   "title": "受注明細の検索",
-  "description": "条件を入れて「表示」を押すと読む、社内の照会画面のような形（開いただけではデータベースを読まない）",
+  "description": "条件を入れて「表示」を押すと読む、社内の照会画面のような形（開いただけではデータベースを読まない）。表はサーバーで絞り込み・並べ替え・合計をして、見えている分だけ読む",
   "fiscalYearStart": 4,
   "onOpen": "wait",
   "tiles": [
@@ -22,9 +22,11 @@
           "商品",
           { "field": "数量", "agg": "sum" },
           { "field": "単価", "format": "¥#,##0" },
-          { "field": "金額", "format": "¥#,##0", "agg": "sum" }
+          { "field": "金額", "format": "¥#,##0", "agg": "sum", "style": "bar" }
         ],
-        "totals": true
+        "totals": true,
+        "search": true,
+        "rows": "server"
       }
     }
   ]

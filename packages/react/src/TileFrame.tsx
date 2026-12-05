@@ -86,7 +86,11 @@ export function TileFrame({ tile, style }: { tile: TileSpec; style: CSSPropertie
       return { query: null, queryError: e instanceof Error ? e : new Error(String(e)) };
     }
   }, [builtin, tile, mod.mod]);
-  const data = useDevbiQuery(query, { tileId: tile.id });
+  // A server-side table (`rows: "server"`) reads its first block here, the rest as it scrolls (DatasetTable). A table
+  // written out as code exports its options.
+  const options = tile.component ? mod.mod?.options : tile.type === "table" ? tile.options : undefined;
+  const server = query?.dataset !== undefined && options?.rows === "server";
+  const data = useDevbiQuery(query, { tileId: tile.id, server });
   useSelectionVersion();
   const selection = ctx.selection.own(tile.id);
   const view = useMemo(() => {

@@ -448,6 +448,8 @@ describe("devbi-check", () => {
             query: { dataset: "regions" },
             options: { totals: "yes", columns: [{ field: "r", agg: "median" }], click: { params: { region: "r", nope: "r" } } },
           }),
+          // a server-side table of a dataset with no -- key:
+          tile("paged", 10, { type: "table", query: { dataset: "regions" }, options: { rows: "server" } }),
         ],
       }),
       "dashboards/r/Own.tsx": 'export const query = { dataset: "lines", params: { from: { param: "since" } } };\nexport default function T() {\n  return null;\n}\n',
@@ -465,6 +467,7 @@ describe("devbi-check", () => {
       "error dashboards/r.dash.json タイル opts: options.columns[0].agg は sum・avg・min・max・count のどれかです",
       "error dashboards/r.dash.json タイル opts: options.totals は true か false です",
       "error dashboards/r.dash.json タイル opts: options.click の nope はこのダッシュボードのパラメーターにありません（dash.json の params に type を書くか、そのパラメーターを使うデータセットの表を置いてください）",
+      'error dashboards/r.dash.json タイル paged: サーバーで絞る表（"rows": "server"）には、api/regions.sql に -- key: の行が要ります（どの行も同じ順に並べ、ページの境目で行が抜けたり重なったりしないように）',
     ]);
     expect(Object.fromEntries(r.tiles.map((t) => [t.id, t.note]))).toEqual({
       // no DEVBI_DB: the columns' names are left unchecked
@@ -473,6 +476,7 @@ describe("devbi-check", () => {
       gone: "エラー",
       own: "エラー",
       opts: "エラー",
+      paged: "エラー",
     });
   }, 60_000);
 

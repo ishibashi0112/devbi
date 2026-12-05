@@ -790,6 +790,8 @@ async function checkOnce(dir: string, options: CheckOptions, as?: { name: string
             // The table's options as the tile reads them.
             const { options: opts, problems } = tableOptions(t.options);
             for (const p of problems) fail(p);
+            if (opts.rows === "server" && info && !info.key?.length)
+              fail(`サーバーで絞る表（"rows": "server"）には、api/${name}.sql に -- key: の行が要ります（どの行も同じ順に並べ、ページの境目で行が抜けたり重なったりしないように）`);
             const lost = Object.keys(opts.click?.params ?? {}).filter((n) => !bar.some((p) => p.name.toLowerCase() === n.toLowerCase()));
             if (lost.length)
               fail(

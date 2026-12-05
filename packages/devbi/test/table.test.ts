@@ -7,13 +7,14 @@ const FIELDS = [field("顧客ID"), field("地域"), field("顧客"), field("受�
 
 describe("tableOptions", () => {
   it("reads every key, with defaults (search on, no groups, no totals)", () => {
-    expect(tableOptions(undefined)).toEqual({ options: { groupBy: [], totals: false, search: true }, problems: [] });
+    expect(tableOptions(undefined)).toEqual({ options: { groupBy: [], totals: false, search: true, rows: "client" }, problems: [] });
     const { options, problems } = tableOptions({
       columns: ["顧客", { field: "金額", label: "売上", format: "¥#,##0", width: 120, align: "right", pin: "left", agg: "avg", style: "bar" }, { field: "地域", hidden: true, filter: false, style: { chips: { 関東: "good" } } }],
       groupBy: "地域",
       totals: true,
       search: false,
       click: { params: { customer: "顧客ID" } },
+      rows: "client",
     });
     expect(problems).toEqual([]);
     expect(options).toEqual({
@@ -26,6 +27,7 @@ describe("tableOptions", () => {
       totals: true,
       search: false,
       click: { params: { customer: "顧客ID" } },
+      rows: "client",
     });
   });
 
@@ -36,9 +38,10 @@ describe("tableOptions", () => {
       totals: "yes",
       limit: 10,
       click: { customer: "顧客ID" },
+      rows: "browser",
     });
     expect(problems).toEqual([
-      "options.limit はありません（データセットの表の options は columns・groupBy・totals・search・click）",
+      "options.limit はありません（データセットの表の options は columns・groupBy・totals・search・click・rows）",
       "options.columns の 顧客 が 2 回あります",
       "options.columns[2]: field（列の名前）が要ります",
       "options.columns[3].colour はありません（使えるのは field・label・format・width・align・pin・hidden・filter・agg・style）",
@@ -50,9 +53,18 @@ describe("tableOptions", () => {
       "options.totals は true か false です",
       'options.click は { "params": { "パラメーターの名前": "列の名前" } } で書きます',
       "options.click.customer はありません（params だけ）",
+      'options.rows は "client"（行をブラウザで持つ）か "server"（サーバーで絞って見える分だけ読む）です',
     ]);
-    expect(options).toEqual({ columns: [{ field: "顧客" }, { field: "金額" }], groupBy: [], totals: false, search: true });
+    expect(options).toEqual({ columns: [{ field: "顧客" }, { field: "金額" }], groupBy: [], totals: false, search: true, rows: "client" });
     expect(tableOptions([]).problems).toEqual(["options はオブジェクトで書きます"]);
+  });
+
+  it("rows: server has no groups, and no search box unless written", () => {
+    expect(tableOptions({ rows: "server", groupBy: ["地域"] })).toEqual({
+      options: { groupBy: [], totals: false, search: false, rows: "server" },
+      problems: ['options.groupBy はサーバーで絞る表（"rows": "server"）では使えません（グループはブラウザで持つ表だけ）'],
+    });
+    expect(tableOptions({ rows: "server", search: true }).options.search).toBe(true);
   });
 
   it("names the columns the result does not have, once it is read", () => {

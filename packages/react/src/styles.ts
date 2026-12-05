@@ -138,6 +138,10 @@ export const css = `
 .devbi-table tr.devbi-selected { background: var(--devbi-accent-soft); }
 .devbi-tile-table .devbi-tile-body { padding: 4px 0 0; overflow: hidden; }
 .devbi-grid-wrap { height: 100%; }
+/* A server-side table: the server's reason above the grid when a block or the totals could not be read. */
+.devbi-grid-server { display: flex; flex-direction: column; }
+.devbi-grid-server > .devbi-table-grid { flex: 1; min-height: 0; }
+.devbi-grid-message { padding: 2px 8px 4px; }
 .devbi-root .devbi-table-grid {
   --ssg-cell-bg: var(--devbi-card); --ssg-header-bg: var(--devbi-card); --ssg-readonly-bg: var(--devbi-card);
   --ssg-cell-text: var(--devbi-text); --ssg-readonly-text: var(--devbi-text); --ssg-header-text: var(--devbi-muted);
