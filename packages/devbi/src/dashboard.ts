@@ -176,6 +176,14 @@ export function dashboardSchemas(names?: SchemaNames) {
           path: ["apply"],
         });
       }
+      // What waits is the dataset tiles (a promoted tile may read a dataset from its own file).
+      if (d.onOpen === "wait" && !d.tiles.some((t) => t.query?.dataset !== undefined || t.component !== undefined)) {
+        ctx.addIssue({
+          code: "custom",
+          message: "onOpen: \"wait\" で待つのはデータセット（query.dataset）を読むタイルです。このダッシュボードにはありません",
+          path: ["onOpen"],
+        });
+      }
       for (const name of Object.keys(d.params ?? {})) {
         if (reserved(name))
           ctx.addIssue({ code: "custom", message: "user で始まる名前（user.region など）は、ログインした人の値のために取ってあります", path: ["params", name] });

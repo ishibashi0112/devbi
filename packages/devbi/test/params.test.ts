@@ -143,6 +143,10 @@ describe("dash.json", () => {
     expect(defineDashboard({ onOpen: "wait", apply: "button", tiles }, "r").apply).toBe("button");
     expect(defineDashboard({ onOpen: "read", tiles }, "r").apply).toBeUndefined();
     expect(() => defineDashboard({ onOpen: "wait", apply: "auto", tiles }, "r")).toThrow(/apply: onOpen が "wait" のときは「表示」のボタンで読みます/);
+    // Nothing that reads a dataset: nothing would wait.
+    const kpi = [{ id: "k", type: "kpi", x: 0, y: 0, w: 3, h: 2, query: { measures: ["revenue"] } }];
+    expect(() => defineDashboard({ onOpen: "wait", tiles: kpi }, "r")).toThrow(/onOpen: onOpen: "wait" で待つのはデータセット/);
+    expect(defineDashboard({ onOpen: "wait", tiles: [{ id: "c", component: "./c.tsx", x: 0, y: 0, w: 3, h: 2 }] }, "r").apply).toBe("button");
   });
 
   it("refuses a dataset with the metrics' keys, a chart reading a dataset, params without a dataset, user names", () => {
