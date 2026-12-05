@@ -550,7 +550,7 @@ grid が送る `ColumnFilterValue`（`kind` で分かれる）を、DB ごとの
 
 1. **データセットのパラメーター（サーバー）**: `-- param:` と `-- key:` の読み込み（説明文から外す）、型の検査と渡し方（PostgreSQL の型付きのパラメーター）、複数の値の展開と数の上限、`api/schema` の `parameters`・`key`、`user` の名前を弾く、C# の見本も同じに。5 つの DB でテスト。行レベル制御の PR と同じ `run` と `parameters()` を触るので、先に入ったほうに合わせる。
 2. **パラメーターの欄とデータセットの表（ブラウザで持つ）**: ビルドのときのパラメーターの定義の埋め込み、dash.json の `params` と `fiscalYearStart`、欄（見出しの下）、`query.dataset`、`query.params`、URL・埋め込み・React からの値、「更新」、表の `options`（`columns`・`groupBy`・`totals`・`search`・列の絞り込み・`style`）、日付を grid に渡す形、候補の一覧と連動（`values`）、行のクリックでパラメーター（`click`）、Excel・印刷、スナップショットの既定の組、`devbi-check`、DuckDB-wasm を要るときだけ作る作り替え。大きいので「欄と `query.dataset`（と作り替え）」と「表の `options` と候補」の 2 つに分ける。
-3. **サーバーで絞る表（SSRM）**: `api/rows`・`api/values`・`api/aggregate`、包み方、絞り込みから WHERE、5 つの DB のページの書き方、止めた要求を DB でも止める仕組みと同時に走る数の上限、C# の見本。2026-12-05 に始めた。サーバーの口、ブラウザの表（`rows: "server"` と Excel）、C# の見本の 3 つの PR に分ける。
+3. **サーバーで絞る表（SSRM）**: `api/rows`・`api/values`・`api/aggregate`、包み方、絞り込みから WHERE、5 つの DB のページの書き方、止めた要求を DB でも止める仕組みと同時に走る数の上限、C# の見本。2026-12-05 に始めた。サーバーの口、C# の見本、ブラウザの表（`rows: "server"` と Excel）の 3 つの PR に分ける（C# の見本を先に: CI はサンプルのダッシュボードの画面のテストを C# の見本でも回すので、ブラウザの表が入る前にその口が要る）。
 4. **列を聞く（describe）とエディタ**: 5 つの DB の `describe`、GUI エディタのデータセットの選択と列の一覧、`devbi-check` の列の確かめ、`pnpm gen` の行の型。
 5. 後で（決まってから）: 表のほかのタイル（`bar` など）と `explore` にデータセット、列と軸を結ぶクロスフィルタ、metrics.yaml の `read_api` からパラメーターを使う（`read_api('orders', from = $from)`。ページを開いている間にデータが変わらないという今の前提を変えるので、別に設計する）、展開行、表のことばで絞り込み（spreadsheet-grid の `/ai`）、`.rsd` / `.rdl` からの移行。
 
@@ -578,6 +578,15 @@ grid が送る `ColumnFilterValue`（`kind` で分かれる）を、DB ごとの
 - `TOP` は SQL Server の、`UNION` などのない文の最初の `SELECT` のものだけ、`LIMIT`・`OFFSET`・`FETCH` は最後の `ORDER BY` のあとのものだけを見る（SQL Server では `limit` や `offset` は列の名前になれる）。PostgreSQL の `DISTINCT ON` も `ORDER BY` を外さない。
 - 文字の比べ方は DB の照合順序のまま（SQL Server や MySQL の既定では、値の一覧で大文字と小文字、MySQL では濁点や全角・半角が 1 つになる）。reference.md に書いた。
 - 止めた要求は 499 と「止めました」のログ。SQL Server は `cancel()`、Oracle は `break()` のあと接続を捨てる、MySQL は別の接続から `KILL QUERY` して接続を捨てる、PostgreSQL は別の接続から `pg_cancel_backend` して接続を捨てる。SQLite は始まる前だけ確かめる。
+
+C# の見本を作るときに決めたこと:
+
+- SQL とメッセージは TypeScript と 1 文字も違えない。包み方の 33 の SQL と、口ごとの 81 の要求の SQL と値を `sqlserver-cases.json` で比べ（`ParityTests`）、`server-side-cases.ts` の例を C# の見本に HTTP で流す（`csharp.test.ts`、CI の `dotnet` ジョブ）。
+- 結果の列は `sp_describe_first_result_set` で聞く（TypeScript の SQL Server と同じ。20 秒まで）。パラメーターは型に合う見本の値で宣言し、`:user.` の属性は見本の利用者（ID と属性が `"1"`）で埋める。
+- 接続ごとに 4 つまでの決まりは持たない。ADO.NET の接続プール（`Max Pool Size`）に任せる。同じ人の 3 つまでと `QueueTimeout`（既定 30 秒）は同じ。人はログインした人ごと、なければ `ApiRequest.Client`（接続元のアドレス）ごと。
+- ブラウザが要求をやめたら、`CancellationToken` で SqlClient が SQL Server の文を止める。答えは返さず（ASP.NET が `OperationCanceledException` で終える）、ログに「止めました」。
+- 作っているときに TypeScript の側の穴も直した: 要求に欄がない（`column` や `mode` がない）と 500 になっていた（「（なし）」と出す 400 に）。全角スペースのあとの語を前の語とつなげて読み、`ORDER　BY` を見落としていた。同じ名前の列が 2 つあると、ドライバーが自分で確かめる DB（SQL Server・MySQL・Oracle）では 400 でなく 500 だった（Oracle 23 は SQL そのものを ORA-00918 で断るので 500 のまま）。数の条件の `"1e999"` は 400（数ではない）に。SQL Server で BIGINT に入らない整数（`1e20`）は float で渡す（ドライバーが BIGINT と見て断っていた）。
+- 送られた JSON の文字に、対になっていないサロゲート（`"\ud800"`）があると、C# は「リクエストの JSON を読めません」の 400（`devbi-serve` は受け取る）。ブラウザの `JSON.stringify` は受け取った文字をそのまま書くだけなので、ふつうは起きない。
 
 ## 15. spreadsheet-grid の穴
 

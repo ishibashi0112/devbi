@@ -143,7 +143,14 @@ namespace DevBI.Server.Tests
         }
     }
 
-    public class SqlServerTests : IClassFixture<SqlServer>
+    /// <summary>The classes that build and read the test tables, one at a time with one <see cref="SqlServer"/>.</summary>
+    [CollectionDefinition("SQL Server")]
+    public sealed class SqlServerCollection : ICollectionFixture<SqlServer>
+    {
+    }
+
+    [Collection("SQL Server")]
+    public class SqlServerTests
     {
         private readonly SqlServer db;
 
@@ -364,7 +371,7 @@ namespace DevBI.Server.Tests
         [SqlServerFact]
         public async Task RefusesDuplicateColumnNames()
         {
-            var e = await Assert.ThrowsAsync<InvalidOperationException>(() => SqlServer.Query("SELECT id, id FROM devbi_types"));
+            var e = await Assert.ThrowsAsync<DuplicateColumnsException>(() => SqlServer.Query("SELECT id, id FROM devbi_types"));
             Assert.Equal("列名が重なっています: id（AS で別の名前を付けてください）", e.Message);
         }
 

@@ -98,7 +98,14 @@ export async function connectMssql(url: URL): Promise<Connection> {
       const tx = new mssql.Transaction(pool);
       await tx.begin();
       const req = new mssql.Request(tx);
-      values.forEach((v, i) => (v === null ? req.input(`p${i + 1}`, mssql.NVarChar, null) : req.input(`p${i + 1}`, v)));
+      // (a whole number past BIGINT as a float: the driver would take it for a BIGINT and refuse it)
+      values.forEach((v, i) =>
+        v === null
+          ? req.input(`p${i + 1}`, mssql.NVarChar, null)
+          : typeof v === "number" && Number.isInteger(v) && (v < -(2 ** 63) || v >= 2 ** 63)
+            ? req.input(`p${i + 1}`, mssql.Float, v)
+            : req.input(`p${i + 1}`, v),
+      );
       // Streamed, so that reading stops at the row limit.
       req.stream = true;
       req.arrayRowMode = true;

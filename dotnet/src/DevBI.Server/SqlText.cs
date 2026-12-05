@@ -369,6 +369,124 @@ namespace DevBI.Server
             return output;
         }
 
+        /// <summary>
+        /// The statement's pieces in order, outside comments: words, quoted names (<c>[x]</c>, <c>"x"</c>, <c>`x`</c>),
+        /// strings (<c>N'…'</c> too), numbers, <c>:name</c> parameters and single characters, each with how many
+        /// parentheses it is inside. packages/server/src/sqltext.ts <c>tokens()</c> with SQL Server's rules.
+        /// </summary>
+        internal static List<SqlToken> Tokens(string sql)
+        {
+            var output = new List<SqlToken>();
+            int depth = 0, i = 0;
+            void Push(SqlTokenKind kind, int start, int end, int d) => output.Add(new SqlToken(kind, sql.Substring(start, end - start), start, end, d));
+            while (i < sql.Length)
+            {
+                var comment = CommentEnd(sql, i);
+                if (comment > i)
+                {
+                    i = comment;
+                    continue;
+                }
+                var c = sql[i];
+                if (IsSpace(c))
+                {
+                    i++;
+                    continue;
+                }
+                // N'…' (national strings) are strings, not a word and a string
+                var prefixed = "NnEeXxBb".IndexOf(c) >= 0 && i + 1 < sql.Length && sql[i + 1] == '\'' && !IsNameChar(sql, i - 1);
+                var from = prefixed ? i + 1 : i;
+                var close = QuoteEnd(sql, from);
+                if (close > from)
+                {
+                    var q = sql[from];
+                    Push(q == '`' || q == '[' || q == '"' ? SqlTokenKind.Name : SqlTokenKind.String, i, close, depth);
+                    i = close;
+                    continue;
+                }
+                // a parameter as Parameters() reads it
+                if (c == ':' && !(i + 1 < sql.Length && sql[i + 1] == ':') && !(i > 0 && sql[i - 1] == ':') && !IsNameChar(sql, i - 1))
+                {
+                    var length = ParameterNameLength(sql, i + 1);
+                    if (length > 0)
+                    {
+                        if (length == 4 && Access.IsUserWord(sql, i + 1) && i + 5 < sql.Length && sql[i + 5] == '.')
+                        {
+                            var attr = ParameterNameLength(sql, i + 6);
+                            if (attr > 0) length += 1 + attr;
+                        }
+                        Push(SqlTokenKind.Param, i, i + 1 + length, depth);
+                        i += 1 + length;
+                        continue;
+                    }
+                }
+                var word = TokenWordLength(sql, i);
+                if (word > 0 && !IsNameChar(sql, i - 1))
+                {
+                    Push(SqlTokenKind.Word, i, i + word, depth);
+                    i += word;
+                    continue;
+                }
+                var number = NumberLength(sql, i);
+                if (number > 0)
+                {
+                    Push(SqlTokenKind.Number, i, i + number, depth);
+                    i += number;
+                    continue;
+                }
+                if (c == '(')
+                {
+                    Push(SqlTokenKind.Char, i, i + 1, depth);
+                    depth++;
+                }
+                else if (c == ')')
+                {
+                    depth = Math.Max(0, depth - 1);
+                    Push(SqlTokenKind.Char, i, i + 1, depth);
+                }
+                else Push(SqlTokenKind.Char, i, i + 1, depth);
+                i++;
+            }
+            return output;
+        }
+
+        /// <summary>The length of the word at i (letters, digits, _ $ # @, and non-ASCII characters other than spaces; up to 256), or 0.</summary>
+        private static int TokenWordLength(string s, int i)
+        {
+            var c = s[i];
+            if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || (c > '\x7f' && !IsSpace(c)))) return 0;
+            var limit = Math.Min(s.Length, i + 256);
+            var j = i + 1;
+            while (j < limit && IsNameChar(s, j)) j++;
+            return j - i;
+        }
+
+        /// <summary>JavaScript's <c>/^\d+(?:\.\d*)?(?:[eE][+-]?\d+)?/</c> on the next 64 characters.</summary>
+        private static int NumberLength(string s, int i)
+        {
+            var limit = Math.Min(s.Length, i + 64);
+            bool Digit(int k) => k < limit && s[k] >= '0' && s[k] <= '9';
+            var j = i;
+            while (Digit(j)) j++;
+            if (j == i) return 0;
+            if (j < limit && s[j] == '.')
+            {
+                j++;
+                while (Digit(j)) j++;
+            }
+            if (j < limit && (s[j] == 'e' || s[j] == 'E'))
+            {
+                var k = j + 1;
+                if (k < limit && (s[k] == '+' || s[k] == '-')) k++;
+                if (Digit(k))
+                {
+                    while (Digit(k)) k++;
+                    j = k;
+                }
+            }
+            return j - i;
+        }
+
         /// <summary>JavaScript's <c>/^[A-Za-z_\u0080-￿][A-Za-z0-9_\u0080-￿]*/</c> on the next 128 characters.</summary>
         private static int ParameterNameLength(string s, int i)
         {

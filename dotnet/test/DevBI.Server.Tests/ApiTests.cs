@@ -60,6 +60,8 @@ namespace DevBI.Server.Tests
         {
             Assert.Equal("schema", DevBIApi.ActionOf("/api/schema"));
             Assert.Equal("query", DevBIApi.ActionOf("/Scripts/devbi/api/query"));
+            Assert.Equal(new[] { "rows", "values", "aggregate" }, new[] { "/api/rows", "/r/api/values", "/api/aggregate" }.Select(DevBIApi.ActionOf));
+            Assert.Null(DevBIApi.ActionOf("/api/describe"));
             Assert.Null(DevBIApi.ActionOf("/api/query/x"));
             Assert.Null(DevBIApi.ActionOf("/api/other"));
             Assert.Null(DevBIApi.ActionOf("/notapi/query"));

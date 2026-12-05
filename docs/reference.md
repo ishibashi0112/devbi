@@ -1680,7 +1680,7 @@ SSRS のレポートのように、`api/<名前>.sql`（データセット）の
 | `dotnet/src/DevBI.Server.SystemWeb` | .NET Framework の ASP.NET（WebForms、MVC 5）用。`DevBIHttpHandler`（`IHttpHandler`） |
 | `dotnet/samples/DevBI.Sample` | サンプル（`examples/sales`）を `devbi-serve` の代わりに ASP.NET Core で出す |
 
-NuGet にはまだ出していません。アプリのソリューションにプロジェクトを足して参照するか、`DevBI.Server` の 7 つの `.cs` をアプリにコピーして、NuGet で `Apache.Arrow` と（.NET Framework では）`System.Text.Json` を入れます。コピーするときは、C# 8 以降の書き方を使っているので、古い形式の `.csproj`（.NET Framework の既定は C# 7.3）に `<LangVersion>latest</LangVersion>` を足します（Visual Studio 2019 以降）。
+NuGet にはまだ出していません。アプリのソリューションにプロジェクトを足して参照するか、`DevBI.Server` の 11 の `.cs` をアプリにコピーして、NuGet で `Apache.Arrow` と（.NET Framework では）`System.Text.Json` を入れます。コピーするときは、C# 8 以降の書き方を使っているので、古い形式の `.csproj`（.NET Framework の既定は C# 7.3）に `<LangVersion>latest</LangVersion>` を足します（Visual Studio 2019 以降）。
 
 ### ASP.NET Core
 
@@ -1696,7 +1696,7 @@ var api = new DevBIApi(new DevBIOptions
     // DEVBI_DB（-- connection: erp なら DEVBI_DB_ERP）の接続。appsettings.json の ConnectionStrings から
     Connect = name => builder.Configuration.GetConnectionString(name) is { Length: > 0 } cs ? new SqlConnection(cs) : null,
 });
-app.MapDevBIApi("/reports", api).RequireAuthorization();   // /reports/api/schema と /reports/api/query
+app.MapDevBIApi("/reports", api).RequireAuthorization();   // /reports/api/schema、/reports/api/query、サーバーで絞る表の api/rows など
 ```
 
 - ビルドした `dist/` を `wwwroot/reports/` に置くと、ダッシュボードは `/reports/` で開け、API は既定の場所（`/reports/api/`）で答えます。
@@ -1755,8 +1755,9 @@ protected void Application_Start(object sender, EventArgs e)
 | `Log` | 1 回ごとの行（`api/orders.sql: 6,044 行、381 ms`。ログインした人がいれば前に ID）と、エラーのくわしい内容を受け取る関数。改行や制御文字は `?` にして 1 行で渡す |
 | `RequireUser` | 行レベルのモードにする（[行レベル制御](#aspnetcでログインした人を渡す)）。既定は `false`（ファイルの中身で決まる） |
 | `UserCache` | `access/user.sql` の結果を覚えておく時間。既定は 60 秒。`TimeSpan.Zero` で毎回読む |
+| `QueueTimeout` | サーバーで絞る表（`api/rows`・`api/values`・`api/aggregate`、絞り込みを付けた `api/query`）で、同じ人の 4 つめからの SQL が順番を待つ時間。既定は 30 秒で、過ぎると `503`（`devbi-serve` の `queueTimeoutMs`） |
 
-`api.RunAsync(name, parameters)` で SQL を 1 つ実行できます（戻り値は Arrow のバイト列と行数。複数の値のパラメーターには `string[]` などの配列を渡します。ログインした人として実行するときは `api.RunAsync(name, parameters, user)`）。`Dataset.Parse(name, text)` の `Parameters` と `Key` で、`-- param:` と `-- key:` の中身を読めます。`api.HandleAsync(request)` は HTTP の 1 回分で、ほかの Web の仕組みにつなぐときに使います（パスから `schema` / `query` を取るのは `DevBIApi.ActionOf(path)`）。
+`api.RunAsync(name, parameters)` で SQL を 1 つ実行できます（戻り値は Arrow のバイト列と行数。複数の値のパラメーターには `string[]` などの配列を渡します。ログインした人として実行するときは `api.RunAsync(name, parameters, user)`）。`Dataset.Parse(name, text)` の `Parameters` と `Key` で、`-- param:` と `-- key:` の中身を読めます。`api.HandleAsync(request)` は HTTP の 1 回分で、ほかの Web の仕組みにつなぐときに使います（パスから `schema`・`query`・`rows`・`values`・`aggregate` を取るのは `DevBIApi.ActionOf(path)`。`ApiRequest.Client` には接続元のアドレスを入れます。ログインしていない人の、サーバーで絞る表の順番に使います）。
 
 ### `devbi-serve` との違い
 
@@ -1765,6 +1766,9 @@ protected void Application_Start(object sender, EventArgs e)
 - スナップショットは作りません。`api/schema` の `snapshots` はいつも空です。`-- snapshot:` の行がある SQL のダッシュボードは、`devbi-snapshot`（Node）でサイトの `snapshots/` に作ったファイルがあればそれを、なければ API を読みます。
 - 知らないホスト名を断る仕組み（DNS リバインディングの対策）は持ちません。ASP.NET Core では `AllowedHosts`（appsettings.json）、IIS ではサイトのバインドにホスト名を書きます。
 - パスの前に何が付いても答える `devbi-serve` と違い、`MapDevBIApi` に渡した場所（WebForms では `web.config` の `location`）でだけ答えます。
+- サーバーで絞る表（[API の形](#api-の形)の `api/rows` など）は、同じ SQL、同じメッセージで答えます（`packages/server/test/csharp.test.ts` が、`devbi-serve` と同じ例を C# の見本に流して比べます）。違うのは次の 2 つです。
+  - 接続先ごとに同時に 4 つまでの決まりはありません。ADO.NET の接続プール（接続文字列の `Max Pool Size`、既定 100）が数を決めます。同じ人の SQL が同時に 3 つまでなのは同じです。
+  - ブラウザが要求をやめると、SQL Server でも SQL を止めて、ログに「止めました」と書きますが、`499` は返しません（ASP.NET が要求を `OperationCanceledException` で終わらせます。だれも読まない答えです）。
 
 ## Next.js に置く
 
@@ -2283,6 +2287,7 @@ DuckDB-wasm のエンジンはページに 1 つで、ダッシュボードを�
 | `node scripts/version.mjs <版>` | 公開する 7 つのパッケージの版をそろえて変える。公開のしかたは [releasing.md](releasing.md) |
 | `pnpm release [--dry-run] [--yes]` | 7 つのパッケージを、手元から npm に出す（[releasing.md](releasing.md)）。main と同じで変更がないこと・その CI が通っていること・版がそろっていること・npm のログイン・Organization `devbi` のメンバーであることを確かめ、ビルドしてパックし（git にないファイルが入っていたら止まる）、一覧を見せて `y` を待ってから `npm publish`（passkey で確認）。npm にもうある版は飛ばす（それがこのコミットより前に出たものなら、版を上げるように言って止まる）。`--dry-run` はアップロードだけしない（ログイン不要）、`--yes` は `y` を待たない |
 | `pnpm docs:dev` / `pnpm docs:build` | ドキュメントのサイト（README.md と docs/*.md、VitePress）を開発サーバーで開く（<http://localhost:5173/devbi/>） / `docs/.vitepress/dist/` にビルドする。ページ・ファイル・見出し（`#…`）へのリンクが切れていると、ビルドが止まる。公開は `.github/workflows/pages.yml` が、ライブデモ（`/demo/`）といっしょにする |
-| `dotnet test dotnet/DevBI.sln` | C# の見本のテスト（.NET 10 SDK）。SQL ファイルの読み方が TypeScript と同じか（`packages/server/test/fixtures/sqlserver-cases.json` と比べる）と、HTTP の答え方。`DEVBI_TEST_MSSQL` があれば SQL Server でも流す |
+| `dotnet test dotnet/DevBI.sln` | C# の見本のテスト（.NET 10 SDK）。SQL ファイルの読み方と、サーバーで絞る表の SQL が TypeScript と同じか（`packages/server/test/fixtures/sqlserver-cases.json` と比べる）と、HTTP の答え方。`DEVBI_TEST_MSSQL` があれば SQL Server でも流す（要求をやめたら SQL Server でも止まるか、同じ人の 4 つめが待つか） |
+| `DEVBI_TEST_CSHARP=http://127.0.0.1:4180 DEVBI_TEST_CSHARP_DIR=<フォルダ> pnpm --filter @devbi/server exec vitest run test/csharp.test.ts` | サーバーで絞る表の例（`devbi-serve` と同じもの）を、動いている C# の見本に HTTP で流す。見本は `DevBI__Example=<フォルダ>`（中に空の `dist/` と `api/`）で動かし、例の SQL はテストがそのフォルダの `api/` に書く。データベースには `copy-db` で表を写しておく（CI の `dotnet` ジョブが流す） |
 | `dotnet run --project dotnet/samples/DevBI.Sample -- --urls http://127.0.0.1:4179` | サンプルのビルド（`dist/`）と API を ASP.NET Core で出す。接続は環境変数 `ConnectionStrings__DEVBI_DB` に ADO.NET の接続文字列で（先に `copy-db` で SQL Server に表を写す） |
 | `E2E_BASE_URL=http://127.0.0.1:4179 pnpm --filter devbi-example-sales exec playwright test` | e2e を、`devbi-serve` ではなく、そこで動いているサーバーに向けて流す |

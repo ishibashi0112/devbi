@@ -435,7 +435,7 @@ namespace DevBI.Server
         }
 
         /// <summary>JavaScript's <c>JSON.stringify</c> of a value read from a request.</summary>
-        private static string Js(object? v) =>
+        internal static string Js(object? v) =>
             v switch
             {
                 null => "null",
@@ -457,7 +457,8 @@ namespace DevBI.Server
                 JsonValueKind.True => "true",
                 JsonValueKind.False => "false",
                 JsonValueKind.Array => "[" + string.Join(",", e.EnumerateArray().Select(Js)) + "]",
-                JsonValueKind.Object => "{" + string.Join(",", e.EnumerateObject().Select(p => JsString(p.Name) + ":" + Js(p.Value))) + "}",
+                // as JavaScript holds it: a name once (its last value), whole-number names first
+                JsonValueKind.Object => "{" + string.Join(",", JsJson.Entries(e).Select(p => JsString(p.Key) + ":" + Js(p.Value))) + "}",
                 _ => "null",
             };
 

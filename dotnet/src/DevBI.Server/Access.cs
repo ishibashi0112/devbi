@@ -87,6 +87,13 @@ namespace DevBI.Server
             return new Viewer(id, user.IsInRole, new HashSet<string>(StringComparer.Ordinal), attrs);
         }
 
+        /// <summary>
+        /// A stand-in user to ask the database about a result's columns without anyone's values: <c>"1"</c> for
+        /// <c>:user.id</c> and every attribute the SQL uses (no rows are read).
+        /// </summary>
+        public static Viewer Describing(IEnumerable<string>? attrs) =>
+            new Viewer("1", null, new HashSet<string>(StringComparer.Ordinal), (attrs ?? new string[0]).Where(a => a != "id").Distinct().ToDictionary(a => a, a => (object?)"1", StringComparer.Ordinal));
+
         /// <summary>Only the id: for <c>access/user.sql</c> (which may use <c>:user.id</c> only).</summary>
         public static Viewer IdOnly(string id) => new Viewer(id, null, new HashSet<string>(StringComparer.Ordinal), new Dictionary<string, object?>(StringComparer.Ordinal));
 

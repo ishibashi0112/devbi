@@ -19,6 +19,8 @@ import {
 } from "../src/index.js";
 import { tableUserOf } from "../src/access.js";
 import type { ColumnType } from "../src/result.js";
+import { ServerSideSql, wrappedStatement, type ColumnInfo } from "../src/server-side.js";
+import { tailOf, wrapParts } from "../src/wrap.js";
 
 const texts = [
   "SELECT 1",
@@ -380,6 +382,269 @@ const binds: BindCase[] = [
   })(),
 ];
 
+// The server-side table: how a dataset's SQL is cut to be wrapped (wrapParts).
+const wraps = [
+  "SELECT a, b FROM t ORDER BY a DESC, [b] ASC",
+  "SELECT TOP 5 a FROM t ORDER BY a",
+  "SELECT TOP (5) WITH TIES a FROM t ORDER BY a",
+  "SELECT DISTINCT TOP 5 a FROM t ORDER BY 1",
+  "SELECT ALL TOP 5 a FROM t ORDER BY a",
+  "SELECT a FROM t UNION SELECT TOP 1 a FROM u ORDER BY a",
+  "SELECT a FROM t ORDER BY a OFFSET 10 ROWS FETCH NEXT 5 ROWS ONLY",
+  "SELECT a, t.offset FROM t ORDER BY t.offset",
+  "SELECT a FROM t ORDER BY a, b.fetch",
+  "WITH a AS (SELECT 1 AS x), b (y) AS (SELECT 2) SELECT * FROM a, b ORDER BY x",
+  "WITH a AS (SELECT 1 AS x) , [b c] AS (SELECT 2 AS y)\nSELECT * FROM a ORDER BY x DESC",
+  "WITH a AS (SELECT 1 AS x)",
+  "WITH a (SELECT 1) SELECT 1",
+  "SELECT * FROM t FOR JSON PATH",
+  "SELECT * FROM t FOR XML AUTO",
+  "SELECT * FROM t FOR BROWSE",
+  "SELECT a FROM t ORDER BY a OPTION (RECOMPILE, MAXDOP 1)",
+  "SELECT a FROM t WHERE x = 1 OPTION (RECOMPILE)",
+  "SELECT a FROM t -- ORDER BY a\n",
+  "SELECT a, ROW_NUMBER() OVER (ORDER BY a) AS n FROM t",
+  "SELECT a FROM t ORDER BY CASE WHEN a = 1 THEN 0 ELSE 1 END",
+  "SELECT N'ORDER BY' AS s, [order by] FROM t ORDER BY s NULLS LAST, [order by] DESC NULLS FIRST",
+  "SELECT a FROM t ORDER BY 2, 0003 DESC",
+  "SELECT a FROM t ORDER BY a COLLATE Latin1_General_BIN",
+  "SELECT :x AS p, a FROM t WHERE b = :user.region ORDER BY p",
+  'SELECT a FROM t ORDER BY "a""b", [c]]d]',
+  "SELECT 1.5e3 AS n FROM t ORDER BY n ASC",
+  "SELECT a FROM t ORDER BY a -- 説明",
+  "SELECT\u3000a FROM t ORDER\u3000BY a",
+  "SELECT 受注番号, 金額 FROM 受注 ORDER BY 金額 DESC, 受注番号",
+  "SELECT a FROM t ORDER BY a,",
+  "SELECT a FROM t ORDER BY NULL",
+  "SELECT a FROM (SELECT TOP 3 a FROM t ORDER BY a) x ORDER BY a",
+];
+
+const SS_COLUMNS: ColumnInfo[] = [
+  { name: "受注日", type: "date", dbType: "date" },
+  { name: "受注日時", type: "timestamp", dbType: "datetime2(0)" },
+  { name: "受注番号", type: "string", dbType: "varchar(20)" },
+  { name: "行番号", type: "int", dbType: "int" },
+  { name: "顧客", type: "string", dbType: "nvarchar(100)" },
+  { name: "地域", type: "string", dbType: "nvarchar(20)" },
+  { name: "数量", type: "int", dbType: "int" },
+  { name: "単価", type: "float", dbType: "real" },
+  { name: "金額", type: "float", dbType: "decimal(18,2)" },
+  { name: "済", type: "bool", dbType: "bit" },
+  { name: "時刻", type: "timestamp", dbType: "datetimeoffset(7)" },
+  { name: "メモ", type: "string", dbType: "ntext" },
+  { name: "値", dbType: "sql_variant" },
+  { name: "2024", type: "string", dbType: "nvarchar(4)" },
+  { name: "10", type: "int", dbType: "int" },
+  { name: "x]y", type: "string", dbType: "nvarchar(5)" },
+];
+const SS_TEXT =
+  "-- param: from date\n-- param: regions text[]\n-- key: 受注番号, 行番号\n" +
+  "WITH ls AS (SELECT * FROM order_lines WHERE qty > :min)\n" +
+  "SELECT o.order_date AS 受注日, o.order_no AS 受注番号 FROM orders o JOIN ls ON ls.order_no = o.order_no\n" +
+  " WHERE o.order_date >= :from AND (:from IS NOT NULL) AND r IN (:regions) -- 説明\n ORDER BY 受注日 DESC, 2\n OPTION (RECOMPILE)";
+const SS_PARAMS = { from: "2024-04-01", regions: ["関東", "近畿"], min: 0 };
+type SsCase = { what: "rows" | "count" | "values" | "aggregate" | "query"; body: Record<string, unknown>; text?: string; columns?: ColumnInfo[]; user?: DevBIUser };
+const text = (condition: Record<string, unknown>) => ({ kind: "textSet", condition });
+const num = (condition: Record<string, unknown>) => ({ kind: "numberSet", condition });
+const day = (condition: Record<string, unknown>) => ({ kind: "dateSet", condition });
+const set = (kind: string, values: unknown[], mode?: unknown) => ({ kind, set: { ...(mode !== undefined ? { mode } : {}), values } });
+const serverSide: SsCase[] = [
+  { what: "rows", body: { start: 0, end: 100 } },
+  { what: "count", body: {} },
+  { what: "rows", body: { start: 300, end: 300 } },
+  {
+    what: "rows",
+    body: {
+      start: 100,
+      end: 200,
+      sort: [{ columnKey: "金額", direction: "desc" }, { columnKey: "地域", direction: "asc" }, { columnKey: "金額", direction: "asc" }, { columnKey: "値", direction: "desc" }],
+      columnFilters: {
+        地域: { ...set("textSet", ["関東", ""]), condition: { mode: "contains", value: "50%_[x]!" } },
+        数量: num({ mode: "range", min: "1e3", max: 5000 }),
+        単価: num({ mode: "comparison", operator: "!=", value: 1.5 }),
+        受注日: day({ mode: "range", from: "2024-04-30", to: "2024-04-01" }),
+        受注日時: set("dateSet", ["2024-04-01", "2024-12-31"]),
+        時刻: day({ mode: "equals", value: "2024-02-29" }),
+        済: set("textSet", ["はい", "0", "TRUE"]),
+        "2024": text({ mode: "startsWith", value: "a" }),
+        "10": num({ mode: "comparison", operator: ">=", value: "9007199254740993" }),
+        "x]y": text({ mode: "endsWith", value: "]" }),
+      },
+      globalText: "  Ｘ ",
+    },
+  },
+  {
+    what: "count",
+    body: {
+      columnFilters: {
+        地域: set("textSet", ["関東"], "exclude"),
+        顧客: set("textSet", ["", "青葉"], "exclude"),
+        受注番号: set("textSet", [""], "exclude"),
+        数量: set("numberSet", ["1", " 2 ", "-0", ".5", "1e2"]),
+        金額: set("numberSet", []),
+        行番号: set("numberSet", [], "exclude"),
+        受注日: set("dateSet", ["2024-04-01", ""], "exclude"),
+        受注日時: day({ mode: "notEquals", value: "2024-04-01" }),
+        時刻: day({ mode: "onOrBefore", value: "9999-12-31" }),
+        値: text({ mode: "notBlank" }),
+      },
+      globalText: null,
+    },
+  },
+  {
+    what: "count",
+    body: {
+      columnFilters: {
+        受注日: day({ mode: "onOrAfter", value: "2024-01-01" }),
+        単価: set("numberSet", ["0.1"]),
+        数量: num({ mode: "blank" }),
+        金額: num({ mode: "notBlank" }),
+        地域: text({ mode: "blank" }),
+        顧客: text({ mode: "equals", value: "青葉" }),
+        済: text({ mode: "notBlank" }),
+        受注日時: day({ mode: "blank" }),
+      },
+      globalText: "x",
+    },
+  },
+  { what: "count", body: { columnFilters: { 地域: { kind: "textSet", condition: null, set: null } }, globalText: "   " } },
+  // refused (400), with the same words
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { nope: set("textSet", ["a"]) } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 地域: { kind: "boolSet" } } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 地域: {} } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 地域: "関東" } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 数量: text({ mode: "contains", value: "1" }) } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 受注日: num({ mode: "blank" }) } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 数量: num({ value: 1 }) } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 数量: num({ mode: "comparison", operator: "LIKE", value: 1 }) } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 数量: num({ mode: "comparison", value: 1 }) } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 数量: num({ mode: "comparison", operator: ">", value: "1; DROP" }) } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 数量: num({ mode: "range", min: 1 }) } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 数量: num({ mode: "comparison", operator: ">", value: true }) } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 数量: set("numberSet", ["x"]) } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 済: set("textSet", ["yes"]) } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 済: text({ mode: "contains", value: "1" }) } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 受注日: day({ mode: "preset", preset: "today" }) } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 受注日: day({ mode: "equals", value: "2024-02-30" }) } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 受注日: day({ mode: "equals", value: "0099-01-01" }) } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 受注日: day({ mode: "equals", value: 20240401 }) } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 受注日: day({ mode: "range", from: "2024-04-01" }) } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 受注日: set("dateSet", ["2024/04/01"]) } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 地域: text({ mode: "contains" }) } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 地域: text({ mode: "like", value: "a" }) } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 地域: text({ mode: "contains", value: "x".repeat(1001) }) } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 地域: { kind: "textSet", condition: "x" } } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 地域: { kind: "textSet", set: ["関東"] } } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 地域: set("textSet", ["関東"], "all") } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 地域: { kind: "textSet", set: { values: "関東" } } } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 地域: set("textSet", [1]) } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 地域: set("textSet", Array.from({ length: 1001 }, (_, i) => String(i))) } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { メモ: set("textSet", ["a"]) } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { メモ: text({ mode: "contains", value: "a" }) } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: [] } },
+  { what: "rows", body: { start: 0, end: 10, globalText: 1 } },
+  { what: "rows", body: { start: 0, end: 10, sort: [{ columnKey: "金額", direction: "up" }] } },
+  { what: "rows", body: { start: 0, end: 10, sort: [{ columnKey: "金額" }] } },
+  { what: "rows", body: { start: 0, end: 10, sort: [{ direction: "asc" }] } },
+  { what: "rows", body: { start: 0, end: 10, sort: { columnKey: "金額" } } },
+  { what: "rows", body: { start: 0, end: 10, sort: ["金額"] } },
+  { what: "rows", body: { start: 0, end: 10, sort: Array.from({ length: 17 }, () => ({ columnKey: "金額", direction: "asc" })) } },
+  { what: "rows", body: { start: 0, end: 10, sort: [{ columnKey: "メモ", direction: "asc" }] } },
+  { what: "rows", body: { start: 0, end: 10, params: { from: "2024-04-01", min: 0 } } },
+  { what: "rows", body: { start: 0, end: 10, columnFilters: { 地域: set("textSet", Array.from({ length: 999 }, (_, i) => String(i))) }, params: { ...SS_PARAMS, regions: Array.from({ length: 1000 }, (_, i) => String(i)) } } },
+  // the list of a column's values
+  { what: "values", body: { column: "地域", search: " 関 ", limit: 10, columnFilters: { 地域: set("textSet", ["関東"]), 顧客: text({ mode: "contains", value: "a" }) } } },
+  { what: "values", body: { column: "受注日時" } },
+  { what: "values", body: { column: "時刻", search: "" } },
+  { what: "values", body: { column: "数量", search: null } },
+  { what: "values", body: { column: "済" } },
+  { what: "values", body: { column: "値" } },
+  { what: "values", body: { column: "受注日" } },
+  { what: "values", body: { column: "メモ" } },
+  { what: "values", body: {} },
+  { what: "values", body: { column: 1 } },
+  { what: "values", body: { column: "数量", search: "1" } },
+  { what: "values", body: { column: "地域", search: 1 } },
+  // added up
+  { what: "aggregate", body: { aggs: { 金額: ["sum", "avg", "min", "max", "count", "sum"], 数量: ["sum", "avg"], 受注日: ["min", "max"], 地域: ["count", "min"], 値: ["sum"] }, columnFilters: { 地域: set("textSet", ["関東"]) } } },
+  { what: "aggregate", body: { aggs: {} } },
+  { what: "count", body: { columnFilters: { 数量: num({ mode: "comparison", operator: "<", value: 1e20 }), 単価: num({ mode: "range", min: "-9223372036854775808", max: -9223372036854775808 }) } } },
+  { what: "count", body: { columnFilters: { 数量: num({ mode: "comparison", operator: "<", value: "1e999" }) } } },
+  { what: "count", body: { columnFilters: { 数量: num({ mode: "comparison", operator: "<", value: "-1E+999" }) } } },
+  { what: "aggregate", body: { aggs: { 地域: ["sum"] } } },
+  { what: "aggregate", body: { aggs: { 済: ["min"] } } },
+  { what: "aggregate", body: { aggs: { メモ: ["max"] } } },
+  { what: "aggregate", body: { aggs: { 金額: ["median"] } } },
+  { what: "aggregate", body: { aggs: { 金額: [1] } } },
+  { what: "aggregate", body: { aggs: { 金額: "sum" } } },
+  { what: "aggregate", body: { aggs: ["金額"] } },
+  { what: "aggregate", body: {} },
+  { what: "aggregate", body: { aggs: { nope: ["sum"] } } },
+  // every filtered row (Excel)
+  { what: "query", body: { columnFilters: { 地域: set("textSet", ["近畿", ""]) }, sort: [{ columnKey: "金額", direction: "desc" }] } },
+  { what: "query", body: { globalText: "a" } },
+  // other datasets: TOP keeps its ORDER BY, an expression in ORDER BY, no ORDER BY, the user's values, no key
+  { what: "rows", text: "-- key: id\nSELECT TOP 10 id, x FROM t ORDER BY x DESC, 1", columns: [{ name: "ID", type: "int", dbType: "int" }, { name: "x", type: "float", dbType: "float" }], body: { start: 0, end: 5, sort: [{ columnKey: "x", direction: "asc" }] } },
+  { what: "rows", text: "-- key: id\nSELECT id, x FROM t ORDER BY CASE WHEN x > 0 THEN 0 END, id", columns: [{ name: "id", type: "int", dbType: "int" }, { name: "x", type: "float", dbType: "float" }], body: { start: 0, end: 5 } },
+  { what: "rows", text: "-- key: id\nSELECT id, x FROM t ORDER BY 3", columns: [{ name: "id", type: "int", dbType: "int" }, { name: "x", type: "float", dbType: "float" }], body: { start: 0, end: 5 } },
+  { what: "rows", text: "-- key: ID\nSELECT id, Id2 FROM t ORDER BY ID2", columns: [{ name: "id", type: "int", dbType: "int" }, { name: "Id2", type: "int", dbType: "int" }], body: { start: 0, end: 5 } },
+  { what: "rows", text: "-- key: nope\nSELECT id FROM t", columns: [{ name: "id", type: "int", dbType: "int" }], body: { start: 0, end: 5 } },
+  {
+    what: "rows",
+    text: "-- key: id\nSELECT id, r FROM t WHERE r = :user.region AND o = :user.id",
+    columns: [{ name: "id", type: "int", dbType: "int" }, { name: "r", type: "string", dbType: "nvarchar(10)" }],
+    body: { start: 0, end: 5, params: {}, columnFilters: { r: set("textSet", ["関東"]) } },
+    user: { id: "CORP\\yamada", attrs: { region: "関東" } },
+  },
+];
+
+/** A server-side table's statement, as the API writes it for SQL Server (or its error). */
+function serverSideStatement(c: SsCase): { sql: string; values: unknown[] } | { error: string; status?: number } {
+  try {
+    const dataset = parseDataset("x", c.text ?? SS_TEXT, "mssql");
+    const parts = wrapParts(dataset.sql, "mssql");
+    const ss = new ServerSideSql("mssql", c.columns ?? SS_COLUMNS, "api/x.sql");
+    const body = c.body;
+    const params = (body.params ?? (c.text ? {} : SS_PARAMS)) as Record<string, unknown>;
+    const viewer = viewerOf(c.user);
+    const key = dataset.key ?? [];
+    const st = (select: string, tail: Parameters<typeof wrappedStatement>[6]) => {
+      const { sql, params: values } = wrappedStatement(dataset, "mssql", parts, params, { ...(viewer ? { user: viewer } : {}), rowLevel: false }, select, tail);
+      return { sql, values };
+    };
+    switch (c.what) {
+      case "rows": {
+        const start = body.start as number;
+        const end = body.end as number;
+        return st("*", (b) => tailOf("mssql", { where: ss.where(body, b), orderBy: ss.orderBy(body.sort, parts.order, key), page: { offset: start, limit: Math.max(end - start, 1) } }));
+      }
+      case "count":
+        return st("COUNT(*) AS devbi_n", (b) => tailOf("mssql", { where: ss.where(body, b) }));
+      case "values": {
+        const col = ss.column(body.column, "column");
+        const { expr } = ss.listed(col);
+        const limit = (body.limit as number | undefined) ?? 1000;
+        return st(`DISTINCT ${expr} AS devbi_v`, (b) => {
+          const where = ss.where(body, b, col.name);
+          const search = ss.search(col, body.search, b);
+          if (search) where.push(search);
+          return tailOf("mssql", { where, orderBy: ["devbi_v ASC"], page: { offset: 0, limit: limit + 1 } });
+        });
+      }
+      case "aggregate": {
+        const aggs = ss.aggregates(body.aggs);
+        if (!aggs.length) return { sql: "", values: [] };
+        const select = aggs.map((a, i) => `${ss.aggregate(a.col, a.fn)} AS devbi_a${i}`).join(", ");
+        return st(select, (b) => tailOf("mssql", { where: ss.where(body, b) }));
+      }
+      case "query":
+        return st("*", (b) => tailOf("mssql", { where: ss.where(body, b), orderBy: ss.orderBy(body.sort, parts.order, key) }));
+    }
+  } catch (e) {
+    return errorOf(e);
+  }
+}
+
 const errorOf = (e: unknown) => ({ error: (e as Error).message, ...((e as { status?: number }).status ? { status: (e as { status: number }).status } : {}) });
 
 const datasetOf = (d: Dataset) => ({
@@ -433,6 +698,17 @@ describe("the SQL Server cases the C# reference checks against", () => {
           return { columns, row, user: errorOf(e) };
         }
       }),
+      wraps: wraps.map((sql) => {
+        try {
+          const p = wrapParts(sql, "mssql");
+          return { sql, parts: { head: p.head, body: p.body, option: p.option, order: p.order ?? null, orderNotByColumns: p.orderNotByColumns ?? false } };
+        } catch (e) {
+          return { sql, parts: errorOf(e) };
+        }
+      }),
+      // (the dataset, its result columns and parameters of the cases without their own)
+      serverSideDataset: { text: SS_TEXT, columns: SS_COLUMNS, params: SS_PARAMS },
+      serverSide: serverSide.map((c) => ({ ...c, statement: serverSideStatement(c) })),
       // the user as the host hands it over (viewerOf: the id trimmed, empty attributes as none)
       binds: binds.map(({ text, values, user, rowLevel }) => {
         const asked = { text, values, ...(user !== undefined ? { user } : {}), ...(rowLevel !== undefined ? { rowLevel } : {}) };

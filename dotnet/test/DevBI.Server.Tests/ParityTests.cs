@@ -26,7 +26,7 @@ namespace DevBI.Server.Tests
                 null => null,
                 string s => JsonValue.Create(s),
                 // past 2^53 JavaScript writes the double (1152921504606847000 for 2^60): the same number
-                long l when Math.Abs(l) > 9007199254740991 => JsonValue.Create((double)l),
+                long l when l > 9007199254740991 || l < -9007199254740991 => JsonValue.Create((double)l),
                 long l => JsonValue.Create(l),
                 double d => JsonValue.Create(d),
                 bool b => JsonValue.Create(b),
@@ -239,5 +239,121 @@ namespace DevBI.Server.Tests
                 return ($"{text} {c["values"]!.ToJsonString()}", c["bound"], bound);
             });
         }
+
+        [Fact]
+        public void CutsDatasetsToWrapThem()
+        {
+            Compare("wraps", c =>
+            {
+                var sql = c["sql"]!.GetValue<string>();
+                JsonNode parts;
+                try
+                {
+                    var p = SqlWrap.Parts(sql);
+                    parts = new JsonObject
+                    {
+                        ["head"] = p.Head,
+                        ["body"] = p.Body,
+                        ["option"] = p.Option,
+                        ["order"] = p.Order == null ? null : new JsonArray(p.Order.Select(o => (JsonNode?)OrderJson(o)).ToArray()),
+                        ["orderNotByColumns"] = p.OrderNotByColumns,
+                    };
+                }
+                catch (WrapException e)
+                {
+                    parts = new JsonObject { ["error"] = e.Message };
+                }
+                return (JsonSerializer.Serialize(sql), c["parts"], parts);
+            });
+        }
+
+        /// <summary>An ORDER BY item as the TypeScript code writes it (only the keys it has).</summary>
+        private static JsonObject OrderJson(OrderItem o)
+        {
+            var j = new JsonObject();
+            if (o.Position != null) j["position"] = o.Position.Value;
+            else j["name"] = o.Name;
+            if (o.Quoted) j["quoted"] = true;
+            j["desc"] = o.Desc;
+            if (o.Nulls != null) j["nulls"] = o.Nulls;
+            return j;
+        }
+
+        [Fact]
+        public void WritesTheServerSideTablesStatements()
+        {
+            Compare("serverSide", c =>
+            {
+                var what = c["what"]!.GetValue<string>();
+                var bodyText = c["body"]!.ToJsonString();
+                JsonNode statement;
+                try
+                {
+                    using var doc = JsonDocument.Parse(bodyText);
+                    var body = doc.RootElement;
+                    var dataset = Dataset.Parse("x", c["text"]?.GetValue<string>() ?? SsText);
+                    var parts = SqlWrap.Parts(dataset.Sql);
+                    var columns = c["columns"] is JsonArray cols ? cols.Select(x => ColumnOf(x!)).ToList() : SsColumns.AsArray().Select(x => ColumnOf(x!)).ToList();
+                    var ss = new ServerSideSql(columns, "api/x.sql");
+                    var paramsNode = c["body"]!["params"] ?? (c["text"] != null ? new JsonObject() : SsParams);
+                    var parameters = paramsNode.AsObject().Select(p => new KeyValuePair<string, object?>(p.Key, ValueOf(p.Value))).ToList();
+                    DevBIUser? user = null;
+                    if (c["user"] is JsonObject u)
+                    {
+                        user = new DevBIUser { Id = u["id"]!.GetValue<string>() };
+                        if (u["attrs"] is JsonObject attrs) foreach (var a in attrs) user.Attributes[a.Key] = ValueOf(a.Value);
+                    }
+                    var viewer = Viewer.Of(user);
+                    var key = dataset.Key ?? new string[0];
+                    BoundSql St(string select, Func<Binder, string> tail) => ServerSideSql.Wrapped(dataset, parts, parameters, viewer, false, select, tail);
+                    JsonElement? Get(string name) => JsJson.Get(body, name);
+                    BoundSql? bound;
+                    switch (what)
+                    {
+                        case "rows":
+                            var start = Get("start")!.Value.GetInt64();
+                            var end = Get("end")!.Value.GetInt64();
+                            bound = St("*", b => SqlWrap.Tail(ss.Where(body, b), ss.OrderBy(Get("sort"), parts.Order, key), start, Math.Max(end - start, 1)));
+                            break;
+                        case "count":
+                            bound = St("COUNT(*) AS devbi_n", b => SqlWrap.Tail(ss.Where(body, b)));
+                            break;
+                        case "values":
+                            var col = ss.Column(Get("column"), "column");
+                            var (expr, _) = ss.Listed(col);
+                            var limit = Get("limit")?.GetInt32() ?? 1000;
+                            bound = St($"DISTINCT {expr} AS devbi_v", b =>
+                            {
+                                var where = ss.Where(body, b, col.Name);
+                                var search = ss.Search(col, Get("search"), b);
+                                if (search != null) where.Add(search);
+                                return SqlWrap.Tail(where, new[] { "devbi_v ASC" }, 0, limit + 1);
+                            });
+                            break;
+                        case "aggregate":
+                            var aggs = ss.AggregatesOf(Get("aggs"));
+                            bound = aggs.Count == 0 ? new BoundSql("", new object?[0]) : St(string.Join(", ", aggs.Select((a, i) => $"{ss.Aggregate(a.col, a.fn)} AS devbi_a{i}")), b => SqlWrap.Tail(ss.Where(body, b)));
+                            break;
+                        default:
+                            bound = St("*", b => SqlWrap.Tail(ss.Where(body, b), ss.OrderBy(Get("sort"), parts.Order, key)));
+                            break;
+                    }
+                    statement = new JsonObject { ["sql"] = bound.Sql, ["values"] = new JsonArray(bound.Values.Select(Value).ToArray()) };
+                }
+                catch (DatasetException e)
+                {
+                    statement = ErrorOf(e);
+                }
+                return ($"{what} {bodyText}", c["statement"], statement);
+            });
+        }
+
+        /// <summary>The dataset, its result columns and parameters of the cases without their own.</summary>
+        private static string SsText => Cases["serverSideDataset"]!["text"]!.GetValue<string>();
+        private static JsonNode SsColumns => Cases["serverSideDataset"]!["columns"]!;
+        private static JsonNode SsParams => Cases["serverSideDataset"]!["params"]!;
+
+        private static ColumnInfo ColumnOf(JsonNode c) =>
+            new ColumnInfo(c["name"]!.GetValue<string>(), c["type"] is JsonNode t ? Enum.Parse<ColumnType>(t.GetValue<string>(), ignoreCase: true) : null, c["dbType"]?.GetValue<string>());
     }
 }

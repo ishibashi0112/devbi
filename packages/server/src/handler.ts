@@ -20,11 +20,9 @@ import {
   type Dataset,
 } from "./datasets.js";
 import { folderSource, rowLevelModeOf, type RowLevelMode } from "./project.js";
-import { errorText, QueryAborted, type QueryOptions, type ResultSet } from "./result.js";
-import { BLANK_TEXT, Binder, MAX_BLOCK, MAX_LIST, ServerSideSql, type ColumnInfo } from "./server-side.js";
-import { MAX_PLACEHOLDERS } from "./params.js";
-import { tailOf, wrapParts, wrapStatement, WrapError, type WrapParts } from "./wrap.js";
-import { randomUUID } from "node:crypto";
+import { DuplicateColumns, errorText, QueryAborted, type QueryOptions, type ResultSet } from "./result.js";
+import { BLANK_TEXT, Binder, MAX_BLOCK, MAX_LIST, ServerSideSql, wrappedStatement, type ColumnInfo } from "./server-side.js";
+import { tailOf, wrapParts, WrapError, type WrapParts } from "./wrap.js";
 import { createSnapshots, type Snapshots } from "./snapshot.js";
 import { TurnTimeout, Turns } from "./turns.js";
 import { promisify } from "node:util";
@@ -607,6 +605,16 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
   /** `CORP\yamada ` before a log line, when someone signed in asked. */
   const by = (asker: Asker) => (!asker.job && asker.viewer ? `${logSafe(asker.viewer.id)} ` : "");
 
+  /** Every column of a server-side table's dataset named, and each name once. */
+  const checkTableNames = (names: string[], rel: string): void => {
+    const seen = new Set<string>();
+    for (const name of names) {
+      if (!name.trim()) throw new HttpError(400, `${rel}: 名前のない列があります。サーバーで絞る表のデータセットは、すべての列に AS で名前を付けてください`);
+      if (seen.has(name)) throw new HttpError(400, `${rel}: 列 ${name} が 2 つあります。サーバーで絞る表のデータセットは、列の名前を重ねないでください`);
+      seen.add(name);
+    }
+  };
+
   // The result columns of the datasets the server-side table reads, per connection and SQL text (a changed file is
   // asked again). A failure is not kept.
   const kept = new WeakMap<Connection, Map<string, Promise<ColumnInfo[]>>>();
@@ -630,18 +638,18 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
         columns = await conn.describe!(bound.sql, bound.params, { timeoutMs: Math.min(timeoutMs, DESCRIBE_TIMEOUT_MS) });
       } catch (e) {
         if (e instanceof HttpError) throw e;
+        // the driver's own check of the names: the same 400 as below
+        if (e instanceof DuplicateColumns) checkTableNames(e.names, rel);
         const detail = errorText(e);
         log(`${rel}: ${detail}`);
         throw new HttpError(500, options.exposeErrors ? `${rel}: ${detail}` : `${rel} の列を聞けませんでした（くわしくはサーバーのログにあります）`);
       } finally {
         done();
       }
-      const seen = new Set<string>();
-      for (const c of columns) {
-        if (!c.name.trim()) throw new HttpError(400, `${rel}: 名前のない列があります。サーバーで絞る表のデータセットは、すべての列に AS で名前を付けてください`);
-        if (seen.has(c.name)) throw new HttpError(400, `${rel}: 列 ${c.name} が 2 つあります。サーバーで絞る表のデータセットは、列の名前を重ねないでください`);
-        seen.add(c.name);
-      }
+      checkTableNames(
+        columns.map((c) => c.name),
+        rel,
+      );
       return columns.map((c) => ({ name: c.name, type: c.type, dbType: c.dbType }));
     })();
     map.set(dataset.sql, asking);
@@ -669,19 +677,8 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
     // The parameters are checked before the database is asked anything.
     bindParameters(dataset, conn.dialect, params, { ...(user ? { user } : {}), rowLevel: mode.on });
     const ss = new ServerSideSql(conn.dialect, await columnsOf(conn, dataset, rel), rel);
-    const statement = (select: string, tail: (b: Binder) => string) => {
-      // The dataset's own placeholders first (`:name` read from its text, the mark is a comment), then DevBI's.
-      const mark = `/*devbi:${randomUUID()}*/`;
-      const bound = bindParameters({ ...dataset, sql: wrapStatement(parts, select, mark) }, conn.dialect, params, { ...(user ? { user } : {}), rowLevel: mode.on });
-      const b = new Binder(conn.dialect, bound.params);
-      const at = bound.sql.indexOf(mark);
-      if (at < 0) throw new HttpError(500, `${rel}: 包んだ SQL を作れませんでした`);
-      const sql = bound.sql.slice(0, at) + tail(b) + bound.sql.slice(at + mark.length);
-      if (b.params.length > MAX_PLACEHOLDERS) {
-        throw new HttpError(400, `${rel}: 値が多すぎます（パラメーターと表の絞り込みを合わせて ${MAX_PLACEHOLDERS.toLocaleString("en-US")} 個まで。値の一覧で選ぶ数を減らしてください）`);
-      }
-      return { sql, params: b.params };
-    };
+    const statement = (select: string, tail: (b: Binder) => string) =>
+      wrappedStatement(dataset, conn.dialect, parts, params, { ...(user ? { user } : {}), rowLevel: mode.on }, select, tail);
     return { conn, dataset, parts, ss, statement, rel, key: dataset.key ?? [] };
   };
 

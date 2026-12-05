@@ -2688,6 +2688,2386 @@
       }
     }
   ],
+  "wraps": [
+    {
+      "sql": "SELECT a, b FROM t ORDER BY a DESC, [b] ASC",
+      "parts": {
+        "head": "",
+        "body": "SELECT a, b FROM t",
+        "option": "",
+        "order": [
+          {
+            "name": "a",
+            "desc": true
+          },
+          {
+            "name": "b",
+            "quoted": true,
+            "desc": false
+          }
+        ],
+        "orderNotByColumns": false
+      }
+    },
+    {
+      "sql": "SELECT TOP 5 a FROM t ORDER BY a",
+      "parts": {
+        "head": "",
+        "body": "SELECT TOP 5 a FROM t ORDER BY a",
+        "option": "",
+        "order": [
+          {
+            "name": "a",
+            "desc": false
+          }
+        ],
+        "orderNotByColumns": false
+      }
+    },
+    {
+      "sql": "SELECT TOP (5) WITH TIES a FROM t ORDER BY a",
+      "parts": {
+        "head": "",
+        "body": "SELECT TOP (5) WITH TIES a FROM t ORDER BY a",
+        "option": "",
+        "order": [
+          {
+            "name": "a",
+            "desc": false
+          }
+        ],
+        "orderNotByColumns": false
+      }
+    },
+    {
+      "sql": "SELECT DISTINCT TOP 5 a FROM t ORDER BY 1",
+      "parts": {
+        "head": "",
+        "body": "SELECT DISTINCT TOP 5 a FROM t ORDER BY 1",
+        "option": "",
+        "order": [
+          {
+            "position": 1,
+            "desc": false
+          }
+        ],
+        "orderNotByColumns": false
+      }
+    },
+    {
+      "sql": "SELECT ALL TOP 5 a FROM t ORDER BY a",
+      "parts": {
+        "head": "",
+        "body": "SELECT ALL TOP 5 a FROM t ORDER BY a",
+        "option": "",
+        "order": [
+          {
+            "name": "a",
+            "desc": false
+          }
+        ],
+        "orderNotByColumns": false
+      }
+    },
+    {
+      "sql": "SELECT a FROM t UNION SELECT TOP 1 a FROM u ORDER BY a",
+      "parts": {
+        "head": "",
+        "body": "SELECT a FROM t UNION SELECT TOP 1 a FROM u",
+        "option": "",
+        "order": [
+          {
+            "name": "a",
+            "desc": false
+          }
+        ],
+        "orderNotByColumns": false
+      }
+    },
+    {
+      "sql": "SELECT a FROM t ORDER BY a OFFSET 10 ROWS FETCH NEXT 5 ROWS ONLY",
+      "parts": {
+        "head": "",
+        "body": "SELECT a FROM t ORDER BY a OFFSET 10 ROWS FETCH NEXT 5 ROWS ONLY",
+        "option": "",
+        "order": [
+          {
+            "name": "a",
+            "desc": false
+          }
+        ],
+        "orderNotByColumns": false
+      }
+    },
+    {
+      "sql": "SELECT a, t.offset FROM t ORDER BY t.offset",
+      "parts": {
+        "head": "",
+        "body": "SELECT a, t.offset FROM t",
+        "option": "",
+        "order": null,
+        "orderNotByColumns": true
+      }
+    },
+    {
+      "sql": "SELECT a FROM t ORDER BY a, b.fetch",
+      "parts": {
+        "head": "",
+        "body": "SELECT a FROM t",
+        "option": "",
+        "order": null,
+        "orderNotByColumns": true
+      }
+    },
+    {
+      "sql": "WITH a AS (SELECT 1 AS x), b (y) AS (SELECT 2) SELECT * FROM a, b ORDER BY x",
+      "parts": {
+        "head": "WITH a AS (SELECT 1 AS x), b (y) AS (SELECT 2)",
+        "body": "SELECT * FROM a, b",
+        "option": "",
+        "order": [
+          {
+            "name": "x",
+            "desc": false
+          }
+        ],
+        "orderNotByColumns": false
+      }
+    },
+    {
+      "sql": "WITH a AS (SELECT 1 AS x) , [b c] AS (SELECT 2 AS y)\nSELECT * FROM a ORDER BY x DESC",
+      "parts": {
+        "head": "WITH a AS (SELECT 1 AS x) , [b c] AS (SELECT 2 AS y)",
+        "body": "SELECT * FROM a",
+        "option": "",
+        "order": [
+          {
+            "name": "x",
+            "desc": true
+          }
+        ],
+        "orderNotByColumns": false
+      }
+    },
+    {
+      "sql": "WITH a AS (SELECT 1 AS x)",
+      "parts": {
+        "error": "先頭の WITH のあとの SELECT が見つかりません"
+      }
+    },
+    {
+      "sql": "WITH a (SELECT 1) SELECT 1",
+      "parts": {
+        "error": "先頭の WITH のあとの SELECT が見つかりません"
+      }
+    },
+    {
+      "sql": "SELECT * FROM t FOR JSON PATH",
+      "parts": {
+        "error": "FOR JSON の SQL は、サーバーで絞る表にできません"
+      }
+    },
+    {
+      "sql": "SELECT * FROM t FOR XML AUTO",
+      "parts": {
+        "error": "FOR XML の SQL は、サーバーで絞る表にできません"
+      }
+    },
+    {
+      "sql": "SELECT * FROM t FOR BROWSE",
+      "parts": {
+        "error": "FOR BROWSE の SQL は、サーバーで絞る表にできません"
+      }
+    },
+    {
+      "sql": "SELECT a FROM t ORDER BY a OPTION (RECOMPILE, MAXDOP 1)",
+      "parts": {
+        "head": "",
+        "body": "SELECT a FROM t",
+        "option": "OPTION (RECOMPILE, MAXDOP 1)",
+        "order": [
+          {
+            "name": "a",
+            "desc": false
+          }
+        ],
+        "orderNotByColumns": false
+      }
+    },
+    {
+      "sql": "SELECT a FROM t WHERE x = 1 OPTION (RECOMPILE)",
+      "parts": {
+        "head": "",
+        "body": "SELECT a FROM t WHERE x = 1",
+        "option": "OPTION (RECOMPILE)",
+        "order": null,
+        "orderNotByColumns": false
+      }
+    },
+    {
+      "sql": "SELECT a FROM t -- ORDER BY a\n",
+      "parts": {
+        "head": "",
+        "body": "SELECT a FROM t -- ORDER BY a",
+        "option": "",
+        "order": null,
+        "orderNotByColumns": false
+      }
+    },
+    {
+      "sql": "SELECT a, ROW_NUMBER() OVER (ORDER BY a) AS n FROM t",
+      "parts": {
+        "head": "",
+        "body": "SELECT a, ROW_NUMBER() OVER (ORDER BY a) AS n FROM t",
+        "option": "",
+        "order": null,
+        "orderNotByColumns": false
+      }
+    },
+    {
+      "sql": "SELECT a FROM t ORDER BY CASE WHEN a = 1 THEN 0 ELSE 1 END",
+      "parts": {
+        "head": "",
+        "body": "SELECT a FROM t",
+        "option": "",
+        "order": null,
+        "orderNotByColumns": true
+      }
+    },
+    {
+      "sql": "SELECT N'ORDER BY' AS s, [order by] FROM t ORDER BY s NULLS LAST, [order by] DESC NULLS FIRST",
+      "parts": {
+        "head": "",
+        "body": "SELECT N'ORDER BY' AS s, [order by] FROM t",
+        "option": "",
+        "order": [
+          {
+            "name": "s",
+            "desc": false,
+            "nulls": "LAST"
+          },
+          {
+            "name": "order by",
+            "quoted": true,
+            "desc": true,
+            "nulls": "FIRST"
+          }
+        ],
+        "orderNotByColumns": false
+      }
+    },
+    {
+      "sql": "SELECT a FROM t ORDER BY 2, 0003 DESC",
+      "parts": {
+        "head": "",
+        "body": "SELECT a FROM t",
+        "option": "",
+        "order": [
+          {
+            "position": 2,
+            "desc": false
+          },
+          {
+            "position": 3,
+            "desc": true
+          }
+        ],
+        "orderNotByColumns": false
+      }
+    },
+    {
+      "sql": "SELECT a FROM t ORDER BY a COLLATE Latin1_General_BIN",
+      "parts": {
+        "head": "",
+        "body": "SELECT a FROM t",
+        "option": "",
+        "order": null,
+        "orderNotByColumns": true
+      }
+    },
+    {
+      "sql": "SELECT :x AS p, a FROM t WHERE b = :user.region ORDER BY p",
+      "parts": {
+        "head": "",
+        "body": "SELECT :x AS p, a FROM t WHERE b = :user.region",
+        "option": "",
+        "order": [
+          {
+            "name": "p",
+            "desc": false
+          }
+        ],
+        "orderNotByColumns": false
+      }
+    },
+    {
+      "sql": "SELECT a FROM t ORDER BY \"a\"\"b\", [c]]d]",
+      "parts": {
+        "head": "",
+        "body": "SELECT a FROM t",
+        "option": "",
+        "order": [
+          {
+            "name": "a\"b",
+            "quoted": true,
+            "desc": false
+          },
+          {
+            "name": "c]d",
+            "quoted": true,
+            "desc": false
+          }
+        ],
+        "orderNotByColumns": false
+      }
+    },
+    {
+      "sql": "SELECT 1.5e3 AS n FROM t ORDER BY n ASC",
+      "parts": {
+        "head": "",
+        "body": "SELECT 1.5e3 AS n FROM t",
+        "option": "",
+        "order": [
+          {
+            "name": "n",
+            "desc": false
+          }
+        ],
+        "orderNotByColumns": false
+      }
+    },
+    {
+      "sql": "SELECT a FROM t ORDER BY a -- 説明",
+      "parts": {
+        "head": "",
+        "body": "SELECT a FROM t",
+        "option": "",
+        "order": [
+          {
+            "name": "a",
+            "desc": false
+          }
+        ],
+        "orderNotByColumns": false
+      }
+    },
+    {
+      "sql": "SELECT　a FROM t ORDER　BY a",
+      "parts": {
+        "head": "",
+        "body": "SELECT　a FROM t",
+        "option": "",
+        "order": [
+          {
+            "name": "a",
+            "desc": false
+          }
+        ],
+        "orderNotByColumns": false
+      }
+    },
+    {
+      "sql": "SELECT 受注番号, 金額 FROM 受注 ORDER BY 金額 DESC, 受注番号",
+      "parts": {
+        "head": "",
+        "body": "SELECT 受注番号, 金額 FROM 受注",
+        "option": "",
+        "order": [
+          {
+            "name": "金額",
+            "desc": true
+          },
+          {
+            "name": "受注番号",
+            "desc": false
+          }
+        ],
+        "orderNotByColumns": false
+      }
+    },
+    {
+      "sql": "SELECT a FROM t ORDER BY a,",
+      "parts": {
+        "head": "",
+        "body": "SELECT a FROM t",
+        "option": "",
+        "order": [
+          {
+            "name": "a",
+            "desc": false
+          }
+        ],
+        "orderNotByColumns": false
+      }
+    },
+    {
+      "sql": "SELECT a FROM t ORDER BY NULL",
+      "parts": {
+        "head": "",
+        "body": "SELECT a FROM t",
+        "option": "",
+        "order": null,
+        "orderNotByColumns": true
+      }
+    },
+    {
+      "sql": "SELECT a FROM (SELECT TOP 3 a FROM t ORDER BY a) x ORDER BY a",
+      "parts": {
+        "head": "",
+        "body": "SELECT a FROM (SELECT TOP 3 a FROM t ORDER BY a) x",
+        "option": "",
+        "order": [
+          {
+            "name": "a",
+            "desc": false
+          }
+        ],
+        "orderNotByColumns": false
+      }
+    }
+  ],
+  "serverSideDataset": {
+    "text": "-- param: from date\n-- param: regions text[]\n-- key: 受注番号, 行番号\nWITH ls AS (SELECT * FROM order_lines WHERE qty > :min)\nSELECT o.order_date AS 受注日, o.order_no AS 受注番号 FROM orders o JOIN ls ON ls.order_no = o.order_no\n WHERE o.order_date >= :from AND (:from IS NOT NULL) AND r IN (:regions) -- 説明\n ORDER BY 受注日 DESC, 2\n OPTION (RECOMPILE)",
+    "columns": [
+      {
+        "name": "受注日",
+        "type": "date",
+        "dbType": "date"
+      },
+      {
+        "name": "受注日時",
+        "type": "timestamp",
+        "dbType": "datetime2(0)"
+      },
+      {
+        "name": "受注番号",
+        "type": "string",
+        "dbType": "varchar(20)"
+      },
+      {
+        "name": "行番号",
+        "type": "int",
+        "dbType": "int"
+      },
+      {
+        "name": "顧客",
+        "type": "string",
+        "dbType": "nvarchar(100)"
+      },
+      {
+        "name": "地域",
+        "type": "string",
+        "dbType": "nvarchar(20)"
+      },
+      {
+        "name": "数量",
+        "type": "int",
+        "dbType": "int"
+      },
+      {
+        "name": "単価",
+        "type": "float",
+        "dbType": "real"
+      },
+      {
+        "name": "金額",
+        "type": "float",
+        "dbType": "decimal(18,2)"
+      },
+      {
+        "name": "済",
+        "type": "bool",
+        "dbType": "bit"
+      },
+      {
+        "name": "時刻",
+        "type": "timestamp",
+        "dbType": "datetimeoffset(7)"
+      },
+      {
+        "name": "メモ",
+        "type": "string",
+        "dbType": "ntext"
+      },
+      {
+        "name": "値",
+        "dbType": "sql_variant"
+      },
+      {
+        "name": "2024",
+        "type": "string",
+        "dbType": "nvarchar(4)"
+      },
+      {
+        "name": "10",
+        "type": "int",
+        "dbType": "int"
+      },
+      {
+        "name": "x]y",
+        "type": "string",
+        "dbType": "nvarchar(5)"
+      }
+    ],
+    "params": {
+      "from": "2024-04-01",
+      "regions": [
+        "関東",
+        "近畿"
+      ],
+      "min": 0
+    }
+  },
+  "serverSide": [
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 100
+      },
+      "statement": {
+        "sql": "WITH ls AS (SELECT * FROM order_lines WHERE qty > @p1)\nSELECT * FROM (\nSELECT o.order_date AS 受注日, o.order_no AS 受注番号 FROM orders o JOIN ls ON ls.order_no = o.order_no\n WHERE o.order_date >= CAST(@p2 AS date) AND (CAST(@p2 AS date) IS NOT NULL) AND r IN (@p3, @p4) -- 説明\n) devbi_d\n ORDER BY [受注日] DESC, [受注日時] ASC, [受注番号] ASC, [行番号] ASC\n OFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY\nOPTION (RECOMPILE)",
+        "values": [
+          0,
+          "2024-04-01",
+          "関東",
+          "近畿"
+        ]
+      }
+    },
+    {
+      "what": "count",
+      "body": {},
+      "statement": {
+        "sql": "WITH ls AS (SELECT * FROM order_lines WHERE qty > @p1)\nSELECT COUNT(*) AS devbi_n FROM (\nSELECT o.order_date AS 受注日, o.order_no AS 受注番号 FROM orders o JOIN ls ON ls.order_no = o.order_no\n WHERE o.order_date >= CAST(@p2 AS date) AND (CAST(@p2 AS date) IS NOT NULL) AND r IN (@p3, @p4) -- 説明\n) devbi_d\n\nOPTION (RECOMPILE)",
+        "values": [
+          0,
+          "2024-04-01",
+          "関東",
+          "近畿"
+        ]
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 300,
+        "end": 300
+      },
+      "statement": {
+        "sql": "WITH ls AS (SELECT * FROM order_lines WHERE qty > @p1)\nSELECT * FROM (\nSELECT o.order_date AS 受注日, o.order_no AS 受注番号 FROM orders o JOIN ls ON ls.order_no = o.order_no\n WHERE o.order_date >= CAST(@p2 AS date) AND (CAST(@p2 AS date) IS NOT NULL) AND r IN (@p3, @p4) -- 説明\n) devbi_d\n ORDER BY [受注日] DESC, [受注日時] ASC, [受注番号] ASC, [行番号] ASC\n OFFSET 300 ROWS FETCH NEXT 1 ROWS ONLY\nOPTION (RECOMPILE)",
+        "values": [
+          0,
+          "2024-04-01",
+          "関東",
+          "近畿"
+        ]
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 100,
+        "end": 200,
+        "sort": [
+          {
+            "columnKey": "金額",
+            "direction": "desc"
+          },
+          {
+            "columnKey": "地域",
+            "direction": "asc"
+          },
+          {
+            "columnKey": "金額",
+            "direction": "asc"
+          },
+          {
+            "columnKey": "値",
+            "direction": "desc"
+          }
+        ],
+        "columnFilters": {
+          "10": {
+            "kind": "numberSet",
+            "condition": {
+              "mode": "comparison",
+              "operator": ">=",
+              "value": "9007199254740993"
+            }
+          },
+          "2024": {
+            "kind": "textSet",
+            "condition": {
+              "mode": "startsWith",
+              "value": "a"
+            }
+          },
+          "地域": {
+            "kind": "textSet",
+            "set": {
+              "values": [
+                "関東",
+                ""
+              ]
+            },
+            "condition": {
+              "mode": "contains",
+              "value": "50%_[x]!"
+            }
+          },
+          "数量": {
+            "kind": "numberSet",
+            "condition": {
+              "mode": "range",
+              "min": "1e3",
+              "max": 5000
+            }
+          },
+          "単価": {
+            "kind": "numberSet",
+            "condition": {
+              "mode": "comparison",
+              "operator": "!=",
+              "value": 1.5
+            }
+          },
+          "受注日": {
+            "kind": "dateSet",
+            "condition": {
+              "mode": "range",
+              "from": "2024-04-30",
+              "to": "2024-04-01"
+            }
+          },
+          "受注日時": {
+            "kind": "dateSet",
+            "set": {
+              "values": [
+                "2024-04-01",
+                "2024-12-31"
+              ]
+            }
+          },
+          "時刻": {
+            "kind": "dateSet",
+            "condition": {
+              "mode": "equals",
+              "value": "2024-02-29"
+            }
+          },
+          "済": {
+            "kind": "textSet",
+            "set": {
+              "values": [
+                "はい",
+                "0",
+                "TRUE"
+              ]
+            }
+          },
+          "x]y": {
+            "kind": "textSet",
+            "condition": {
+              "mode": "endsWith",
+              "value": "]"
+            }
+          }
+        },
+        "globalText": "  Ｘ "
+      },
+      "statement": {
+        "sql": "WITH ls AS (SELECT * FROM order_lines WHERE qty > @p1)\nSELECT * FROM (\nSELECT o.order_date AS 受注日, o.order_no AS 受注番号 FROM orders o JOIN ls ON ls.order_no = o.order_no\n WHERE o.order_date >= CAST(@p2 AS date) AND (CAST(@p2 AS date) IS NOT NULL) AND r IN (@p3, @p4) -- 説明\n) devbi_d\n WHERE [10] >= @p5\n   AND LOWER([2024]) LIKE LOWER(@p6) ESCAPE '!'\n   AND LOWER([地域]) LIKE LOWER(@p7) ESCAPE '!'\n   AND ([地域] IN (@p8) OR ([地域] IS NULL OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE([地域], N' ', ''), NCHAR(12288), ''), NCHAR(9), ''), NCHAR(10), ''), NCHAR(13), '') = N''))\n   AND ([数量] >= @p9 AND [数量] <= @p10)\n   AND [単価] <> CAST(@p11 AS real)\n   AND ([受注日] >= CAST(@p12 AS date) AND [受注日] < CAST(@p13 AS date))\n   AND (([受注日時] >= CAST(@p14 AS date) AND [受注日時] < CAST(@p15 AS date)) OR ([受注日時] >= CAST(@p16 AS date) AND [受注日時] < CAST(@p17 AS date)))\n   AND ([時刻] >= CAST(@p18 AS date) AND [時刻] < CAST(@p19 AS date))\n   AND ([済] IN (@p20, @p21, @p22))\n   AND LOWER([x]]y]) LIKE LOWER(@p23) ESCAPE '!'\n   AND (LOWER([受注番号]) LIKE LOWER(@p24) ESCAPE '!' OR LOWER([顧客]) LIKE LOWER(@p25) ESCAPE '!' OR LOWER([地域]) LIKE LOWER(@p26) ESCAPE '!' OR LOWER([メモ]) LIKE LOWER(@p27) ESCAPE '!' OR LOWER([値]) LIKE LOWER(@p28) ESCAPE '!' OR LOWER([2024]) LIKE LOWER(@p29) ESCAPE '!' OR LOWER([x]]y]) LIKE LOWER(@p30) ESCAPE '!')\n ORDER BY CASE WHEN [金額] IS NULL THEN 1 ELSE 0 END, [金額] DESC, CASE WHEN ([地域] IS NULL OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE([地域], N' ', ''), NCHAR(12288), ''), NCHAR(9), ''), NCHAR(10), ''), NCHAR(13), '') = N'') THEN 1 ELSE 0 END, [地域] ASC, CASE WHEN ([値] IS NULL OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE([値], N' ', ''), NCHAR(12288), ''), NCHAR(9), ''), NCHAR(10), ''), NCHAR(13), '') = N'') THEN 1 ELSE 0 END, [値] DESC, [受注日] DESC, [受注日時] ASC, [受注番号] ASC, [行番号] ASC\n OFFSET 100 ROWS FETCH NEXT 100 ROWS ONLY\nOPTION (RECOMPILE)",
+        "values": [0, "2024-04-01", "関東", "近畿", "9007199254740993", "a%", "%50!%!_![x]!!%", "関東", 1000, 5000, 1.5, "2024-04-01", "2024-05-01", "2024-04-01", "2024-04-02", "2024-12-31", "2025-01-01", "2024-02-29", "2024-03-01", true, false, true, "%]", "%Ｘ%", "%Ｘ%", "%Ｘ%", "%Ｘ%", "%Ｘ%", "%Ｘ%", "%Ｘ%"]
+      }
+    },
+    {
+      "what": "count",
+      "body": {
+        "columnFilters": {
+          "地域": {
+            "kind": "textSet",
+            "set": {
+              "mode": "exclude",
+              "values": [
+                "関東"
+              ]
+            }
+          },
+          "顧客": {
+            "kind": "textSet",
+            "set": {
+              "mode": "exclude",
+              "values": [
+                "",
+                "青葉"
+              ]
+            }
+          },
+          "受注番号": {
+            "kind": "textSet",
+            "set": {
+              "mode": "exclude",
+              "values": [
+                ""
+              ]
+            }
+          },
+          "数量": {
+            "kind": "numberSet",
+            "set": {
+              "values": [
+                "1",
+                " 2 ",
+                "-0",
+                ".5",
+                "1e2"
+              ]
+            }
+          },
+          "金額": {
+            "kind": "numberSet",
+            "set": {
+              "values": []
+            }
+          },
+          "行番号": {
+            "kind": "numberSet",
+            "set": {
+              "mode": "exclude",
+              "values": []
+            }
+          },
+          "受注日": {
+            "kind": "dateSet",
+            "set": {
+              "mode": "exclude",
+              "values": [
+                "2024-04-01",
+                ""
+              ]
+            }
+          },
+          "受注日時": {
+            "kind": "dateSet",
+            "condition": {
+              "mode": "notEquals",
+              "value": "2024-04-01"
+            }
+          },
+          "時刻": {
+            "kind": "dateSet",
+            "condition": {
+              "mode": "onOrBefore",
+              "value": "9999-12-31"
+            }
+          },
+          "値": {
+            "kind": "textSet",
+            "condition": {
+              "mode": "notBlank"
+            }
+          }
+        },
+        "globalText": null
+      },
+      "statement": {
+        "sql": "WITH ls AS (SELECT * FROM order_lines WHERE qty > @p1)\nSELECT COUNT(*) AS devbi_n FROM (\nSELECT o.order_date AS 受注日, o.order_no AS 受注番号 FROM orders o JOIN ls ON ls.order_no = o.order_no\n WHERE o.order_date >= CAST(@p2 AS date) AND (CAST(@p2 AS date) IS NOT NULL) AND r IN (@p3, @p4) -- 説明\n) devbi_d\n WHERE ([地域] IS NULL OR NOT ([地域] IN (@p5)))\n   AND (NOT ([顧客] IS NULL OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE([顧客], N' ', ''), NCHAR(12288), ''), NCHAR(9), ''), NCHAR(10), ''), NCHAR(13), '') = N'') AND NOT ([顧客] IN (@p6)))\n   AND NOT ([受注番号] IS NULL OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE([受注番号], N' ', ''), NCHAR(12288), ''), NCHAR(9), ''), NCHAR(10), ''), NCHAR(13), '') = N'')\n   AND ([数量] IN (@p7, @p8, @p9, @p10, @p11))\n   AND 1 = 0\n   AND (NOT [受注日] IS NULL AND NOT ([受注日] = CAST(@p12 AS date)))\n   AND ([受注日時] < CAST(@p13 AS date) OR [受注日時] >= CAST(@p14 AS date))\n   AND [時刻] < CAST(@p15 AS date)\n   AND NOT ([値] IS NULL OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE([値], N' ', ''), NCHAR(12288), ''), NCHAR(9), ''), NCHAR(10), ''), NCHAR(13), '') = N'')\nOPTION (RECOMPILE)",
+        "values": [0, "2024-04-01", "関東", "近畿", "関東", "青葉", 1, 2, 0, 0.5, 100, "2024-04-01", "2024-04-01", "2024-04-02", "+010000-01"]
+      }
+    },
+    {
+      "what": "count",
+      "body": {
+        "columnFilters": {
+          "受注日": {
+            "kind": "dateSet",
+            "condition": {
+              "mode": "onOrAfter",
+              "value": "2024-01-01"
+            }
+          },
+          "単価": {
+            "kind": "numberSet",
+            "set": {
+              "values": [
+                "0.1"
+              ]
+            }
+          },
+          "数量": {
+            "kind": "numberSet",
+            "condition": {
+              "mode": "blank"
+            }
+          },
+          "金額": {
+            "kind": "numberSet",
+            "condition": {
+              "mode": "notBlank"
+            }
+          },
+          "地域": {
+            "kind": "textSet",
+            "condition": {
+              "mode": "blank"
+            }
+          },
+          "顧客": {
+            "kind": "textSet",
+            "condition": {
+              "mode": "equals",
+              "value": "青葉"
+            }
+          },
+          "済": {
+            "kind": "textSet",
+            "condition": {
+              "mode": "notBlank"
+            }
+          },
+          "受注日時": {
+            "kind": "dateSet",
+            "condition": {
+              "mode": "blank"
+            }
+          }
+        },
+        "globalText": "x"
+      },
+      "statement": {
+        "sql": "WITH ls AS (SELECT * FROM order_lines WHERE qty > @p1)\nSELECT COUNT(*) AS devbi_n FROM (\nSELECT o.order_date AS 受注日, o.order_no AS 受注番号 FROM orders o JOIN ls ON ls.order_no = o.order_no\n WHERE o.order_date >= CAST(@p2 AS date) AND (CAST(@p2 AS date) IS NOT NULL) AND r IN (@p3, @p4) -- 説明\n) devbi_d\n WHERE [受注日] >= CAST(@p5 AS date)\n   AND ([単価] IN (CAST(@p6 AS real)))\n   AND [数量] IS NULL\n   AND [金額] IS NOT NULL\n   AND ([地域] IS NULL OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE([地域], N' ', ''), NCHAR(12288), ''), NCHAR(9), ''), NCHAR(10), ''), NCHAR(13), '') = N'')\n   AND LOWER([顧客]) LIKE LOWER(@p7) ESCAPE '!'\n   AND NOT [済] IS NULL\n   AND [受注日時] IS NULL\n   AND (LOWER([受注番号]) LIKE LOWER(@p8) ESCAPE '!' OR LOWER([顧客]) LIKE LOWER(@p9) ESCAPE '!' OR LOWER([地域]) LIKE LOWER(@p10) ESCAPE '!' OR LOWER([メモ]) LIKE LOWER(@p11) ESCAPE '!' OR LOWER([値]) LIKE LOWER(@p12) ESCAPE '!' OR LOWER([2024]) LIKE LOWER(@p13) ESCAPE '!' OR LOWER([x]]y]) LIKE LOWER(@p14) ESCAPE '!')\nOPTION (RECOMPILE)",
+        "values": [0, "2024-04-01", "関東", "近畿", "2024-01-01", 0.1, "青葉", "%x%", "%x%", "%x%", "%x%", "%x%", "%x%", "%x%"]
+      }
+    },
+    {
+      "what": "count",
+      "body": {
+        "columnFilters": {
+          "地域": {
+            "kind": "textSet",
+            "condition": null,
+            "set": null
+          }
+        },
+        "globalText": "   "
+      },
+      "statement": {
+        "sql": "WITH ls AS (SELECT * FROM order_lines WHERE qty > @p1)\nSELECT COUNT(*) AS devbi_n FROM (\nSELECT o.order_date AS 受注日, o.order_no AS 受注番号 FROM orders o JOIN ls ON ls.order_no = o.order_no\n WHERE o.order_date >= CAST(@p2 AS date) AND (CAST(@p2 AS date) IS NOT NULL) AND r IN (@p3, @p4) -- 説明\n) devbi_d\n\nOPTION (RECOMPILE)",
+        "values": [
+          0,
+          "2024-04-01",
+          "関東",
+          "近畿"
+        ]
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "nope": {
+            "kind": "textSet",
+            "set": {
+              "values": [
+                "a"
+              ]
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 絞り込みの列 \"nope\" は結果の列にありません（列: 受注日, 受注日時, 受注番号, 行番号, 顧客, 地域, 数量, 単価, 金額, 済, 時刻, メモ, 値, 2024, 10, x]y）",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "地域": {
+            "kind": "boolSet"
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 地域 の絞り込みの kind \"boolSet\" は使えません（numberSet・textSet・dateSet）",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "地域": {}
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 地域 の絞り込みの kind （なし） は使えません（numberSet・textSet・dateSet）",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "地域": "関東"
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 地域 の絞り込みはオブジェクトで送ってください",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "数量": {
+            "kind": "textSet",
+            "condition": {
+              "mode": "contains",
+              "value": "1"
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 数量 は textSet では絞れません（列の型が違います）",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "受注日": {
+            "kind": "numberSet",
+            "condition": {
+              "mode": "blank"
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 受注日 は numberSet では絞れません（列の型が違います）",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "数量": {
+            "kind": "numberSet",
+            "condition": {
+              "value": 1
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 数量 の条件: mode （なし） は使えません",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "数量": {
+            "kind": "numberSet",
+            "condition": {
+              "mode": "comparison",
+              "operator": "LIKE",
+              "value": 1
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 数量 の条件: operator \"LIKE\" は使えません",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "数量": {
+            "kind": "numberSet",
+            "condition": {
+              "mode": "comparison",
+              "value": 1
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 数量 の条件: operator （なし） は使えません",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "数量": {
+            "kind": "numberSet",
+            "condition": {
+              "mode": "comparison",
+              "operator": ">",
+              "value": "1; DROP"
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 数量 の条件: \"1; DROP\" は数ではありません",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "数量": {
+            "kind": "numberSet",
+            "condition": {
+              "mode": "range",
+              "min": 1
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 数量 の条件: （なし） は数ではありません",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "数量": {
+            "kind": "numberSet",
+            "condition": {
+              "mode": "comparison",
+              "operator": ">",
+              "value": true
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 数量 の条件: true は数ではありません",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "数量": {
+            "kind": "numberSet",
+            "set": {
+              "values": [
+                "x"
+              ]
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 数量 の絞り込みの値: \"x\" は数ではありません",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "済": {
+            "kind": "textSet",
+            "set": {
+              "values": [
+                "yes"
+              ]
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 済 の絞り込みの値: \"yes\" は真偽ではありません",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "済": {
+            "kind": "textSet",
+            "condition": {
+              "mode": "contains",
+              "value": "1"
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 済 の条件: 真偽の列は、値の一覧か空・空でないで絞ります",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "受注日": {
+            "kind": "dateSet",
+            "condition": {
+              "mode": "preset",
+              "preset": "today"
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 受注日 の条件: 今日・今月などは、ブラウザで日付の範囲にしてから送ってください",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "受注日": {
+            "kind": "dateSet",
+            "condition": {
+              "mode": "equals",
+              "value": "2024-02-30"
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 受注日 の条件: \"2024-02-30\" は日付（2026-04-01 の形）ではありません",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "受注日": {
+            "kind": "dateSet",
+            "condition": {
+              "mode": "equals",
+              "value": "0099-01-01"
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 受注日 の条件: \"0099-01-01\" は日付（2026-04-01 の形）ではありません",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "受注日": {
+            "kind": "dateSet",
+            "condition": {
+              "mode": "equals",
+              "value": 20240401
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 受注日 の条件: 日付は \"2026-04-01\" の形の文字で送ってください",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "受注日": {
+            "kind": "dateSet",
+            "condition": {
+              "mode": "range",
+              "from": "2024-04-01"
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 受注日 の条件: 日付は \"2026-04-01\" の形の文字で送ってください",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "受注日": {
+            "kind": "dateSet",
+            "set": {
+              "values": [
+                "2024/04/01"
+              ]
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 受注日 の絞り込みの値: \"2024/04/01\" は日付（2026-04-01 の形）ではありません",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "地域": {
+            "kind": "textSet",
+            "condition": {
+              "mode": "contains"
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 地域 の条件: 文字で送ってください",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "地域": {
+            "kind": "textSet",
+            "condition": {
+              "mode": "like",
+              "value": "a"
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 地域 の条件: mode \"like\" は使えません",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "地域": {
+            "kind": "textSet",
+            "condition": {
+              "mode": "contains",
+              "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 地域 の条件: 文字が長すぎます（1,000 文字まで）",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "地域": {
+            "kind": "textSet",
+            "condition": "x"
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 地域 の condition はオブジェクトで送ってください",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "地域": {
+            "kind": "textSet",
+            "set": [
+              "関東"
+            ]
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 地域 の set はオブジェクトで送ってください",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "地域": {
+            "kind": "textSet",
+            "set": {
+              "mode": "all",
+              "values": [
+                "関東"
+              ]
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 地域 の set.mode \"all\" は使えません（include か exclude）",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "地域": {
+            "kind": "textSet",
+            "set": {
+              "values": "関東"
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 地域 の set.values は配列で送ってください",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "地域": {
+            "kind": "textSet",
+            "set": {
+              "values": [
+                1
+              ]
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 地域 の絞り込みの値: 文字で送ってください",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "地域": {
+            "kind": "textSet",
+            "set": {
+              "values": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "50", "51", "52", "53", "54", "55", "56", "57", "58", "59", "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "70", "71", "72", "73", "74", "75", "76", "77", "78", "79", "80", "81", "82", "83", "84", "85", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97", "98", "99", "100", "101", "102", "103", "104", "105", "106", "107", "108", "109", "110", "111", "112", "113", "114", "115", "116", "117", "118", "119", "120", "121", "122", "123", "124", "125", "126", "127", "128", "129", "130", "131", "132", "133", "134", "135", "136", "137", "138", "139", "140", "141", "142", "143", "144", "145", "146", "147", "148", "149", "150", "151", "152", "153", "154", "155", "156", "157", "158", "159", "160", "161", "162", "163", "164", "165", "166", "167", "168", "169", "170", "171", "172", "173", "174", "175", "176", "177", "178", "179", "180", "181", "182", "183", "184", "185", "186", "187", "188", "189", "190", "191", "192", "193", "194", "195", "196", "197", "198", "199", "200", "201", "202", "203", "204", "205", "206", "207", "208", "209", "210", "211", "212", "213", "214", "215", "216", "217", "218", "219", "220", "221", "222", "223", "224", "225", "226", "227", "228", "229", "230", "231", "232", "233", "234", "235", "236", "237", "238", "239", "240", "241", "242", "243", "244", "245", "246", "247", "248", "249", "250", "251", "252", "253", "254", "255", "256", "257", "258", "259", "260", "261", "262", "263", "264", "265", "266", "267", "268", "269", "270", "271", "272", "273", "274", "275", "276", "277", "278", "279", "280", "281", "282", "283", "284", "285", "286", "287", "288", "289", "290", "291", "292", "293", "294", "295", "296", "297", "298", "299", "300", "301", "302", "303", "304", "305", "306", "307", "308", "309", "310", "311", "312", "313", "314", "315", "316", "317", "318", "319", "320", "321", "322", "323", "324", "325", "326", "327", "328", "329", "330", "331", "332", "333", "334", "335", "336", "337", "338", "339", "340", "341", "342", "343", "344", "345", "346", "347", "348", "349", "350", "351", "352", "353", "354", "355", "356", "357", "358", "359", "360", "361", "362", "363", "364", "365", "366", "367", "368", "369", "370", "371", "372", "373", "374", "375", "376", "377", "378", "379", "380", "381", "382", "383", "384", "385", "386", "387", "388", "389", "390", "391", "392", "393", "394", "395", "396", "397", "398", "399", "400", "401", "402", "403", "404", "405", "406", "407", "408", "409", "410", "411", "412", "413", "414", "415", "416", "417", "418", "419", "420", "421", "422", "423", "424", "425", "426", "427", "428", "429", "430", "431", "432", "433", "434", "435", "436", "437", "438", "439", "440", "441", "442", "443", "444", "445", "446", "447", "448", "449", "450", "451", "452", "453", "454", "455", "456", "457", "458", "459", "460", "461", "462", "463", "464", "465", "466", "467", "468", "469", "470", "471", "472", "473", "474", "475", "476", "477", "478", "479", "480", "481", "482", "483", "484", "485", "486", "487", "488", "489", "490", "491", "492", "493", "494", "495", "496", "497", "498", "499", "500", "501", "502", "503", "504", "505", "506", "507", "508", "509", "510", "511", "512", "513", "514", "515", "516", "517", "518", "519", "520", "521", "522", "523", "524", "525", "526", "527", "528", "529", "530", "531", "532", "533", "534", "535", "536", "537", "538", "539", "540", "541", "542", "543", "544", "545", "546", "547", "548", "549", "550", "551", "552", "553", "554", "555", "556", "557", "558", "559", "560", "561", "562", "563", "564", "565", "566", "567", "568", "569", "570", "571", "572", "573", "574", "575", "576", "577", "578", "579", "580", "581", "582", "583", "584", "585", "586", "587", "588", "589", "590", "591", "592", "593", "594", "595", "596", "597", "598", "599", "600", "601", "602", "603", "604", "605", "606", "607", "608", "609", "610", "611", "612", "613", "614", "615", "616", "617", "618", "619", "620", "621", "622", "623", "624", "625", "626", "627", "628", "629", "630", "631", "632", "633", "634", "635", "636", "637", "638", "639", "640", "641", "642", "643", "644", "645", "646", "647", "648", "649", "650", "651", "652", "653", "654", "655", "656", "657", "658", "659", "660", "661", "662", "663", "664", "665", "666", "667", "668", "669", "670", "671", "672", "673", "674", "675", "676", "677", "678", "679", "680", "681", "682", "683", "684", "685", "686", "687", "688", "689", "690", "691", "692", "693", "694", "695", "696", "697", "698", "699", "700", "701", "702", "703", "704", "705", "706", "707", "708", "709", "710", "711", "712", "713", "714", "715", "716", "717", "718", "719", "720", "721", "722", "723", "724", "725", "726", "727", "728", "729", "730", "731", "732", "733", "734", "735", "736", "737", "738", "739", "740", "741", "742", "743", "744", "745", "746", "747", "748", "749", "750", "751", "752", "753", "754", "755", "756", "757", "758", "759", "760", "761", "762", "763", "764", "765", "766", "767", "768", "769", "770", "771", "772", "773", "774", "775", "776", "777", "778", "779", "780", "781", "782", "783", "784", "785", "786", "787", "788", "789", "790", "791", "792", "793", "794", "795", "796", "797", "798", "799", "800", "801", "802", "803", "804", "805", "806", "807", "808", "809", "810", "811", "812", "813", "814", "815", "816", "817", "818", "819", "820", "821", "822", "823", "824", "825", "826", "827", "828", "829", "830", "831", "832", "833", "834", "835", "836", "837", "838", "839", "840", "841", "842", "843", "844", "845", "846", "847", "848", "849", "850", "851", "852", "853", "854", "855", "856", "857", "858", "859", "860", "861", "862", "863", "864", "865", "866", "867", "868", "869", "870", "871", "872", "873", "874", "875", "876", "877", "878", "879", "880", "881", "882", "883", "884", "885", "886", "887", "888", "889", "890", "891", "892", "893", "894", "895", "896", "897", "898", "899", "900", "901", "902", "903", "904", "905", "906", "907", "908", "909", "910", "911", "912", "913", "914", "915", "916", "917", "918", "919", "920", "921", "922", "923", "924", "925", "926", "927", "928", "929", "930", "931", "932", "933", "934", "935", "936", "937", "938", "939", "940", "941", "942", "943", "944", "945", "946", "947", "948", "949", "950", "951", "952", "953", "954", "955", "956", "957", "958", "959", "960", "961", "962", "963", "964", "965", "966", "967", "968", "969", "970", "971", "972", "973", "974", "975", "976", "977", "978", "979", "980", "981", "982", "983", "984", "985", "986", "987", "988", "989", "990", "991", "992", "993", "994", "995", "996", "997", "998", "999", "1000"]
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 地域 の絞り込みの値が多すぎます（1,000 個まで）",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "メモ": {
+            "kind": "textSet",
+            "set": {
+              "values": [
+                "a"
+              ]
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 メモ（ntext）は値の一覧での絞り込みに使えません",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "メモ": {
+            "kind": "textSet",
+            "condition": {
+              "mode": "contains",
+              "value": "a"
+            }
+          }
+        }
+      },
+      "statement": {
+        "sql": "WITH ls AS (SELECT * FROM order_lines WHERE qty > @p1)\nSELECT * FROM (\nSELECT o.order_date AS 受注日, o.order_no AS 受注番号 FROM orders o JOIN ls ON ls.order_no = o.order_no\n WHERE o.order_date >= CAST(@p2 AS date) AND (CAST(@p2 AS date) IS NOT NULL) AND r IN (@p3, @p4) -- 説明\n) devbi_d\n WHERE LOWER([メモ]) LIKE LOWER(@p5) ESCAPE '!'\n ORDER BY [受注日] DESC, [受注日時] ASC, [受注番号] ASC, [行番号] ASC\n OFFSET 0 ROWS FETCH NEXT 10 ROWS ONLY\nOPTION (RECOMPILE)",
+        "values": [
+          0,
+          "2024-04-01",
+          "関東",
+          "近畿",
+          "%a%"
+        ]
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": []
+      },
+      "statement": {
+        "error": "api/x.sql: columnFilters はオブジェクトで送ってください",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "globalText": 1
+      },
+      "statement": {
+        "error": "api/x.sql: globalText: 文字で送ってください",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "sort": [
+          {
+            "columnKey": "金額",
+            "direction": "up"
+          }
+        ]
+      },
+      "statement": {
+        "error": "api/x.sql: 並べ替えの向き \"up\" は使えません（asc か desc）",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "sort": [
+          {
+            "columnKey": "金額"
+          }
+        ]
+      },
+      "statement": {
+        "error": "api/x.sql: 並べ替えの向き （なし） は使えません（asc か desc）",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "sort": [
+          {
+            "direction": "asc"
+          }
+        ]
+      },
+      "statement": {
+        "error": "api/x.sql: 並べ替えの列 （なし） は結果の列にありません（列: 受注日, 受注日時, 受注番号, 行番号, 顧客, 地域, 数量, 単価, 金額, 済, 時刻, メモ, 値, 2024, 10, x]y）",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "sort": {
+          "columnKey": "金額"
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: sort は配列で送ってください",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "sort": [
+          "金額"
+        ]
+      },
+      "statement": {
+        "error": "api/x.sql: sort の要素は { columnKey, direction } で送ってください",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "sort": [
+          {
+            "columnKey": "金額",
+            "direction": "asc"
+          },
+          {
+            "columnKey": "金額",
+            "direction": "asc"
+          },
+          {
+            "columnKey": "金額",
+            "direction": "asc"
+          },
+          {
+            "columnKey": "金額",
+            "direction": "asc"
+          },
+          {
+            "columnKey": "金額",
+            "direction": "asc"
+          },
+          {
+            "columnKey": "金額",
+            "direction": "asc"
+          },
+          {
+            "columnKey": "金額",
+            "direction": "asc"
+          },
+          {
+            "columnKey": "金額",
+            "direction": "asc"
+          },
+          {
+            "columnKey": "金額",
+            "direction": "asc"
+          },
+          {
+            "columnKey": "金額",
+            "direction": "asc"
+          },
+          {
+            "columnKey": "金額",
+            "direction": "asc"
+          },
+          {
+            "columnKey": "金額",
+            "direction": "asc"
+          },
+          {
+            "columnKey": "金額",
+            "direction": "asc"
+          },
+          {
+            "columnKey": "金額",
+            "direction": "asc"
+          },
+          {
+            "columnKey": "金額",
+            "direction": "asc"
+          },
+          {
+            "columnKey": "金額",
+            "direction": "asc"
+          },
+          {
+            "columnKey": "金額",
+            "direction": "asc"
+          }
+        ]
+      },
+      "statement": {
+        "error": "api/x.sql: sort が多すぎます",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "sort": [
+          {
+            "columnKey": "メモ",
+            "direction": "asc"
+          }
+        ]
+      },
+      "statement": {
+        "error": "api/x.sql: 列 メモ（ntext）は並べ替えに使えません",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "params": {
+          "from": "2024-04-01",
+          "min": 0
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: パラメーター :regions の値がありません。read_api('x', regions = ...) と書きます",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "body": {
+        "start": 0,
+        "end": 10,
+        "columnFilters": {
+          "地域": {
+            "kind": "textSet",
+            "set": {
+              "values": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "50", "51", "52", "53", "54", "55", "56", "57", "58", "59", "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "70", "71", "72", "73", "74", "75", "76", "77", "78", "79", "80", "81", "82", "83", "84", "85", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97", "98", "99", "100", "101", "102", "103", "104", "105", "106", "107", "108", "109", "110", "111", "112", "113", "114", "115", "116", "117", "118", "119", "120", "121", "122", "123", "124", "125", "126", "127", "128", "129", "130", "131", "132", "133", "134", "135", "136", "137", "138", "139", "140", "141", "142", "143", "144", "145", "146", "147", "148", "149", "150", "151", "152", "153", "154", "155", "156", "157", "158", "159", "160", "161", "162", "163", "164", "165", "166", "167", "168", "169", "170", "171", "172", "173", "174", "175", "176", "177", "178", "179", "180", "181", "182", "183", "184", "185", "186", "187", "188", "189", "190", "191", "192", "193", "194", "195", "196", "197", "198", "199", "200", "201", "202", "203", "204", "205", "206", "207", "208", "209", "210", "211", "212", "213", "214", "215", "216", "217", "218", "219", "220", "221", "222", "223", "224", "225", "226", "227", "228", "229", "230", "231", "232", "233", "234", "235", "236", "237", "238", "239", "240", "241", "242", "243", "244", "245", "246", "247", "248", "249", "250", "251", "252", "253", "254", "255", "256", "257", "258", "259", "260", "261", "262", "263", "264", "265", "266", "267", "268", "269", "270", "271", "272", "273", "274", "275", "276", "277", "278", "279", "280", "281", "282", "283", "284", "285", "286", "287", "288", "289", "290", "291", "292", "293", "294", "295", "296", "297", "298", "299", "300", "301", "302", "303", "304", "305", "306", "307", "308", "309", "310", "311", "312", "313", "314", "315", "316", "317", "318", "319", "320", "321", "322", "323", "324", "325", "326", "327", "328", "329", "330", "331", "332", "333", "334", "335", "336", "337", "338", "339", "340", "341", "342", "343", "344", "345", "346", "347", "348", "349", "350", "351", "352", "353", "354", "355", "356", "357", "358", "359", "360", "361", "362", "363", "364", "365", "366", "367", "368", "369", "370", "371", "372", "373", "374", "375", "376", "377", "378", "379", "380", "381", "382", "383", "384", "385", "386", "387", "388", "389", "390", "391", "392", "393", "394", "395", "396", "397", "398", "399", "400", "401", "402", "403", "404", "405", "406", "407", "408", "409", "410", "411", "412", "413", "414", "415", "416", "417", "418", "419", "420", "421", "422", "423", "424", "425", "426", "427", "428", "429", "430", "431", "432", "433", "434", "435", "436", "437", "438", "439", "440", "441", "442", "443", "444", "445", "446", "447", "448", "449", "450", "451", "452", "453", "454", "455", "456", "457", "458", "459", "460", "461", "462", "463", "464", "465", "466", "467", "468", "469", "470", "471", "472", "473", "474", "475", "476", "477", "478", "479", "480", "481", "482", "483", "484", "485", "486", "487", "488", "489", "490", "491", "492", "493", "494", "495", "496", "497", "498", "499", "500", "501", "502", "503", "504", "505", "506", "507", "508", "509", "510", "511", "512", "513", "514", "515", "516", "517", "518", "519", "520", "521", "522", "523", "524", "525", "526", "527", "528", "529", "530", "531", "532", "533", "534", "535", "536", "537", "538", "539", "540", "541", "542", "543", "544", "545", "546", "547", "548", "549", "550", "551", "552", "553", "554", "555", "556", "557", "558", "559", "560", "561", "562", "563", "564", "565", "566", "567", "568", "569", "570", "571", "572", "573", "574", "575", "576", "577", "578", "579", "580", "581", "582", "583", "584", "585", "586", "587", "588", "589", "590", "591", "592", "593", "594", "595", "596", "597", "598", "599", "600", "601", "602", "603", "604", "605", "606", "607", "608", "609", "610", "611", "612", "613", "614", "615", "616", "617", "618", "619", "620", "621", "622", "623", "624", "625", "626", "627", "628", "629", "630", "631", "632", "633", "634", "635", "636", "637", "638", "639", "640", "641", "642", "643", "644", "645", "646", "647", "648", "649", "650", "651", "652", "653", "654", "655", "656", "657", "658", "659", "660", "661", "662", "663", "664", "665", "666", "667", "668", "669", "670", "671", "672", "673", "674", "675", "676", "677", "678", "679", "680", "681", "682", "683", "684", "685", "686", "687", "688", "689", "690", "691", "692", "693", "694", "695", "696", "697", "698", "699", "700", "701", "702", "703", "704", "705", "706", "707", "708", "709", "710", "711", "712", "713", "714", "715", "716", "717", "718", "719", "720", "721", "722", "723", "724", "725", "726", "727", "728", "729", "730", "731", "732", "733", "734", "735", "736", "737", "738", "739", "740", "741", "742", "743", "744", "745", "746", "747", "748", "749", "750", "751", "752", "753", "754", "755", "756", "757", "758", "759", "760", "761", "762", "763", "764", "765", "766", "767", "768", "769", "770", "771", "772", "773", "774", "775", "776", "777", "778", "779", "780", "781", "782", "783", "784", "785", "786", "787", "788", "789", "790", "791", "792", "793", "794", "795", "796", "797", "798", "799", "800", "801", "802", "803", "804", "805", "806", "807", "808", "809", "810", "811", "812", "813", "814", "815", "816", "817", "818", "819", "820", "821", "822", "823", "824", "825", "826", "827", "828", "829", "830", "831", "832", "833", "834", "835", "836", "837", "838", "839", "840", "841", "842", "843", "844", "845", "846", "847", "848", "849", "850", "851", "852", "853", "854", "855", "856", "857", "858", "859", "860", "861", "862", "863", "864", "865", "866", "867", "868", "869", "870", "871", "872", "873", "874", "875", "876", "877", "878", "879", "880", "881", "882", "883", "884", "885", "886", "887", "888", "889", "890", "891", "892", "893", "894", "895", "896", "897", "898", "899", "900", "901", "902", "903", "904", "905", "906", "907", "908", "909", "910", "911", "912", "913", "914", "915", "916", "917", "918", "919", "920", "921", "922", "923", "924", "925", "926", "927", "928", "929", "930", "931", "932", "933", "934", "935", "936", "937", "938", "939", "940", "941", "942", "943", "944", "945", "946", "947", "948", "949", "950", "951", "952", "953", "954", "955", "956", "957", "958", "959", "960", "961", "962", "963", "964", "965", "966", "967", "968", "969", "970", "971", "972", "973", "974", "975", "976", "977", "978", "979", "980", "981", "982", "983", "984", "985", "986", "987", "988", "989", "990", "991", "992", "993", "994", "995", "996", "997", "998"]
+            }
+          }
+        },
+        "params": {
+          "from": "2024-04-01",
+          "regions": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "50", "51", "52", "53", "54", "55", "56", "57", "58", "59", "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "70", "71", "72", "73", "74", "75", "76", "77", "78", "79", "80", "81", "82", "83", "84", "85", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97", "98", "99", "100", "101", "102", "103", "104", "105", "106", "107", "108", "109", "110", "111", "112", "113", "114", "115", "116", "117", "118", "119", "120", "121", "122", "123", "124", "125", "126", "127", "128", "129", "130", "131", "132", "133", "134", "135", "136", "137", "138", "139", "140", "141", "142", "143", "144", "145", "146", "147", "148", "149", "150", "151", "152", "153", "154", "155", "156", "157", "158", "159", "160", "161", "162", "163", "164", "165", "166", "167", "168", "169", "170", "171", "172", "173", "174", "175", "176", "177", "178", "179", "180", "181", "182", "183", "184", "185", "186", "187", "188", "189", "190", "191", "192", "193", "194", "195", "196", "197", "198", "199", "200", "201", "202", "203", "204", "205", "206", "207", "208", "209", "210", "211", "212", "213", "214", "215", "216", "217", "218", "219", "220", "221", "222", "223", "224", "225", "226", "227", "228", "229", "230", "231", "232", "233", "234", "235", "236", "237", "238", "239", "240", "241", "242", "243", "244", "245", "246", "247", "248", "249", "250", "251", "252", "253", "254", "255", "256", "257", "258", "259", "260", "261", "262", "263", "264", "265", "266", "267", "268", "269", "270", "271", "272", "273", "274", "275", "276", "277", "278", "279", "280", "281", "282", "283", "284", "285", "286", "287", "288", "289", "290", "291", "292", "293", "294", "295", "296", "297", "298", "299", "300", "301", "302", "303", "304", "305", "306", "307", "308", "309", "310", "311", "312", "313", "314", "315", "316", "317", "318", "319", "320", "321", "322", "323", "324", "325", "326", "327", "328", "329", "330", "331", "332", "333", "334", "335", "336", "337", "338", "339", "340", "341", "342", "343", "344", "345", "346", "347", "348", "349", "350", "351", "352", "353", "354", "355", "356", "357", "358", "359", "360", "361", "362", "363", "364", "365", "366", "367", "368", "369", "370", "371", "372", "373", "374", "375", "376", "377", "378", "379", "380", "381", "382", "383", "384", "385", "386", "387", "388", "389", "390", "391", "392", "393", "394", "395", "396", "397", "398", "399", "400", "401", "402", "403", "404", "405", "406", "407", "408", "409", "410", "411", "412", "413", "414", "415", "416", "417", "418", "419", "420", "421", "422", "423", "424", "425", "426", "427", "428", "429", "430", "431", "432", "433", "434", "435", "436", "437", "438", "439", "440", "441", "442", "443", "444", "445", "446", "447", "448", "449", "450", "451", "452", "453", "454", "455", "456", "457", "458", "459", "460", "461", "462", "463", "464", "465", "466", "467", "468", "469", "470", "471", "472", "473", "474", "475", "476", "477", "478", "479", "480", "481", "482", "483", "484", "485", "486", "487", "488", "489", "490", "491", "492", "493", "494", "495", "496", "497", "498", "499", "500", "501", "502", "503", "504", "505", "506", "507", "508", "509", "510", "511", "512", "513", "514", "515", "516", "517", "518", "519", "520", "521", "522", "523", "524", "525", "526", "527", "528", "529", "530", "531", "532", "533", "534", "535", "536", "537", "538", "539", "540", "541", "542", "543", "544", "545", "546", "547", "548", "549", "550", "551", "552", "553", "554", "555", "556", "557", "558", "559", "560", "561", "562", "563", "564", "565", "566", "567", "568", "569", "570", "571", "572", "573", "574", "575", "576", "577", "578", "579", "580", "581", "582", "583", "584", "585", "586", "587", "588", "589", "590", "591", "592", "593", "594", "595", "596", "597", "598", "599", "600", "601", "602", "603", "604", "605", "606", "607", "608", "609", "610", "611", "612", "613", "614", "615", "616", "617", "618", "619", "620", "621", "622", "623", "624", "625", "626", "627", "628", "629", "630", "631", "632", "633", "634", "635", "636", "637", "638", "639", "640", "641", "642", "643", "644", "645", "646", "647", "648", "649", "650", "651", "652", "653", "654", "655", "656", "657", "658", "659", "660", "661", "662", "663", "664", "665", "666", "667", "668", "669", "670", "671", "672", "673", "674", "675", "676", "677", "678", "679", "680", "681", "682", "683", "684", "685", "686", "687", "688", "689", "690", "691", "692", "693", "694", "695", "696", "697", "698", "699", "700", "701", "702", "703", "704", "705", "706", "707", "708", "709", "710", "711", "712", "713", "714", "715", "716", "717", "718", "719", "720", "721", "722", "723", "724", "725", "726", "727", "728", "729", "730", "731", "732", "733", "734", "735", "736", "737", "738", "739", "740", "741", "742", "743", "744", "745", "746", "747", "748", "749", "750", "751", "752", "753", "754", "755", "756", "757", "758", "759", "760", "761", "762", "763", "764", "765", "766", "767", "768", "769", "770", "771", "772", "773", "774", "775", "776", "777", "778", "779", "780", "781", "782", "783", "784", "785", "786", "787", "788", "789", "790", "791", "792", "793", "794", "795", "796", "797", "798", "799", "800", "801", "802", "803", "804", "805", "806", "807", "808", "809", "810", "811", "812", "813", "814", "815", "816", "817", "818", "819", "820", "821", "822", "823", "824", "825", "826", "827", "828", "829", "830", "831", "832", "833", "834", "835", "836", "837", "838", "839", "840", "841", "842", "843", "844", "845", "846", "847", "848", "849", "850", "851", "852", "853", "854", "855", "856", "857", "858", "859", "860", "861", "862", "863", "864", "865", "866", "867", "868", "869", "870", "871", "872", "873", "874", "875", "876", "877", "878", "879", "880", "881", "882", "883", "884", "885", "886", "887", "888", "889", "890", "891", "892", "893", "894", "895", "896", "897", "898", "899", "900", "901", "902", "903", "904", "905", "906", "907", "908", "909", "910", "911", "912", "913", "914", "915", "916", "917", "918", "919", "920", "921", "922", "923", "924", "925", "926", "927", "928", "929", "930", "931", "932", "933", "934", "935", "936", "937", "938", "939", "940", "941", "942", "943", "944", "945", "946", "947", "948", "949", "950", "951", "952", "953", "954", "955", "956", "957", "958", "959", "960", "961", "962", "963", "964", "965", "966", "967", "968", "969", "970", "971", "972", "973", "974", "975", "976", "977", "978", "979", "980", "981", "982", "983", "984", "985", "986", "987", "988", "989", "990", "991", "992", "993", "994", "995", "996", "997", "998", "999"],
+          "min": 0
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 値が多すぎます（パラメーターと表の絞り込みを合わせて 2,000 個まで。値の一覧で選ぶ数を減らしてください）",
+        "status": 400
+      }
+    },
+    {
+      "what": "values",
+      "body": {
+        "column": "地域",
+        "search": " 関 ",
+        "limit": 10,
+        "columnFilters": {
+          "地域": {
+            "kind": "textSet",
+            "set": {
+              "values": [
+                "関東"
+              ]
+            }
+          },
+          "顧客": {
+            "kind": "textSet",
+            "condition": {
+              "mode": "contains",
+              "value": "a"
+            }
+          }
+        }
+      },
+      "statement": {
+        "sql": "WITH ls AS (SELECT * FROM order_lines WHERE qty > @p1)\nSELECT DISTINCT CASE WHEN ([地域] IS NULL OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE([地域], N' ', ''), NCHAR(12288), ''), NCHAR(9), ''), NCHAR(10), ''), NCHAR(13), '') = N'') THEN NULL ELSE [地域] END AS devbi_v FROM (\nSELECT o.order_date AS 受注日, o.order_no AS 受注番号 FROM orders o JOIN ls ON ls.order_no = o.order_no\n WHERE o.order_date >= CAST(@p2 AS date) AND (CAST(@p2 AS date) IS NOT NULL) AND r IN (@p3, @p4) -- 説明\n) devbi_d\n WHERE LOWER([顧客]) LIKE LOWER(@p5) ESCAPE '!'\n   AND LOWER([地域]) LIKE LOWER(@p6) ESCAPE '!'\n ORDER BY devbi_v ASC\n OFFSET 0 ROWS FETCH NEXT 11 ROWS ONLY\nOPTION (RECOMPILE)",
+        "values": [
+          0,
+          "2024-04-01",
+          "関東",
+          "近畿",
+          "%a%",
+          "%関%"
+        ]
+      }
+    },
+    {
+      "what": "values",
+      "body": {
+        "column": "受注日時"
+      },
+      "statement": {
+        "sql": "WITH ls AS (SELECT * FROM order_lines WHERE qty > @p1)\nSELECT DISTINCT CAST([受注日時] AS date) AS devbi_v FROM (\nSELECT o.order_date AS 受注日, o.order_no AS 受注番号 FROM orders o JOIN ls ON ls.order_no = o.order_no\n WHERE o.order_date >= CAST(@p2 AS date) AND (CAST(@p2 AS date) IS NOT NULL) AND r IN (@p3, @p4) -- 説明\n) devbi_d\n ORDER BY devbi_v ASC\n OFFSET 0 ROWS FETCH NEXT 1001 ROWS ONLY\nOPTION (RECOMPILE)",
+        "values": [
+          0,
+          "2024-04-01",
+          "関東",
+          "近畿"
+        ]
+      }
+    },
+    {
+      "what": "values",
+      "body": {
+        "column": "時刻",
+        "search": ""
+      },
+      "statement": {
+        "sql": "WITH ls AS (SELECT * FROM order_lines WHERE qty > @p1)\nSELECT DISTINCT CAST(SWITCHOFFSET([時刻], '+00:00') AS date) AS devbi_v FROM (\nSELECT o.order_date AS 受注日, o.order_no AS 受注番号 FROM orders o JOIN ls ON ls.order_no = o.order_no\n WHERE o.order_date >= CAST(@p2 AS date) AND (CAST(@p2 AS date) IS NOT NULL) AND r IN (@p3, @p4) -- 説明\n) devbi_d\n ORDER BY devbi_v ASC\n OFFSET 0 ROWS FETCH NEXT 1001 ROWS ONLY\nOPTION (RECOMPILE)",
+        "values": [
+          0,
+          "2024-04-01",
+          "関東",
+          "近畿"
+        ]
+      }
+    },
+    {
+      "what": "values",
+      "body": {
+        "column": "数量",
+        "search": null
+      },
+      "statement": {
+        "sql": "WITH ls AS (SELECT * FROM order_lines WHERE qty > @p1)\nSELECT DISTINCT [数量] AS devbi_v FROM (\nSELECT o.order_date AS 受注日, o.order_no AS 受注番号 FROM orders o JOIN ls ON ls.order_no = o.order_no\n WHERE o.order_date >= CAST(@p2 AS date) AND (CAST(@p2 AS date) IS NOT NULL) AND r IN (@p3, @p4) -- 説明\n) devbi_d\n ORDER BY devbi_v ASC\n OFFSET 0 ROWS FETCH NEXT 1001 ROWS ONLY\nOPTION (RECOMPILE)",
+        "values": [
+          0,
+          "2024-04-01",
+          "関東",
+          "近畿"
+        ]
+      }
+    },
+    {
+      "what": "values",
+      "body": {
+        "column": "済"
+      },
+      "statement": {
+        "sql": "WITH ls AS (SELECT * FROM order_lines WHERE qty > @p1)\nSELECT DISTINCT [済] AS devbi_v FROM (\nSELECT o.order_date AS 受注日, o.order_no AS 受注番号 FROM orders o JOIN ls ON ls.order_no = o.order_no\n WHERE o.order_date >= CAST(@p2 AS date) AND (CAST(@p2 AS date) IS NOT NULL) AND r IN (@p3, @p4) -- 説明\n) devbi_d\n ORDER BY devbi_v ASC\n OFFSET 0 ROWS FETCH NEXT 1001 ROWS ONLY\nOPTION (RECOMPILE)",
+        "values": [
+          0,
+          "2024-04-01",
+          "関東",
+          "近畿"
+        ]
+      }
+    },
+    {
+      "what": "values",
+      "body": {
+        "column": "値"
+      },
+      "statement": {
+        "sql": "WITH ls AS (SELECT * FROM order_lines WHERE qty > @p1)\nSELECT DISTINCT CASE WHEN ([値] IS NULL OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE([値], N' ', ''), NCHAR(12288), ''), NCHAR(9), ''), NCHAR(10), ''), NCHAR(13), '') = N'') THEN NULL ELSE [値] END AS devbi_v FROM (\nSELECT o.order_date AS 受注日, o.order_no AS 受注番号 FROM orders o JOIN ls ON ls.order_no = o.order_no\n WHERE o.order_date >= CAST(@p2 AS date) AND (CAST(@p2 AS date) IS NOT NULL) AND r IN (@p3, @p4) -- 説明\n) devbi_d\n ORDER BY devbi_v ASC\n OFFSET 0 ROWS FETCH NEXT 1001 ROWS ONLY\nOPTION (RECOMPILE)",
+        "values": [
+          0,
+          "2024-04-01",
+          "関東",
+          "近畿"
+        ]
+      }
+    },
+    {
+      "what": "values",
+      "body": {
+        "column": "受注日"
+      },
+      "statement": {
+        "sql": "WITH ls AS (SELECT * FROM order_lines WHERE qty > @p1)\nSELECT DISTINCT [受注日] AS devbi_v FROM (\nSELECT o.order_date AS 受注日, o.order_no AS 受注番号 FROM orders o JOIN ls ON ls.order_no = o.order_no\n WHERE o.order_date >= CAST(@p2 AS date) AND (CAST(@p2 AS date) IS NOT NULL) AND r IN (@p3, @p4) -- 説明\n) devbi_d\n ORDER BY devbi_v ASC\n OFFSET 0 ROWS FETCH NEXT 1001 ROWS ONLY\nOPTION (RECOMPILE)",
+        "values": [
+          0,
+          "2024-04-01",
+          "関東",
+          "近畿"
+        ]
+      }
+    },
+    {
+      "what": "values",
+      "body": {
+        "column": "メモ"
+      },
+      "statement": {
+        "error": "api/x.sql: 列 メモ（ntext）は値の一覧に使えません",
+        "status": 400
+      }
+    },
+    {
+      "what": "values",
+      "body": {},
+      "statement": {
+        "error": "api/x.sql: column （なし） は結果の列にありません（列: 受注日, 受注日時, 受注番号, 行番号, 顧客, 地域, 数量, 単価, 金額, 済, 時刻, メモ, 値, 2024, 10, x]y）",
+        "status": 400
+      }
+    },
+    {
+      "what": "values",
+      "body": {
+        "column": 1
+      },
+      "statement": {
+        "error": "api/x.sql: column 1 は結果の列にありません（列: 受注日, 受注日時, 受注番号, 行番号, 顧客, 地域, 数量, 単価, 金額, 済, 時刻, メモ, 値, 2024, 10, x]y）",
+        "status": 400
+      }
+    },
+    {
+      "what": "values",
+      "body": {
+        "column": "数量",
+        "search": "1"
+      },
+      "statement": {
+        "error": "api/x.sql: search で探せるのは文字の列だけです（数量）",
+        "status": 400
+      }
+    },
+    {
+      "what": "values",
+      "body": {
+        "column": "地域",
+        "search": 1
+      },
+      "statement": {
+        "error": "api/x.sql: search: 文字で送ってください",
+        "status": 400
+      }
+    },
+    {
+      "what": "aggregate",
+      "body": {
+        "aggs": {
+          "金額": [
+            "sum",
+            "avg",
+            "min",
+            "max",
+            "count",
+            "sum"
+          ],
+          "数量": [
+            "sum",
+            "avg"
+          ],
+          "受注日": [
+            "min",
+            "max"
+          ],
+          "地域": [
+            "count",
+            "min"
+          ],
+          "値": [
+            "sum"
+          ]
+        },
+        "columnFilters": {
+          "地域": {
+            "kind": "textSet",
+            "set": {
+              "values": [
+                "関東"
+              ]
+            }
+          }
+        }
+      },
+      "statement": {
+        "sql": "WITH ls AS (SELECT * FROM order_lines WHERE qty > @p1)\nSELECT SUM([金額]) AS devbi_a0, AVG(CAST([金額] AS float)) AS devbi_a1, MIN([金額]) AS devbi_a2, MAX([金額]) AS devbi_a3, COUNT(*) AS devbi_a4, SUM(CAST([数量] AS bigint)) AS devbi_a5, AVG(CAST([数量] AS float)) AS devbi_a6, MIN([受注日]) AS devbi_a7, MAX([受注日]) AS devbi_a8, COUNT(*) AS devbi_a9, MIN([地域]) AS devbi_a10, SUM([値]) AS devbi_a11 FROM (\nSELECT o.order_date AS 受注日, o.order_no AS 受注番号 FROM orders o JOIN ls ON ls.order_no = o.order_no\n WHERE o.order_date >= CAST(@p2 AS date) AND (CAST(@p2 AS date) IS NOT NULL) AND r IN (@p3, @p4) -- 説明\n) devbi_d\n WHERE ([地域] IN (@p5))\nOPTION (RECOMPILE)",
+        "values": [
+          0,
+          "2024-04-01",
+          "関東",
+          "近畿",
+          "関東"
+        ]
+      }
+    },
+    {
+      "what": "aggregate",
+      "body": {
+        "aggs": {}
+      },
+      "statement": {
+        "sql": "",
+        "values": []
+      }
+    },
+    {
+      "what": "count",
+      "body": {
+        "columnFilters": {
+          "数量": {
+            "kind": "numberSet",
+            "condition": {
+              "mode": "comparison",
+              "operator": "<",
+              "value": 100000000000000000000
+            }
+          },
+          "単価": {
+            "kind": "numberSet",
+            "condition": {
+              "mode": "range",
+              "min": "-9223372036854775808",
+              "max": -9223372036854776000
+            }
+          }
+        }
+      },
+      "statement": {
+        "sql": "WITH ls AS (SELECT * FROM order_lines WHERE qty > @p1)\nSELECT COUNT(*) AS devbi_n FROM (\nSELECT o.order_date AS 受注日, o.order_no AS 受注番号 FROM orders o JOIN ls ON ls.order_no = o.order_no\n WHERE o.order_date >= CAST(@p2 AS date) AND (CAST(@p2 AS date) IS NOT NULL) AND r IN (@p3, @p4) -- 説明\n) devbi_d\n WHERE [数量] < @p5\n   AND ([単価] >= CAST(@p6 AS real) AND [単価] <= CAST(@p7 AS real))\nOPTION (RECOMPILE)",
+        "values": [
+          0,
+          "2024-04-01",
+          "関東",
+          "近畿",
+          100000000000000000000,
+          "-9223372036854775808",
+          -9223372036854776000
+        ]
+      }
+    },
+    {
+      "what": "count",
+      "body": {
+        "columnFilters": {
+          "数量": {
+            "kind": "numberSet",
+            "condition": {
+              "mode": "comparison",
+              "operator": "<",
+              "value": "1e999"
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 数量 の条件: \"1e999\" は数ではありません",
+        "status": 400
+      }
+    },
+    {
+      "what": "count",
+      "body": {
+        "columnFilters": {
+          "数量": {
+            "kind": "numberSet",
+            "condition": {
+              "mode": "comparison",
+              "operator": "<",
+              "value": "-1E+999"
+            }
+          }
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 数量 の条件: \"-1E+999\" は数ではありません",
+        "status": 400
+      }
+    },
+    {
+      "what": "aggregate",
+      "body": {
+        "aggs": {
+          "地域": [
+            "sum"
+          ]
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 地域 は数ではないので sum できません",
+        "status": 400
+      }
+    },
+    {
+      "what": "aggregate",
+      "body": {
+        "aggs": {
+          "済": [
+            "min"
+          ]
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 済 は真偽なので min できません",
+        "status": 400
+      }
+    },
+    {
+      "what": "aggregate",
+      "body": {
+        "aggs": {
+          "メモ": [
+            "max"
+          ]
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 列 メモ（ntext）はmaxに使えません",
+        "status": 400
+      }
+    },
+    {
+      "what": "aggregate",
+      "body": {
+        "aggs": {
+          "金額": [
+            "median"
+          ]
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 集計 \"median\" は使えません（sum・avg・min・max・count）",
+        "status": 400
+      }
+    },
+    {
+      "what": "aggregate",
+      "body": {
+        "aggs": {
+          "金額": [
+            1
+          ]
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 集計 1 は使えません（sum・avg・min・max・count）",
+        "status": 400
+      }
+    },
+    {
+      "what": "aggregate",
+      "body": {
+        "aggs": {
+          "金額": "sum"
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: aggs の 金額 は [\"sum\", …] の配列で送ってください",
+        "status": 400
+      }
+    },
+    {
+      "what": "aggregate",
+      "body": {
+        "aggs": [
+          "金額"
+        ]
+      },
+      "statement": {
+        "error": "api/x.sql: aggs は { \"列\": [\"sum\", …] } の形で送ってください",
+        "status": 400
+      }
+    },
+    {
+      "what": "aggregate",
+      "body": {},
+      "statement": {
+        "error": "api/x.sql: aggs は { \"列\": [\"sum\", …] } の形で送ってください",
+        "status": 400
+      }
+    },
+    {
+      "what": "aggregate",
+      "body": {
+        "aggs": {
+          "nope": [
+            "sum"
+          ]
+        }
+      },
+      "statement": {
+        "error": "api/x.sql: 集計の列 \"nope\" は結果の列にありません（列: 受注日, 受注日時, 受注番号, 行番号, 顧客, 地域, 数量, 単価, 金額, 済, 時刻, メモ, 値, 2024, 10, x]y）",
+        "status": 400
+      }
+    },
+    {
+      "what": "query",
+      "body": {
+        "columnFilters": {
+          "地域": {
+            "kind": "textSet",
+            "set": {
+              "values": [
+                "近畿",
+                ""
+              ]
+            }
+          }
+        },
+        "sort": [
+          {
+            "columnKey": "金額",
+            "direction": "desc"
+          }
+        ]
+      },
+      "statement": {
+        "sql": "WITH ls AS (SELECT * FROM order_lines WHERE qty > @p1)\nSELECT * FROM (\nSELECT o.order_date AS 受注日, o.order_no AS 受注番号 FROM orders o JOIN ls ON ls.order_no = o.order_no\n WHERE o.order_date >= CAST(@p2 AS date) AND (CAST(@p2 AS date) IS NOT NULL) AND r IN (@p3, @p4) -- 説明\n) devbi_d\n WHERE ([地域] IN (@p5) OR ([地域] IS NULL OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE([地域], N' ', ''), NCHAR(12288), ''), NCHAR(9), ''), NCHAR(10), ''), NCHAR(13), '') = N''))\n ORDER BY CASE WHEN [金額] IS NULL THEN 1 ELSE 0 END, [金額] DESC, [受注日] DESC, [受注日時] ASC, [受注番号] ASC, [行番号] ASC\nOPTION (RECOMPILE)",
+        "values": [
+          0,
+          "2024-04-01",
+          "関東",
+          "近畿",
+          "近畿"
+        ]
+      }
+    },
+    {
+      "what": "query",
+      "body": {
+        "globalText": "a"
+      },
+      "statement": {
+        "sql": "WITH ls AS (SELECT * FROM order_lines WHERE qty > @p1)\nSELECT * FROM (\nSELECT o.order_date AS 受注日, o.order_no AS 受注番号 FROM orders o JOIN ls ON ls.order_no = o.order_no\n WHERE o.order_date >= CAST(@p2 AS date) AND (CAST(@p2 AS date) IS NOT NULL) AND r IN (@p3, @p4) -- 説明\n) devbi_d\n WHERE (LOWER([受注番号]) LIKE LOWER(@p5) ESCAPE '!' OR LOWER([顧客]) LIKE LOWER(@p6) ESCAPE '!' OR LOWER([地域]) LIKE LOWER(@p7) ESCAPE '!' OR LOWER([メモ]) LIKE LOWER(@p8) ESCAPE '!' OR LOWER([値]) LIKE LOWER(@p9) ESCAPE '!' OR LOWER([2024]) LIKE LOWER(@p10) ESCAPE '!' OR LOWER([x]]y]) LIKE LOWER(@p11) ESCAPE '!')\n ORDER BY [受注日] DESC, [受注日時] ASC, [受注番号] ASC, [行番号] ASC\nOPTION (RECOMPILE)",
+        "values": [0, "2024-04-01", "関東", "近畿", "%a%", "%a%", "%a%", "%a%", "%a%", "%a%", "%a%"]
+      }
+    },
+    {
+      "what": "rows",
+      "text": "-- key: id\nSELECT TOP 10 id, x FROM t ORDER BY x DESC, 1",
+      "columns": [
+        {
+          "name": "ID",
+          "type": "int",
+          "dbType": "int"
+        },
+        {
+          "name": "x",
+          "type": "float",
+          "dbType": "float"
+        }
+      ],
+      "body": {
+        "start": 0,
+        "end": 5,
+        "sort": [
+          {
+            "columnKey": "x",
+            "direction": "asc"
+          }
+        ]
+      },
+      "statement": {
+        "sql": "SELECT * FROM (\nSELECT TOP 10 id, x FROM t ORDER BY x DESC, 1\n) devbi_d\n ORDER BY CASE WHEN [x] IS NULL THEN 1 ELSE 0 END, [x] ASC, [ID] ASC\n OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY",
+        "values": []
+      }
+    },
+    {
+      "what": "rows",
+      "text": "-- key: id\nSELECT id, x FROM t ORDER BY CASE WHEN x > 0 THEN 0 END, id",
+      "columns": [
+        {
+          "name": "id",
+          "type": "int",
+          "dbType": "int"
+        },
+        {
+          "name": "x",
+          "type": "float",
+          "dbType": "float"
+        }
+      ],
+      "body": {
+        "start": 0,
+        "end": 5
+      },
+      "statement": {
+        "sql": "SELECT * FROM (\nSELECT id, x FROM t\n) devbi_d\n ORDER BY [id] ASC\n OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY",
+        "values": []
+      }
+    },
+    {
+      "what": "rows",
+      "text": "-- key: id\nSELECT id, x FROM t ORDER BY 3",
+      "columns": [
+        {
+          "name": "id",
+          "type": "int",
+          "dbType": "int"
+        },
+        {
+          "name": "x",
+          "type": "float",
+          "dbType": "float"
+        }
+      ],
+      "body": {
+        "start": 0,
+        "end": 5
+      },
+      "statement": {
+        "sql": "SELECT * FROM (\nSELECT id, x FROM t\n) devbi_d\n ORDER BY [id] ASC\n OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY",
+        "values": []
+      }
+    },
+    {
+      "what": "rows",
+      "text": "-- key: ID\nSELECT id, Id2 FROM t ORDER BY ID2",
+      "columns": [
+        {
+          "name": "id",
+          "type": "int",
+          "dbType": "int"
+        },
+        {
+          "name": "Id2",
+          "type": "int",
+          "dbType": "int"
+        }
+      ],
+      "body": {
+        "start": 0,
+        "end": 5
+      },
+      "statement": {
+        "sql": "SELECT * FROM (\nSELECT id, Id2 FROM t\n) devbi_d\n ORDER BY [Id2] ASC, [id] ASC\n OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY",
+        "values": []
+      }
+    },
+    {
+      "what": "rows",
+      "text": "-- key: nope\nSELECT id FROM t",
+      "columns": [
+        {
+          "name": "id",
+          "type": "int",
+          "dbType": "int"
+        }
+      ],
+      "body": {
+        "start": 0,
+        "end": 5
+      },
+      "statement": {
+        "error": "api/x.sql: -- key: の列 \"nope\" は結果の列にありません（列: id）",
+        "status": 400
+      }
+    },
+    {
+      "what": "rows",
+      "text": "-- key: id\nSELECT id, r FROM t WHERE r = :user.region AND o = :user.id",
+      "columns": [
+        {
+          "name": "id",
+          "type": "int",
+          "dbType": "int"
+        },
+        {
+          "name": "r",
+          "type": "string",
+          "dbType": "nvarchar(10)"
+        }
+      ],
+      "body": {
+        "start": 0,
+        "end": 5,
+        "params": {},
+        "columnFilters": {
+          "r": {
+            "kind": "textSet",
+            "set": {
+              "values": [
+                "関東"
+              ]
+            }
+          }
+        }
+      },
+      "user": {
+        "id": "CORP\\yamada",
+        "attrs": {
+          "region": "関東"
+        }
+      },
+      "statement": {
+        "sql": "SELECT * FROM (\nSELECT id, r FROM t WHERE r = @p1 AND o = @p2\n) devbi_d\n WHERE ([r] IN (@p3))\n ORDER BY [id] ASC\n OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY",
+        "values": [
+          "関東",
+          "CORP\\yamada",
+          "関東"
+        ]
+      }
+    }
+  ],
   "binds": [
     {
       "text": "SELECT * FROM t WHERE d >= :from AND d < :to AND x = :FROM",
