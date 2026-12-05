@@ -1,6 +1,6 @@
 // SQL Server, through the mssql package (tedious). The connection options come from ashiato's adapter
 // (src/adapters/mssql.ts, MIT, same author).
-import { base64, checkColumnNames, loadDriver, timeoutMessage, typeOfValues, utcText, wholeNumber, type ColumnType, type Connection, type DescribedColumn, type ResultColumn } from "./result.js";
+import { base64, checkColumnNames, loadDriver, QueryAborted, timeoutMessage, typeOfValues, utcText, wholeNumber, type ColumnType, type Connection, type DescribedColumn, type ResultColumn } from "./result.js";
 
 type Mssql = typeof import("mssql");
 
@@ -92,6 +92,7 @@ export async function connectMssql(url: URL): Promise<Connection> {
   return {
     dialect: "mssql",
     async query(sql, values, options = {}) {
+      if (options.signal?.aborted) throw new QueryAborted();
       // SQL Server has no read-only transaction: the statement was checked to be a SELECT, the user should be
       // granted SELECT only, and it runs in a transaction that is always rolled back.
       const tx = new mssql.Transaction(pool);
@@ -106,6 +107,7 @@ export async function connectMssql(url: URL): Promise<Connection> {
       let sets = 0;
       let full = false;
       let timedOut = false;
+      let aborted = false;
       let error: Error | undefined;
       const rows: unknown[][] = [];
       req.on("recordset", (cols: { name: string; type: unknown }[]) => {
@@ -124,7 +126,7 @@ export async function connectMssql(url: URL): Promise<Connection> {
         }
       });
       req.on("error", (e: Error) => {
-        if (!full && !timedOut) error ??= e;
+        if (!full && !timedOut && !aborted) error ??= e;
       });
       const timer = options.timeoutMs
         ? setTimeout(() => {
@@ -132,16 +134,27 @@ export async function connectMssql(url: URL): Promise<Connection> {
             req.cancel();
           }, options.timeoutMs)
         : undefined;
+      // The request went away: the server stops the statement (an attention on the same connection).
+      const abort = () => {
+        aborted = true;
+        req.cancel();
+      };
+      options.signal?.addEventListener("abort", abort, { once: true });
       try {
+        // stopped while it waited for the connection: not sent
+        if (options.signal?.aborted) aborted = true;
         // in stream mode the promise settles after the "done" event, errors having gone to "error"
-        await req.query(sql).catch((e: Error) => {
-          if (!full && !timedOut) error ??= e;
-        });
+        else
+          await req.query(sql).catch((e: Error) => {
+            if (!full && !timedOut && !aborted) error ??= e;
+          });
       } finally {
         if (timer) clearTimeout(timer);
+        options.signal?.removeEventListener("abort", abort);
         // fails when the server already ended the transaction (a severe error): nothing is left to undo
         await tx.rollback().catch(() => undefined);
       }
+      if (aborted && !full) throw new QueryAborted();
       if (timedOut && !full) throw new Error(timeoutMessage(options.timeoutMs!));
       if (error) throw error;
       checkColumnNames(names);

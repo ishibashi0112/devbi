@@ -1,6 +1,6 @@
 // MySQL and MariaDB, through mysql2. Read-only statements and sql_select_limit come from ashiato's adapter
 // (src/adapters/mysql.ts, MIT, same author).
-import { DATE, TIMESTAMP, base64, checkColumnNames, decimalNumber, loadDriver, timeoutMessage, wholeNumber, type ColumnType, type Connection, type DescribedColumn, type ResultColumn } from "./result.js";
+import { DATE, QueryAborted, TIMESTAMP, base64, checkColumnNames, decimalNumber, loadDriver, timeoutMessage, wholeNumber, type ColumnType, type Connection, type DescribedColumn, type ResultColumn } from "./result.js";
 
 type Mysql = typeof import("mysql2/promise");
 type PoolConnection = import("mysql2/promise").PoolConnection;
@@ -93,6 +93,15 @@ export async function connectMysql(url: URL): Promise<Connection> {
   });
   // Without a listener, a connection the server closes would crash the process.
   pool.on("connection", (c) => (c as unknown as { on(e: string, f: () => void): void }).on("error", () => undefined));
+  /** Stop the statement a connection is running (KILL QUERY), from a connection of its own: the pool's may all be busy. */
+  const kill = async (threadId: number) => {
+    const other = await mysql.createConnection({ uri: uri.href, charset: "utf8mb4", connectTimeout: 10_000 });
+    try {
+      await other.query(`KILL QUERY ${Math.floor(threadId)}`);
+    } finally {
+      await other.end().catch(() => other.destroy());
+    }
+  };
 
   const take = async (): Promise<PoolConnection> => {
     const conn = await pool.getConnection();
@@ -147,9 +156,22 @@ export async function connectMysql(url: URL): Promise<Connection> {
   return {
     dialect: "mysql",
     async query(sql, params, options = {}) {
+      if (options.signal?.aborted) throw new QueryAborted();
       const conn = await take();
       let reusable = true;
+      // The request went away: the server stops the statement, and the connection is not used again (a KILL that
+      // comes late must not stop the next statement on it).
+      let aborted = false;
+      const threadId = (conn as unknown as { threadId?: number; connection?: { threadId?: number } }).threadId ?? (conn as unknown as { connection?: { threadId?: number } }).connection?.threadId;
+      const abort = () => {
+        aborted = true;
+        reusable = false;
+        if (threadId !== undefined) kill(threadId).catch(() => undefined);
+      };
+      options.signal?.addEventListener("abort", abort, { once: true });
       try {
+        // stopped while it waited for the connection
+        if (options.signal?.aborted) throw new QueryAborted();
         // Every statement read-only (the server refuses writes and DDL alike), at most maxRows rows sent, and the
         // time limit. The connection is reset before it returns to the pool.
         await conn.query("SET SESSION TRANSACTION READ ONLY");
@@ -160,8 +182,10 @@ export async function connectMysql(url: URL): Promise<Connection> {
         if (settings.length) await conn.query(`SET SESSION ${settings.join(", ")}`);
         let result;
         try {
+          if (aborted) throw new QueryAborted();
           result = await readRows(conn, sql, params, options.maxRows);
         } catch (e) {
+          if (aborted) throw new QueryAborted();
           const code = (e as { code?: string; errno?: number }).code;
           // ER_QUERY_TIMEOUT (MySQL), ER_STATEMENT_TIMEOUT (MariaDB)
           if (options.timeoutMs && (code === "ER_QUERY_TIMEOUT" || code === "ER_STATEMENT_TIMEOUT" || (e as { errno?: number }).errno === 3024 || (e as { errno?: number }).errno === 1969)) {
@@ -169,13 +193,19 @@ export async function connectMysql(url: URL): Promise<Connection> {
           }
           throw e;
         }
+        if (aborted) throw new QueryAborted();
         const { rows, fields, over } = result;
         if (over) reusable = false;
         if (!fields) throw new Error("結果の表がありません（SELECT か WITH で始まる文だけ使えます）");
         checkColumnNames(fields.map((f) => f.name));
         const columns = fields.map((f): ResultColumn => ({ name: f.name, type: typeOf(f) }));
         return { columns, rows: rows.map((r) => r.map((v, i) => valueOf(v, columns[i]!.type, fields[i]!))) };
+      } catch (e) {
+        // (a KILL QUERY that came during the settings)
+        if (aborted) throw new QueryAborted();
+        throw e;
       } finally {
+        options.signal?.removeEventListener("abort", abort);
         try {
           if (!reusable) throw new Error("closed mid-result");
           // back to the server's settings: the transaction mode, the limits, user variables, GET_LOCK() locks

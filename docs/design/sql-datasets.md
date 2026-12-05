@@ -466,12 +466,12 @@ SELECT * FROM (
 - データセットの先頭の `WITH` は外へ出し、本体は派生表にする。SQL Server は派生表の中に `WITH` を書けないため。どの DB でもこの形にそろえる（DB ごとに形を変えると、テストの組み合わせが増えるので）。派生表の形なので、`WITH` のない MySQL 5.7 でも、データセット自身が `WITH` を使わなければ動く。
 - 派生表の名前は `devbi_d`（Oracle は引用符のない名前を英字で始めないといけないので、`__` で始めない）。本体と閉じ括弧のあいだには改行を入れる（本体が `--` のコメントで終わっていても閉じ括弧が消えないように。今の `limited()` と同じ）。
 - 本体の最後の `ORDER BY`:
-  - SQL Server で、本体に `TOP` も `OFFSET` もないときだけ外す（SQL Server は、そのどちらもない `ORDER BY` を派生表の中に書けないため）。ほかの DB と、`TOP` / `OFFSET` のある SQL Server では外さない（`TOP 10 … ORDER BY` から外すと、どの 10 行が残るかが変わってしまう）。`LIMIT` と `FETCH` も外さない。
+  - 本体に `TOP`・`LIMIT`・`OFFSET`・`FETCH` がなければ、どの DB でも外す（派生表の中の並びは外の並びを決めず、SQL Server はそもそも書けない。DB ごとに形を変えない）。あれば外さない（`TOP 10 … ORDER BY` から外すと、どの 10 行が残るかが変わってしまう）。
   - 表で並べ替えていないときの外の並びには、その `ORDER BY` が結果の列の名前か列の番号だけで書いてあれば、それを使う。`o.order_date` や式で書いてあると外からは見えないので、`-- key:` の並びにし、`devbi-check` が「結果の列の名前で書くと、サーバーで絞る表でも同じ並びになります」と知らせる。
 - SQL Server の最後の `OPTION (…)` は外の SQL の最後へ移す。`FOR XML` / `FOR JSON` のデータセットは包めないので、サーバーで絞る表ではエラー。
 - SQL Server は、派生表の列に名前のない列（`COUNT(*)`）と同じ名前の列を許さない。サーバーで絞る表のデータセットは、すべての列に `AS` で名前を付ける（`devbi-check` が確かめる）。
 - 先頭の `WITH`、最後の `ORDER BY`・`TOP`・`OFFSET`・`LIMIT`・`FETCH`・`OPTION` の場所は、今の `sqltext.ts`（引用符とコメントを読み分ける部分）で、括弧の外のものを探す。DevBI が SQL の文法を全部読むのではなく、この場所だけを探す。
-- ページ: PostgreSQL・SQLite は `LIMIT ? OFFSET ?`、SQL Server（2012 以上）と Oracle（12c 以上）は `OFFSET ? ROWS FETCH NEXT ? ROWS ONLY`。MySQL は、mysql2 がプリペアドステートメントの数を DOUBLE で送り、MySQL 8.0.22 以降が `LIMIT ?` の DOUBLE を断るので、サーバーが整数と確かめた値を SQL に書き込む（ブラウザの値をそのまま書かない。サーバーが作る整数だけ）。Oracle 11g（Thick モード）ではサーバーで絞る表は使えない（ブラウザで持つ表は使える）。
+- ページ: PostgreSQL・MySQL・SQLite は `LIMIT n OFFSET m`、SQL Server（2012 以上）と Oracle（12c 以上）は `OFFSET m ROWS FETCH NEXT n ROWS ONLY`。数は、サーバーが整数と確かめた値を SQL に書き込む（MySQL は、mysql2 がプリペアドステートメントの数を DOUBLE で送り、MySQL 8.0.22 以降が `LIMIT ?` の DOUBLE を断るため。ほかの DB もそろえる）。SQL Server と Oracle は 0 行を取れないので、件数だけの要求（`end = start`）は 1 行読んで捨てる。Oracle 11g（Thick モード）ではサーバーで絞る表は使えない（ブラウザで持つ表は使える）。
 - MySQL は、今の `sql_select_limit`（行の上限）より SQL に書いた `LIMIT` が勝つ。ページの `LIMIT` は 1,000 以下なので、上限を超えることはない。
 - 読み取り専用の確かめ（SELECT か WITH で始まる 1 文だけ）は、いまと同じくデータセットのファイルに対して行う。包む部分は DevBI が作る文で、ブラウザから来たもの（列の名前と値など）は [8.5](#85-表の絞り込みから-where-へ) の形でしか入らない。
 
@@ -512,8 +512,8 @@ grid が送る `ColumnFilterValue`（`kind` で分かれる）を、DB ごとの
 - `api/query`・`rows`・`values`・`aggregate` は、どれも行レベル制御と同じ入口（ログインの確かめ 401、`-- roles:` の 403、`:user.*` の値）を通る。件数・候補・合計も、`:user.*` で絞ったあとの SQL を包んで出すので、見えない行は数にも候補にも出ない。`-- roles:` に入らない人には `api/schema` にもデータセットが出ない（行レベル制御の設計）。
   - 入口は `run(name, params, { user, wrap })`。今の `run(name, params)` の 3 つめの引数に、行レベル制御が `user` を、この設計が包み方（絞り込み・範囲・集計）の `wrap` を並べる（2 つの設計で合意済み）。後から入る PR が合わせる。
 - 人ごとに中身が変わる答えは `Cache-Control: no-store`。
-- サーバーで絞る表は、スクロールと絞り込みのたびに SQL を投げる。1 人でも DB を詰まらせられるので、3 の PR で次を入れる（どれも要る）。
-  - 止めた要求を DB でも止める。今の `run` は止める合図を受け取らず、ブラウザが要求を止めても DB の SQL は最後まで走る。リクエストが切れたら（Node の `req` の `close`、`fetch` の `request.signal`）、SQL Server は `cancel()`、Oracle は `break()`、MySQL は `KILL QUERY`、PostgreSQL は `pg_cancel_backend` で止める。
+- サーバーで絞る表は、スクロールと絞り込みのたびに SQL を投げる。1 人でも DB を詰まらせられるので、3 の PR で次を入れる（どれも要る。2026-12-05 にサーバーの側を入れた。[14 章](#14-決めたこと)の 2026-12-05）。
+  - 止めた要求を DB でも止める。今の `run` は止める合図を受け取らず、ブラウザが要求を止めても DB の SQL は最後まで走る。リクエストが切れたら（Node の `res` の `close` で、答えを送り終わる前のもの。`fetch` の `request.signal`）、SQL Server は `cancel()`、Oracle は `break()`、MySQL は `KILL QUERY`、PostgreSQL は `pg_cancel_backend` で止める。
   - 接続のプール（今はどの DB も 4 本で全員が分け合う）の空きを待つ時間の上限。今の時間の上限（`--timeout`）は接続を取ったあとから数えるので、待つ時間は入らない。
   - 1 人（行レベル制御でログインした人。なければ接続元）とデータセットごとの同時に走る数の上限。
   - 1 回に読む範囲の上限（`end - start` は 1,000 まで）。
@@ -550,7 +550,7 @@ grid が送る `ColumnFilterValue`（`kind` で分かれる）を、DB ごとの
 
 1. **データセットのパラメーター（サーバー）**: `-- param:` と `-- key:` の読み込み（説明文から外す）、型の検査と渡し方（PostgreSQL の型付きのパラメーター）、複数の値の展開と数の上限、`api/schema` の `parameters`・`key`、`user` の名前を弾く、C# の見本も同じに。5 つの DB でテスト。行レベル制御の PR と同じ `run` と `parameters()` を触るので、先に入ったほうに合わせる。
 2. **パラメーターの欄とデータセットの表（ブラウザで持つ）**: ビルドのときのパラメーターの定義の埋め込み、dash.json の `params` と `fiscalYearStart`、欄（見出しの下）、`query.dataset`、`query.params`、URL・埋め込み・React からの値、「更新」、表の `options`（`columns`・`groupBy`・`totals`・`search`・列の絞り込み・`style`）、日付を grid に渡す形、候補の一覧と連動（`values`）、行のクリックでパラメーター（`click`）、Excel・印刷、スナップショットの既定の組、`devbi-check`、DuckDB-wasm を要るときだけ作る作り替え。大きいので「欄と `query.dataset`（と作り替え）」と「表の `options` と候補」の 2 つに分ける。
-3. **サーバーで絞る表（SSRM）**: `api/rows`・`api/values`・`api/aggregate`、包み方、絞り込みから WHERE、5 つの DB のページの書き方、止めた要求を DB でも止める仕組みと同時に走る数の上限、C# の見本。
+3. **サーバーで絞る表（SSRM）**: `api/rows`・`api/values`・`api/aggregate`、包み方、絞り込みから WHERE、5 つの DB のページの書き方、止めた要求を DB でも止める仕組みと同時に走る数の上限、C# の見本。2026-12-05 に始めた。サーバーの口、ブラウザの表（`rows: "server"` と Excel）、C# の見本の 3 つの PR に分ける。
 4. **列を聞く（describe）とエディタ**: 5 つの DB の `describe`、GUI エディタのデータセットの選択と列の一覧、`devbi-check` の列の確かめ、`pnpm gen` の行の型。
 5. 後で（決まってから）: 表のほかのタイル（`bar` など）と `explore` にデータセット、列と軸を結ぶクロスフィルタ、metrics.yaml の `read_api` からパラメーターを使う（`read_api('orders', from = $from)`。ページを開いている間にデータが変わらないという今の前提を変えるので、別に設計する）、展開行、表のことばで絞り込み（spreadsheet-grid の `/ai`）、`.rsd` / `.rdl` からの移行。
 
@@ -562,6 +562,22 @@ grid が送る `ColumnFilterValue`（`kind` で分かれる）を、DB ごとの
 2. **表の既定の読み方**: ブラウザで持つ（`rows: "client"`）を既定にし、大きな表だけ `rows: "server"` を書く。絞り込みとグループがその場で効き、作りも簡単で、DB への負担も 1 回の SQL だけ。
 3. **読み直すとき**: 値が決まったらすぐ読み直す。重い SQL のダッシュボードだけ `"apply": "button"` で SSRS と同じ「表示」ボタンにできる。
 4. **最初に作る範囲**: [13 章](#13-進め方)の 1 と 2（ブラウザで持つ表まで）。サーバーで絞る表（3）は、実際の表の大きさを見てから。
+
+2026-12-05: 置き換えたい社内のレポートの結果が数十万行になることがあると分かり、利用者がサーバーで絞る表（3）を次に作ると決めた。その前に、開いただけでは読まず、条件を入れて「表示」を押してから読む設定（dash.json の `"onOpen": "wait"`）を入れた。サーバーの口を作るときに決めたこと:
+
+- 本体の最後の `ORDER BY` は、`TOP` などがなければどの DB でも外す（[8.4](#84-包み方)）。
+- 値の一覧（`api/values`）は、空白（NULL・空の文字・空白だけの文字）を DB の側で 1 つにまとめ、NULL を先に並べる（打ち切っても空白があることが分かるように）。日時の列は日ごと。
+- `globalText` は文字の列と、型が値を見るまで決まらない列（SQLite の式）を探す。
+- 平均は小数で（SQL Server は `AVG(CAST(x AS float))`、MySQL は `AVG(x + 0e0)`。MySQL の整数の `AVG` は小数 4 桁で切れる）。
+- 結果の列（型）は、データセットの SQL の文ごとに `describe` で聞いて覚える（200 文まで）。名前のない列と同じ名前の列は 400。
+- 件数（`count: true`）とそのブロックの行は、同時に 2 つの文で読む（片方が失敗したらもう片方も止める）。
+- 接続ごとに同時に 4 つ（どのドライバーもプールは 4 本）。空きを待つのは `queueTimeoutMs`（既定 30 秒）まで、過ぎたら 503（スナップショットの仕事は待ち続ける）。サーバーで絞る表の文は、同じ人（ログインした人、なければ接続元のアドレス。`X-Forwarded-For` は相手が書けるので使わない）ごとに同時に 3 つまで（データセットごとではなく文ごと: 件数と行の 2 つの文で 1 人が 4 本を埋めないように）。
+- 空白は、grid（JavaScript の `trim()`）に合わせて、半角・全角のスペース、タブ、改行だけの文字も。DB の側は `REPLACE` でそれらを消して空になるかで見る（SQL Server 2012 に `TRIM` がなく、`= N''` は `time` や `uniqueidentifier` で困るため）。
+- 見る人が並べ替えたときの同点は、データセットの `ORDER BY`、そのあと `-- key:`（grid の並べ替えは元の順を保つので）。
+- 比べる値は列の型で渡す（`describe` の型の名前で: PostgreSQL の整数は `bigint`（索引が効く）、`real`、`char(n)`。SQL Server の `real`）。並べ替えられない型（PostgreSQL の `json`、Oracle の `CLOB`、SQL Server の `ntext` など）は 400。
+- `TOP` は SQL Server の、`UNION` などのない文の最初の `SELECT` のものだけ、`LIMIT`・`OFFSET`・`FETCH` は最後の `ORDER BY` のあとのものだけを見る（SQL Server では `limit` や `offset` は列の名前になれる）。PostgreSQL の `DISTINCT ON` も `ORDER BY` を外さない。
+- 文字の比べ方は DB の照合順序のまま（SQL Server や MySQL の既定では、値の一覧で大文字と小文字、MySQL では濁点や全角・半角が 1 つになる）。reference.md に書いた。
+- 止めた要求は 499 と「止めました」のログ。SQL Server は `cancel()`、Oracle は `break()` のあと接続を捨てる、MySQL は別の接続から `KILL QUERY` して接続を捨てる、PostgreSQL は別の接続から `pg_cancel_backend` して接続を捨てる。SQLite は始まる前だけ確かめる。
 
 ## 15. spreadsheet-grid の穴
 

@@ -232,7 +232,7 @@ export function describeUser(dataset: Dataset): BindUser {
 }
 
 /** The placeholder for the k-th value (from 1): `?` (SQLite, MySQL), `$1` (PostgreSQL), `@p1` (SQL Server), `:p1` (Oracle). */
-function placeholder(dialect: Dialect, k: number): string {
+export function placeholderOf(dialect: Dialect, k: number): string {
   switch (dialect) {
     case "postgres":
       return `$${k}`;
@@ -252,7 +252,7 @@ const PG_TYPES: Record<ParamType, string> = { text: "text", integer: "bigint", n
  * whatever the session's date format: PostgreSQL casts every typed value (otherwise `:x IS NULL OR …` cannot tell
  * the type), SQL Server, Oracle and MySQL cast dates and times, SQLite nothing (it keeps dates as text).
  */
-function typedPlace(dialect: Dialect, type: ParamType | undefined, ph: string, value: ParamValue): string {
+export function typedPlace(dialect: Dialect, type: ParamType | undefined, ph: string, value: ParamValue): string {
   if (!type) return ph;
   switch (dialect) {
     case "postgres":
@@ -272,7 +272,7 @@ function typedPlace(dialect: Dialect, type: ParamType | undefined, ph: string, v
 }
 
 /** A value as the driver takes it. */
-function driverValue(dialect: Dialect, v: ParamValue): unknown {
+export function driverValue(dialect: Dialect, v: ParamValue): unknown {
   if (dialect !== "sqlite") return v;
   // SQLite has no booleans: 1 and 0, as its own TRUE and FALSE. And a whole number goes in as an integer
   // (a JS number would be a REAL, which does not equal the text '10' in a TEXT column the way 10 does).
@@ -366,7 +366,7 @@ export function bindParameters(dataset: Dataset, dialect: Dialect, values: Recor
       // Never bound as nothing (a driver may take undefined for NULL, and `:user.x IS NULL OR …` would pass).
       if (v === undefined) throw new DatasetError(`${rel}: :${p.name} の値がありません`, 500);
       const type = types.get(lower);
-      place = (Array.isArray(v) ? v : [v]).map((x) => typedPlace(dialect, type, placeholder(dialect, params.push(driverValue(dialect, x))), x)).join(", ");
+      place = (Array.isArray(v) ? v : [v]).map((x) => typedPlace(dialect, type, placeholderOf(dialect, params.push(driverValue(dialect, x))), x)).join(", ");
       if (numbered) written.set(lower, place);
     }
     out += place;

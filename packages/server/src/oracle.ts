@@ -1,6 +1,6 @@
 // Oracle Database, through node-oracledb (Thin mode, or Thick mode with Oracle Instant Client). Connecting and
 // Thick mode come from ashiato's adapter (src/adapters/oracle.ts, MIT, same author).
-import { base64, checkColumnNames, loadDriver, localText, timeoutMessage, utcText, wholeNumber, type ColumnType, type Connection, type DescribedColumn, type ResultColumn } from "./result.js";
+import { base64, checkColumnNames, loadDriver, localText, QueryAborted, timeoutMessage, utcText, wholeNumber, type ColumnType, type Connection, type DescribedColumn, type QueryOptions, type ResultColumn } from "./result.js";
 
 type OracleDb = typeof import("oracledb");
 type Metadata = import("oracledb").Metadata<unknown>;
@@ -160,8 +160,16 @@ export async function connectOracle(url: URL): Promise<Connection> {
     }
   };
 
-  const run = async (sql: string, params: unknown[], options: { timeoutMs?: number; maxRows?: number }) => {
+  const run = async (sql: string, params: unknown[], options: QueryOptions) => {
+    if (options.signal?.aborted) throw new QueryAborted();
     const conn = await pool.getConnection();
+    // The request went away: break() stops the statement, and the connection is dropped after.
+    let aborted = false;
+    const abort = () => {
+      aborted = true;
+      conn.break().catch(() => undefined);
+    };
+    options.signal?.addEventListener("abort", abort, { once: true });
     // The time limit is for the whole query, its fetches too: then break() tells the database to stop (ORA-01013). The
     // driver's callTimeout, a little later, is for a server that doesn't answer.
     let timedOut = false;
@@ -172,6 +180,11 @@ export async function connectOracle(url: URL): Promise<Connection> {
         }, options.timeoutMs)
       : undefined;
     try {
+      // stopped while it waited for the connection
+      if (options.signal?.aborted) {
+        aborted = true;
+        throw new QueryAborted();
+      }
       // Oracle refuses to change data in a read-only transaction (ORA-01456). DDL commits on its own, outside it.
       await conn.execute("SET TRANSACTION READ ONLY");
       if (options.timeoutMs) conn.callTimeout = Math.round(options.timeoutMs) + 10_000;
@@ -186,6 +199,7 @@ export async function connectOracle(url: URL): Promise<Connection> {
           fetchTypeHandler,
         });
       } catch (e) {
+        if (aborted) throw new QueryAborted();
         // ORA-01013 after break(); DPI-1067 / NJS-123 / ORA-03156: the call took longer than callTimeout
         if (options.timeoutMs && (timedOut || /^(DPI-1067|NJS-123|ORA-03156)\b/.test((e as Error).message))) throw new Error(timeoutMessage(options.timeoutMs));
         throw e;
@@ -195,12 +209,17 @@ export async function connectOracle(url: URL): Promise<Connection> {
       checkColumnNames(meta.map((m) => m.name));
       const columns = meta.map((m, i): ResultColumn => ({ name: m.name, type: typeOf(m, rows.map((r) => r[i])) }));
       return { columns, rows: rows.map((r) => r.map((v, i) => valueOf(v, columns[i]!.type))) };
+    } catch (e) {
+      // (a break() that came during SET TRANSACTION)
+      if (aborted) throw new QueryAborted();
+      throw e;
     } finally {
       if (timer) clearTimeout(timer);
+      options.signal?.removeEventListener("abort", abort);
       await conn.rollback().catch(() => undefined);
       conn.callTimeout = 0;
       // after a break, or one that came too late, the connection may still hold it: a new one next time
-      await conn.close({ drop: timedOut || !conn.isHealthy() }).catch(() => undefined);
+      await conn.close({ drop: timedOut || aborted || !conn.isHealthy() }).catch(() => undefined);
     }
   };
 

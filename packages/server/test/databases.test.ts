@@ -12,6 +12,7 @@ import { DatabaseSync } from "node:sqlite";
 import { tableFromIPC, type Table } from "apache-arrow";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { connect, createApiHandler, toArrowTable, type ApiHandler, type Connection, type Dialect } from "../src/index.js";
+import { serverSideTests } from "./server-side-cases.js";
 import { typedParameterTests, userFilterTests, writeTypedDatasets } from "./typed-cases.js";
 
 const SAMPLE = path.resolve(import.meta.dirname, "../../../examples/sales");
@@ -29,8 +30,11 @@ interface Case {
   types: string[];
   /** Arrow types of devbi_types' columns, as DevBI sends them. */
   arrow: string[];
+  dialect: Dialect;
   /** Something that takes a few seconds. */
   slow: string;
+  /** One statement that takes tens of seconds, its column named n (the server-side table's request to stop). */
+  slowRows: string;
   /** devbi_types' ids, with a row limit of its own above DevBI's. */
   limit1000: string;
   /** A whole number past BIGINT, as the database gives it (none: it gives decimals as decimals). */
@@ -69,7 +73,9 @@ const MYSQL: Case = {
        (3, '2026-03-31', NULL, 1, NULL, '九州', NULL, NULL, NULL, NULL, NULL)`,
   ],
   arrow: ["id:Int64", "d:Date32<DAY>", "ts:Timestamp<MICROSECOND>", "amount:Float64", "rate:Float64", "region:Utf8", "big:Int64", "ok:Bool", "flag:Int64", "j:Utf8", "bin:Utf8"],
+  dialect: "mysql",
   slow: "SELECT COUNT(*) AS n FROM information_schema.columns a, information_schema.columns b, information_schema.columns c",
+  slowRows: "SELECT COUNT(*) AS n FROM information_schema.columns a, information_schema.columns b, information_schema.columns c",
   limit1000: "SELECT id FROM devbi_types ORDER BY id LIMIT 1000",
   huge: "SELECT CAST(18446744073709551615 AS UNSIGNED) AS huge",
 };
@@ -111,7 +117,10 @@ const CASES: Case[] = [
          (3, '2026-03-31', NULL, 1, NULL, N'九州', NULL, NULL, NULL, NULL, NULL, NULL)`,
     ],
     arrow: ["id:Int64", "d:Date32<DAY>", "ts:Timestamp<MICROSECOND>", "amount:Float64", "rate:Float64", "region:Utf8", "big:Int64", "ok:Bool", "dto:Timestamp<MICROSECOND>", "t:Utf8", "g:Utf8", "bin:Utf8"],
+    dialect: "mssql",
     slow: "WAITFOR DELAY '00:00:05'; SELECT 1 AS one",
+    // (the optimizer counts a plain cross join from each side's count)
+    slowRows: "SELECT COUNT_BIG(*) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b CROSS JOIN sys.all_objects c WHERE CHECKSUM(a.name, b.name, c.name) = 7",
     limit1000: "SELECT TOP 1000 id FROM devbi_types ORDER BY id",
   },
   MYSQL,
@@ -154,7 +163,9 @@ const CASES: Case[] = [
       `COMMIT`,
     ],
     arrow: ["ID:Int64", "D:Date32<DAY>", "TS:Timestamp<MICROSECOND>", "AMOUNT:Float64", "RATE:Float64", "REGION:Utf8", "BIG:Int64", "CL:Utf8", "RW:Utf8"],
+    dialect: "oracle",
     slow: "SELECT COUNT(*) AS n FROM all_objects a, all_objects b, all_objects c",
+    slowRows: "SELECT COUNT(*) AS n FROM all_objects a, all_objects b, all_objects c",
     limit1000: "SELECT id FROM devbi_types ORDER BY id FETCH FIRST 1000 ROWS ONLY",
     huge: "SELECT CAST(123456789012345678901234567890 AS NUMBER(30)) AS huge FROM dual",
   },
@@ -204,7 +215,7 @@ for (const c of CASES) {
       for (const f of ["orders.sql", "sales_daily.sql"]) copyFileSync(path.join(SAMPLE, "api", f), path.join(dir, "api", f));
       writeFileSync(path.join(dir, "api", "types.sql"), "-- 型の確認\nSELECT * FROM devbi_types WHERE d >= :from AND region <> :skip AND (:from IS NOT NULL) ORDER BY id");
       writeFileSync(path.join(dir, "api", "text.sql"), "SELECT region, 'a:b ? @p1 ;' AS s FROM devbi_types WHERE id = :id");
-      writeTypedDatasets(dir, ({ "SQL Server": "mssql", Oracle: "oracle" } as Record<string, Dialect>)[c.name] ?? "mysql");
+      writeTypedDatasets(dir, c.dialect);
       api = createApiHandler({ dir, env: { DEVBI_DB: c.url }, exposeErrors: true, maxRows: 2 });
       // Oracle's SET TRANSACTION READ ONLY refuses a table made in the same second as the transaction starts
       // (ORA-01466: table definition has changed). Tables in use are never that new; the ones above are.
@@ -232,6 +243,7 @@ for (const c of CASES) {
 
     typedParameterTests(() => api);
     userFilterTests((d) => createApiHandler({ dir: d, env: { DEVBI_DB: c.url }, exposeErrors: true }));
+    serverSideTests((d) => createApiHandler({ dir: d, env: { DEVBI_DB: c.url }, exposeErrors: true }), c.dialect, { slow: c.slowRows });
 
     it("sends parameters as values, and leaves quoted text alone", async () => {
       const t = tableFromIPC((await api.run("text", { id: 2 })).bytes);
@@ -326,6 +338,50 @@ for (const c of CASES) {
       const twice = conn.query("SELECT id, id FROM devbi_types", []);
       if (c.name === "Oracle") expect((await twice).columns.map((col) => col.name)).toEqual(["ID", "ID_1"]);
       else await expect(twice).rejects.toThrow(/列名が重なっています/);
+    });
+
+    it.runIf(c.name === "SQL Server" || c.name === "Oracle")("server-side table: a moment with its offset by its day in UTC; types that are not text", async () => {
+      const dir = mkdtempSync(path.join(tmpdir(), "devbi-ss-types-"));
+      mkdirSync(path.join(dir, "api"));
+      const oracle = c.name === "Oracle";
+      writeFileSync(
+        path.join(dir, "api", "kinds.sql"),
+        oracle
+          ? `-- key: id
+SELECT 1 AS id, TO_TIMESTAMP_TZ('2026-04-01 08:00:00 +09:00', 'YYYY-MM-DD HH24:MI:SS TZH:TZM') AS dto, TO_CLOB('long') AS cl FROM dual
+UNION ALL SELECT 2, NULL, NULL FROM dual`
+          : `-- key: id
+SELECT 1 AS id, CAST('2026-04-01 08:00:00 +09:00' AS datetimeoffset) AS dto, CAST('00:00:00' AS time(0)) AS t,
+       CAST('C5B1AB40-2D3E-4F4E-9C5B-1B2B3C4D5E6F' AS uniqueidentifier) AS g, CAST(0.1 AS real) AS r
+UNION ALL SELECT 2, NULL, NULL, NULL, CAST(0.2 AS real)`,
+      );
+      const kinds = createApiHandler({ dir, env: { DEVBI_DB: c.url }, exposeErrors: true });
+      const post = async (what: string, body: Record<string, unknown>) => {
+        const res = (await kinds.fetch(new Request(`http://x/api/${what}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "kinds", ...body }) })))!;
+        return { status: res.status, body: res.headers.get("content-type")?.startsWith("application/json") ? await res.json() : { total: res.headers.get("X-DevBI-Total-Rows") } };
+      };
+      const col = (n: string) => (oracle ? n.toUpperCase() : n);
+      try {
+        // 2026-04-01 08:00 +09:00 is 2026-03-31 23:00 UTC, as the table shows it
+        expect(await post("values", { column: col("dto") })).toEqual({ status: 200, body: { values: ["", "2026-03-31"], truncated: false } });
+        expect(await post("rows", { start: 0, end: 10, count: true, columnFilters: { [col("dto")]: { kind: "dateSet", set: { values: ["2026-03-31"] } } } })).toEqual({ status: 200, body: { total: "1" } });
+        expect(await post("rows", { start: 0, end: 10, count: true, columnFilters: { [col("dto")]: { kind: "dateSet", condition: { mode: "equals", value: "2026-03-31" } } } })).toEqual({ status: 200, body: { total: "1" } });
+        if (oracle) {
+          // a CLOB cannot be sorted or listed: 400, not the database's error
+          expect(await post("rows", { start: 0, end: 10, sort: [{ columnKey: "CL", direction: "asc" }] })).toMatchObject({ status: 400, body: { error: expect.stringMatching(/CLOB）は並べ替えに使えません/) } });
+          expect(await post("values", { column: "CL" })).toMatchObject({ status: 400 });
+          expect(await post("rows", { start: 0, end: 10, count: true, columnFilters: { CL: { kind: "textSet", condition: { mode: "contains", value: "ON" } } } })).toEqual({ status: 200, body: { total: "1" } });
+          return;
+        }
+        // a time of 00:00 is not blank; a uniqueidentifier sorts and lists; a real is 0.1f
+        expect(await post("rows", { start: 0, end: 10, count: true, columnFilters: { t: { kind: "textSet", condition: { mode: "blank" } } } })).toEqual({ status: 200, body: { total: "1" } });
+        expect((await post("values", { column: "t" })).body.values).toHaveLength(2);
+        expect(await post("rows", { start: 0, end: 10, count: true, sort: [{ columnKey: "g", direction: "desc" }], columnFilters: { g: { kind: "textSet", condition: { mode: "notBlank" } } } })).toEqual({ status: 200, body: { total: "1" } });
+        expect((await post("values", { column: "g" })).body).toEqual({ values: ["", "C5B1AB40-2D3E-4F4E-9C5B-1B2B3C4D5E6F"], truncated: false });
+        expect(await post("rows", { start: 0, end: 10, count: true, columnFilters: { r: { kind: "numberSet", set: { values: ["0.1"] } } } })).toEqual({ status: 200, body: { total: "1" } });
+      } finally {
+        await kinds.close();
+      }
     });
 
     it.runIf(c.name === "SQL Server")("reads FOR JSON as one text value, and a sql_variant holding a datetime as a datetime", async () => {

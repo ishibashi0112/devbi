@@ -6,6 +6,7 @@ import { tableFromIPC } from "apache-arrow";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bindParameters, connectionOf, createApiHandler, isHostAllowed, parameters, parseDataset, readOnlyProblem, serve, toArrowTable, type ApiHandler, type RunningServer } from "../src/index.js";
 import { errorText } from "../src/result.js";
+import { serverSideTests } from "./server-side-cases.js";
 import { SAMPLE_DB, typedParameterTests, userFilterTests, writeTypedDatasets } from "./typed-cases.js";
 
 describe("parameters", () => {
@@ -243,6 +244,10 @@ describe("typed parameters on SQLite", () => {
   });
   typedParameterTests(() => api, "sqlite");
   userFilterTests((dir) => createApiHandler({ dir, env: { DEVBI_DB: `sqlite:${SAMPLE_DB}` }, exposeErrors: true }));
+});
+
+describe("the server-side table on SQLite", () => {
+  serverSideTests((dir) => createApiHandler({ dir, env: { DEVBI_DB: `sqlite:${SAMPLE_DB}` }, exposeErrors: true }), "sqlite");
 });
 
 describe("toArrowTable", () => {

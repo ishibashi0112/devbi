@@ -334,3 +334,83 @@ export function parameters(sql: string, dialect?: string): Parameter[] {
   }
   return out;
 }
+
+/**
+ * A piece of a statement outside comments: a word (`upper` is it in upper case), a quoted name (`"x"`, `[x]`,
+ * `` `x` ``; MySQL's `"x"` is a string), a string, a number, a `:name` parameter (`:limit` is not the word LIMIT),
+ * or one other character. `depth`: how many parentheses it is inside (a `(` and its `)` are at the depth outside them).
+ */
+export interface Token {
+  kind: "word" | "name" | "string" | "number" | "param" | "char";
+  text: string;
+  upper: string;
+  start: number;
+  end: number;
+  depth: number;
+}
+
+/** The statement's pieces in order, with the dialect's quoting rules (comments and spaces left out). */
+export function tokens(sql: string, dialect?: string): Token[] {
+  const syntax = syntaxes(dialect)[0]!;
+  const out: Token[] = [];
+  let depth = 0;
+  let i = 0;
+  const push = (kind: Token["kind"], start: number, end: number, d = depth) => {
+    const text = sql.slice(start, end);
+    out.push({ kind, text, upper: text.toUpperCase(), start, end, depth: d });
+  };
+  while (i < sql.length) {
+    const comment = commentEnd(sql, i, syntax);
+    if (comment > i) {
+      i = comment;
+      continue;
+    }
+    const c = sql[i]!;
+    if (/\s/.test(c)) {
+      i++;
+      continue;
+    }
+    // N'…' (SQL Server, Oracle's national strings) and E'…' (PostgreSQL) are strings, not a word and a string
+    const prefixed = /[NnEeXxBb]/.test(c) && sql[i + 1] === "'" && !isNameChar(sql[i - 1]);
+    const close = quoteEnd(sql, prefixed ? i + 1 : i, syntax);
+    if (close > (prefixed ? i + 1 : i)) {
+      const q = sql[prefixed ? i + 1 : i]!;
+      const name = q === "`" || q === "[" || (q === '"' && dialect !== "mysql");
+      push(name ? "name" : "string", i, close);
+      i = close;
+      continue;
+    }
+    // a parameter as parameters() reads it (`::` is PostgreSQL's cast)
+    if (c === ":" && sql[i + 1] !== ":" && sql[i - 1] !== ":" && !isNameChar(sql[i - 1])) {
+      const name = PARAM_NAME.exec(sql.slice(i + 1, i + 129))?.[0];
+      if (name) {
+        const dotted = /^user$/i.test(name) && sql[i + 5] === "." ? PARAM_NAME.exec(sql.slice(i + 6, i + 134))?.[0] : undefined;
+        const end = i + 1 + name.length + (dotted ? 1 + dotted.length : 0);
+        push("param", i, end);
+        i = end;
+        continue;
+      }
+    }
+    const word = /^[A-Za-z_\u0080-\uffff][A-Za-z0-9_$#@\u0080-\uffff]*/.exec(sql.slice(i, i + 256))?.[0];
+    if (word && !isNameChar(sql[i - 1])) {
+      push("word", i, i + word.length);
+      i += word.length;
+      continue;
+    }
+    const num = /^\d+(?:\.\d*)?(?:[eE][+-]?\d+)?/.exec(sql.slice(i, i + 64))?.[0];
+    if (num) {
+      push("number", i, i + num.length);
+      i += num.length;
+      continue;
+    }
+    if (c === "(") {
+      push("char", i, i + 1);
+      depth++;
+    } else if (c === ")") {
+      depth = Math.max(0, depth - 1);
+      push("char", i, i + 1);
+    } else push("char", i, i + 1);
+    i++;
+  }
+  return out;
+}

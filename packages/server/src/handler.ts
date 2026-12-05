@@ -20,8 +20,13 @@ import {
   type Dataset,
 } from "./datasets.js";
 import { folderSource, rowLevelModeOf, type RowLevelMode } from "./project.js";
-import { errorText } from "./result.js";
+import { errorText, QueryAborted, type QueryOptions, type ResultSet } from "./result.js";
+import { BLANK_TEXT, Binder, MAX_BLOCK, MAX_LIST, ServerSideSql, type ColumnInfo } from "./server-side.js";
+import { MAX_PLACEHOLDERS } from "./params.js";
+import { tailOf, wrapParts, wrapStatement, WrapError, type WrapParts } from "./wrap.js";
+import { randomUUID } from "node:crypto";
 import { createSnapshots, type Snapshots } from "./snapshot.js";
+import { TurnTimeout, Turns } from "./turns.js";
 import { promisify } from "node:util";
 import { createGzip, gzip } from "node:zlib";
 
@@ -62,6 +67,11 @@ export interface ApiOptions {
   requireUser?: boolean;
   /** How long what `access/user.sql` says of a user is kept, in milliseconds. Default 60,000; 0 reads it each time. */
   userCacheMs?: number;
+  /**
+   * How long a request may wait for a free database connection (each connection has 4), and the server-side table's
+   * requests for their turn (3 at a time per person and dataset), in milliseconds: then 503. Default 30,000.
+   */
+  queueTimeoutMs?: number;
 }
 
 /** Who is asking, as the host found out: `handle(req, res, { user })`, `fetch(request, { user })`, `run(name, params, { user })`. */
@@ -73,6 +83,8 @@ export interface RequestOptions {
    * 「開発サーバーのダッシュボードの右上の『表示する利用者』で選びます」.
    */
   signInHint?: string;
+  /** The request went away (the browser stopped it): the database stops the SQL too. `fetch` uses the request's own. */
+  signal?: AbortSignal;
 }
 
 /** `api/describe`'s answer: the columns of a dataset's result, without running it for rows. */
@@ -83,8 +95,9 @@ export interface DatasetColumns {
 
 export interface ApiHandler {
   /**
-   * Answer the request when its path ends in `/api/schema`, `/api/query` or `/snapshots/<file>.arrows` (whatever
-   * comes before, so the API sits next to the dashboards under any base path). Resolves false for other requests.
+   * Answer the request when its path ends in `/api/schema`, `/api/query`, `/api/rows`, `/api/values`,
+   * `/api/aggregate` or `/snapshots/<file>.arrows` (whatever comes before, so the API sits next to the dashboards
+   * under any base path). Resolves false for other requests. The browser going away stops the SQL in the database.
    */
   handle(req: IncomingMessage, res: ServerResponse, options?: RequestOptions): Promise<boolean>;
   /**
@@ -132,6 +145,10 @@ interface Asked {
   /** A header's value (the name in lower case). */
   header(name: string): string | undefined;
   body(): AsyncIterable<Uint8Array>;
+  /** Who is at the other end, when known (the server-side table's turns, for someone not signed in). */
+  client?: string | undefined;
+  /** Aborted when the browser goes away before the answer. */
+  signal?: AbortSignal | undefined;
 }
 
 /** An answer: bytes, a stream (a snapshot file, closed when it ends or is dropped), or nothing (HEAD, 304). */
@@ -157,8 +174,10 @@ async function readBody(asked: Asked): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-function fromNode(req: IncomingMessage): Asked {
+function fromNode(req: IncomingMessage, signal?: AbortSignal): Asked {
   return {
+    signal,
+    client: req.socket?.remoteAddress,
     method: req.method ?? "GET",
     pathname: new URL(req.url ?? "/", "http://localhost").pathname,
     header: (name) => {
@@ -169,8 +188,9 @@ function fromNode(req: IncomingMessage): Asked {
   };
 }
 
-function fromFetch(request: Request): Asked {
+function fromFetch(request: Request, signal?: AbortSignal): Asked {
   return {
+    signal: signal ? AbortSignal.any([request.signal, signal]) : request.signal,
     method: request.method,
     pathname: new URL(request.url).pathname,
     // Never gzipped here: Next.js drops a Response's Content-Encoding, and the browser would read gzip as Arrow.
@@ -199,11 +219,14 @@ async function* chunksOf(stream: ReadableStream<Uint8Array> | null): AsyncIterab
 }
 
 /**
- * The paths the API answers, whatever comes before them: `…/api/schema`, `…/api/query` (`…/api/describe` with
- * `describe`), and `…/snapshots/<file>.arrows` (the file's name in group 2).
+ * The paths the API answers, whatever comes before them: `…/api/schema`, `…/api/query`, the server-side table's
+ * `…/api/rows`, `…/api/values` and `…/api/aggregate` (`…/api/describe` with `describe`), and
+ * `…/snapshots/<file>.arrows` (the file's name in group 2).
  */
 export function apiPathPattern(describe?: boolean): RegExp {
-  return describe ? /\/api\/(schema|query|describe)$|\/snapshots\/([^/]+\.arrows)$/ : /\/api\/(schema|query)$|\/snapshots\/([^/]+\.arrows)$/;
+  return describe
+    ? /\/api\/(schema|query|rows|values|aggregate|describe)$|\/snapshots\/([^/]+\.arrows)$/
+    : /\/api\/(schema|query|rows|values|aggregate)$|\/snapshots\/([^/]+\.arrows)$/;
 }
 
 /** Row-level mode, and why it is on (for the messages). */
@@ -246,12 +269,40 @@ const USER_FILE = "access/user.sql";
 /** Users kept from access/user.sql at most (the oldest go first). */
 const MAX_CACHED_USERS = 10_000;
 
-/** The read-only API: `GET …/api/schema` lists the SQL files, `POST …/api/query` runs one and returns Arrow. */
+/** How many statements one connection runs at once (each database's pool has 4 connections). */
+const POOL_SIZE = 4;
+/**
+ * How many statements of one person's server-side tables run at once (the others wait their turn): one person
+ * scrolling fast leaves a connection for the others.
+ */
+const PER_PERSON = 3;
+
+/** A turn not had in time: 503 (the browser can try again). */
+const busy503 = (e: unknown): never => {
+  throw e instanceof TurnTimeout ? new HttpError(503, e.message) : e;
+};
+const BUSY_DB = "データベースが混んでいます。少し待ってから、もう一度読んでください";
+const BUSY_PERSON = "表の読み込みが重なっています。少し待ってから、もう一度読んでください";
+
+/** Whose turn a statement waits for: a person's (a server-side table), or a job's (no time limit to wait). */
+interface Turn {
+  person?: string;
+  job?: boolean;
+}
+
+/** The result columns the server-side table's requests are checked against, kept per connection and SQL text. */
+const MAX_KEPT_COLUMNS = 200;
+
+/**
+ * The read-only API: `GET …/api/schema` lists the SQL files, `POST …/api/query` runs one and returns Arrow, and
+ * `POST …/api/rows` / `values` / `aggregate` read a large result filtered, sorted and paged by the database.
+ */
 export function createApiHandler(options: ApiOptions): ApiHandler {
   const env = options.env ?? process.env;
   const maxRows = options.maxRows ?? 1_000_000;
   const timeoutMs = options.timeoutMs ?? 60_000;
   const userCacheMs = options.userCacheMs ?? 60_000;
+  const queueTimeoutMs = options.queueTimeoutMs ?? 30_000;
   // One line each: a database's message, or a user's id (from a header, later), may hold line breaks.
   const log = (line: string) => options.log?.(logSafe(line));
   const connections = new Map<string, Promise<Connection>>();
@@ -282,6 +333,46 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
       log(`${connectionVariable(connection)}: ${detail}`);
       throw new HttpError(500, options.exposeErrors ? `データベースにつなげません: ${detail}` : "データベースにつなげません（くわしくはサーバーのログにあります）");
     }
+  };
+
+  // At most POOL_SIZE statements per connection at once: a request waits for a free one at most queueTimeoutMs (the
+  // time limit of a query counts from when it has one).
+  const turns = new WeakMap<Connection, Turns>();
+  const turnOn = (conn: Connection, signal: AbortSignal | undefined, waitMs = queueTimeoutMs) => {
+    let t = turns.get(conn);
+    if (!t) turns.set(conn, (t = new Turns(POOL_SIZE)));
+    return t.take(signal, waitMs, BUSY_DB).catch(busy503);
+  };
+  /**
+   * `conn.query` in its turn: the person's first (a server-side table's statement), then the connection's. A snapshot
+   * job waits as long as it takes.
+   */
+  const queryOn = async (conn: Connection, sql: string, params: unknown[], o: QueryOptions, by: Turn = {}): Promise<ResultSet> => {
+    const mine = by.person ? await personTurn(by.person, o.signal) : undefined;
+    try {
+      const done = await turnOn(conn, o.signal, by.job ? Infinity : queueTimeoutMs);
+      try {
+        return await conn.query(sql, params, o);
+      } finally {
+        done();
+      }
+    } finally {
+      mine?.();
+    }
+  };
+  // The server-side table's statements: PER_PERSON at a time for one person (or address).
+  const personTurns = new Map<string, Turns>();
+  const personTurn = async (key: string, signal: AbortSignal | undefined): Promise<() => void> => {
+    let t = personTurns.get(key);
+    if (!t) personTurns.set(key, (t = new Turns(PER_PERSON)));
+    const done = await t.take(signal, queueTimeoutMs, BUSY_PERSON).catch((e: unknown) => {
+      if (t!.idle) personTurns.delete(key);
+      return busy503(e);
+    });
+    return () => {
+      done();
+      if (t!.idle) personTurns.delete(key);
+    };
   };
 
   /**
@@ -322,8 +413,10 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
     const bound = bindParameters(d, conn.dialect, {}, { user: { id, attrs: new Map() }, rel: USER_FILE });
     let result;
     try {
-      result = await conn.query(bound.sql, bound.params, { timeoutMs, maxRows: 2 });
+      result = await queryOn(conn, bound.sql, bound.params, { timeoutMs, maxRows: 2 });
     } catch (e) {
+      // (503: the database was busy)
+      if (e instanceof HttpError) throw e;
       const detail = errorText(e);
       log(`${USER_FILE}: ${detail}`);
       throw new HttpError(500, options.exposeErrors ? `${USER_FILE}: ${detail}` : `${USER_FILE} を実行できませんでした（くわしくはサーバーのログにあります）`);
@@ -446,26 +539,31 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
     return { conn, dataset, user: viewer };
   };
 
-  /** api/<name>.sql with the parameters, for this asker: the Arrow IPC stream and the row count. */
-  const runAs = async (name: string, params: Record<string, unknown>, asker: Asker, known?: Mode) => {
-    const mode = known ?? (await modeFor(asker));
-    const { conn, dataset, user } = await authorize(name, asker, mode);
-    const bound = bindParameters(dataset, conn.dialect, params, { ...(user ? { user } : {}), rowLevel: mode.on });
-    let result;
+  /** Run a dataset's statement in its turn: database errors logged, and a short 500 (or the error, with exposeErrors). */
+  const runSql = async (conn: Connection, name: string, sql: string, params: unknown[], o: QueryOptions, by: Turn = {}): Promise<ResultSet> => {
     try {
-      // One row past the limit tells whether there were more.
-      result = await conn.query(bound.sql, bound.params, { timeoutMs, maxRows: maxRows + 1 });
+      return await queryOn(conn, sql, params, { timeoutMs, ...o }, by);
     } catch (e) {
+      if (e instanceof QueryAborted || e instanceof HttpError) throw e;
       const detail = errorText(e);
       log(`api/${name}.sql: ${detail}`);
       throw new HttpError(500, options.exposeErrors ? `api/${name}.sql: ${detail}` : `api/${name}.sql を実行できませんでした（くわしくはサーバーのログにあります）`);
     }
+  };
+
+  /** api/<name>.sql with the parameters, for this asker: the Arrow IPC stream and the row count. */
+  const runAs = async (name: string, params: Record<string, unknown>, asker: Asker, known?: Mode, signal?: AbortSignal) => {
+    const mode = known ?? (await modeFor(asker));
+    const { conn, dataset, user } = await authorize(name, asker, mode);
+    const bound = bindParameters(dataset, conn.dialect, params, { ...(user ? { user } : {}), rowLevel: mode.on });
+    // One row past the limit tells whether there were more.
+    const result = await runSql(conn, name, bound.sql, bound.params, { maxRows: maxRows + 1, signal }, { job: !!asker.job });
     if (result.rows.length > maxRows) {
       throw new HttpError(422, `api/${name}.sql の結果が ${maxRows.toLocaleString("en-US")} 行を超えました。SQL の WHERE で絞ってください`);
     }
     return { bytes: toArrowStream(result), rows: result.rows.length };
   };
-  const run = (name: string, params: Record<string, unknown> = {}, request: RequestOptions = {}) => runAs(name, params, askerOf(request));
+  const run = (name: string, params: Record<string, unknown> = {}, request: RequestOptions = {}) => runAs(name, params, askerOf(request), undefined, request.signal);
   const job: Asker = { job: true };
   const runJob = (name: string, params: Record<string, unknown>) => runAs(name, params, job);
 
@@ -477,6 +575,7 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
     else ({ conn, dataset } = await prepare(name));
     if (!conn.describe) throw new HttpError(501, `この接続先（${conn.dialect}）では列を聞けません`);
     const bound = bindParameters(dataset, conn.dialect, describeValues(dataset), { user: describeUser(dataset) });
+    const done = await turnOn(conn, undefined);
     try {
       // Shorter than a query's limit: it reads no rows, and a wait is for a lock or a database that does not answer.
       return { name, columns: await conn.describe(bound.sql, bound.params, { timeoutMs: Math.min(timeoutMs, DESCRIBE_TIMEOUT_MS) }) };
@@ -484,6 +583,8 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
       const detail = errorText(e);
       log(`api/${name}.sql: ${detail}`);
       throw new HttpError(500, options.exposeErrors ? `api/${name}.sql: ${detail}` : `api/${name}.sql の列を聞けませんでした（くわしくはサーバーのログにあります）`);
+    } finally {
+      done();
     }
   };
 
@@ -506,15 +607,255 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
   /** `CORP\yamada ` before a log line, when someone signed in asked. */
   const by = (asker: Asker) => (!asker.job && asker.viewer ? `${logSafe(asker.viewer.id)} ` : "");
 
+  // The result columns of the datasets the server-side table reads, per connection and SQL text (a changed file is
+  // asked again). A failure is not kept.
+  const kept = new WeakMap<Connection, Map<string, Promise<ColumnInfo[]>>>();
+  const columnsOf = (conn: Connection, dataset: Dataset, rel: string): Promise<ColumnInfo[]> => {
+    if (!conn.describe) throw new HttpError(501, `この接続先（${conn.dialect}）では、サーバーで絞る表は使えません（結果の列を聞けないため）`);
+    let map = kept.get(conn);
+    if (!map) kept.set(conn, (map = new Map()));
+    const hit = map.get(dataset.sql);
+    if (hit) {
+      // the latest used last: the oldest goes first
+      map.delete(dataset.sql);
+      map.set(dataset.sql, hit);
+      return hit;
+    }
+    const asking = (async () => {
+      const bound = bindParameters(dataset, conn.dialect, describeValues(dataset), { user: describeUser(dataset) });
+      // Not stopped with the request: other requests may be waiting for the same answer.
+      const done = await turnOn(conn, undefined);
+      let columns: DescribedColumn[];
+      try {
+        columns = await conn.describe!(bound.sql, bound.params, { timeoutMs: Math.min(timeoutMs, DESCRIBE_TIMEOUT_MS) });
+      } catch (e) {
+        if (e instanceof HttpError) throw e;
+        const detail = errorText(e);
+        log(`${rel}: ${detail}`);
+        throw new HttpError(500, options.exposeErrors ? `${rel}: ${detail}` : `${rel} の列を聞けませんでした（くわしくはサーバーのログにあります）`);
+      } finally {
+        done();
+      }
+      const seen = new Set<string>();
+      for (const c of columns) {
+        if (!c.name.trim()) throw new HttpError(400, `${rel}: 名前のない列があります。サーバーで絞る表のデータセットは、すべての列に AS で名前を付けてください`);
+        if (seen.has(c.name)) throw new HttpError(400, `${rel}: 列 ${c.name} が 2 つあります。サーバーで絞る表のデータセットは、列の名前を重ねないでください`);
+        seen.add(c.name);
+      }
+      return columns.map((c) => ({ name: c.name, type: c.type, dbType: c.dbType }));
+    })();
+    map.set(dataset.sql, asking);
+    if (map.size > MAX_KEPT_COLUMNS) map.delete(map.keys().next().value!);
+    asking.catch(() => {
+      if (map.get(dataset.sql) === asking) map.delete(dataset.sql);
+    });
+    return asking;
+  };
+
+  /**
+   * A dataset ready to be wrapped (docs/design/sql-datasets.md 8.4): checked for this asker, its result columns known,
+   * and `statement(select, tail)` that binds the dataset's parameters, then DevBI's own values after them.
+   */
+  const wrapped = async (name: string, params: Record<string, unknown>, asker: Asker, mode: Mode) => {
+    const rel = `api/${name}.sql`;
+    const { conn, dataset, user } = await authorize(name, asker, mode);
+    let parts: WrapParts;
+    try {
+      parts = wrapParts(dataset.sql, conn.dialect);
+    } catch (e) {
+      if (e instanceof WrapError) throw new HttpError(400, `${rel}: ${e.message}`);
+      throw e;
+    }
+    // The parameters are checked before the database is asked anything.
+    bindParameters(dataset, conn.dialect, params, { ...(user ? { user } : {}), rowLevel: mode.on });
+    const ss = new ServerSideSql(conn.dialect, await columnsOf(conn, dataset, rel), rel);
+    const statement = (select: string, tail: (b: Binder) => string) => {
+      // The dataset's own placeholders first (`:name` read from its text, the mark is a comment), then DevBI's.
+      const mark = `/*devbi:${randomUUID()}*/`;
+      const bound = bindParameters({ ...dataset, sql: wrapStatement(parts, select, mark) }, conn.dialect, params, { ...(user ? { user } : {}), rowLevel: mode.on });
+      const b = new Binder(conn.dialect, bound.params);
+      const at = bound.sql.indexOf(mark);
+      if (at < 0) throw new HttpError(500, `${rel}: 包んだ SQL を作れませんでした`);
+      const sql = bound.sql.slice(0, at) + tail(b) + bound.sql.slice(at + mark.length);
+      if (b.params.length > MAX_PLACEHOLDERS) {
+        throw new HttpError(400, `${rel}: 値が多すぎます（パラメーターと表の絞り込みを合わせて ${MAX_PLACEHOLDERS.toLocaleString("en-US")} 個まで。値の一覧で選ぶ数を減らしてください）`);
+      }
+      return { sql, params: b.params };
+    };
+    return { conn, dataset, parts, ss, statement, rel, key: dataset.key ?? [] };
+  };
+
+  /**
+   * Who the server-side table's turns are counted for: the signed-in person, else the address the request came from
+   * (behind a proxy, the proxy's: X-Forwarded-For is what the client says). Undefined: neither is known.
+   */
+  const personOf = (asked: Asked, asker: Asker): Turn => {
+    if (!asker.job && asker.viewer) return { person: `u:${asker.viewer.id}` };
+    return asked.client ? { person: `a:${asked.client}` } : {};
+  };
+
+  /** The name, the parameters and the rest of a server-side table's request. */
+  const tableRequest = async (asked: Asked, asker: Asker, mode: Mode) => {
+    // Signed in before anything else is read (the body, the file's name).
+    if (mode.on && !asker.job && !asker.viewer) throw notSignedIn(asker);
+    const body = (await jsonBody(asked)) ?? {};
+    if (typeof body !== "object" || Array.isArray(body)) throw new HttpError(400, "リクエストの JSON はオブジェクトで送ってください");
+    const b = body as Record<string, unknown>;
+    const { name, params = {} } = b;
+    if (typeof name !== "string" || !name) throw new HttpError(400, "name（api/ の SQL ファイルの名前）がありません");
+    if (typeof params !== "object" || params === null || Array.isArray(params)) throw new HttpError(400, "params はオブジェクトで送ってください");
+    return { name, params: params as Record<string, unknown>, body: b };
+  };
+
+  /** One of the server-side table's requests, with a log line (stopped ones too). */
+  const logged = async (asker: Asker, name: string, what: string, work: () => Promise<{ answer: Answer; note: string }>): Promise<Answer> => {
+    const started = Date.now();
+    try {
+      const { answer, note } = await work();
+      log(`${by(asker)}api/${name}.sql ${what}: ${note}、${Date.now() - started} ms`);
+      return answer;
+    } catch (e) {
+      if (e instanceof QueryAborted) log(`${by(asker)}api/${name}.sql ${what}: 止めました（見る人が要求を取り消しました）、${Date.now() - started} ms`);
+      throw e;
+    }
+  };
+
+  /** Arrow, gzipped on the way when it is large. */
+  const arrowAnswer = async (asked: Asked, result: ResultSet, extra: Record<string, string> = {}): Promise<Answer> => {
+    let bytes = toArrowStream(result);
+    const headers: Record<string, string> = { "Content-Type": ARROW_STREAM, "Cache-Control": "no-store", "X-DevBI-Rows": String(result.rows.length), ...extra, Vary: "Accept-Encoding" };
+    // Arrow keeps text as it is: gzip makes it several times smaller on the way.
+    if (bytes.byteLength > 8192 && /\bgzip\b/.test(asked.header("accept-encoding") ?? "")) {
+      bytes = await gzipAsync(bytes, { level: 4 });
+      headers["Content-Encoding"] = "gzip";
+    }
+    headers["Content-Length"] = String(bytes.byteLength);
+    return { status: 200, headers, body: bytes };
+  };
+
+  /** `POST api/rows`: one block of the filtered, sorted rows (and their count, with `count: true`). */
+  const rows = async (asked: Asked, asker: Asker, mode: Mode): Promise<Answer> => {
+    const { name, params, body } = await tableRequest(asked, asker, mode);
+    const { start, end } = body;
+    if (typeof start !== "number" || typeof end !== "number" || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start) {
+      throw new HttpError(400, "start と end は 0 以上の整数で送ってください（end の行は含みません）");
+    }
+    if (end - start > MAX_BLOCK) throw new HttpError(400, `一度に読めるのは ${MAX_BLOCK.toLocaleString("en-US")} 行までです（end - start）`);
+    if (body.count !== undefined && typeof body.count !== "boolean") throw new HttpError(400, "count は true か false で送ってください");
+    return logged(asker, name, `${start}–${end}`, async () => {
+      const w = await wrapped(name, params, asker, mode);
+      if (!w.key.length) throw new HttpError(400, `${w.rel}: サーバーで絞る表には -- key: の行が要ります（どの行も同じ順に並べるため）`);
+      const { dialect } = w.conn;
+      // (SQL Server and Oracle fetch at least one row: a request for the count alone reads one and sends none)
+      const take = Math.max(end - start, 1);
+      const page = w.statement("*", (b) => tailOf(dialect, { where: w.ss.where(body, b), orderBy: w.ss.orderBy(body.sort, w.parts.order, w.key), page: { offset: start, limit: take } }));
+      const counting = body.count ? w.statement("COUNT(*) AS devbi_n", (b) => tailOf(dialect, { where: w.ss.where(body, b) })) : undefined;
+      // Both at once (the first block of a table); one failing stops the other.
+      const both = new AbortController();
+      const signal = asked.signal ? AbortSignal.any([asked.signal, both.signal]) : both.signal;
+      let result: ResultSet;
+      let total: number | undefined;
+      try {
+        [result, total] = await Promise.all([
+          runSql(w.conn, name, page.sql, page.params, { maxRows: take, signal }, personOf(asked, asker)).then((r) =>
+            r.rows.length > end - start ? { ...r, rows: r.rows.slice(0, end - start) } : r,
+          ),
+          counting ? runSql(w.conn, name, counting.sql, counting.params, { maxRows: 1, signal }, personOf(asked, asker)).then((r) => Number(r.rows[0]?.[0] ?? 0)) : undefined,
+        ]);
+      } catch (e) {
+        both.abort();
+        throw e;
+      }
+      const extra: Record<string, string> = total !== undefined ? { "X-DevBI-Total-Rows": String(total) } : {};
+      return { answer: await arrowAnswer(asked, result, extra), note: `${result.rows.length} 行${total !== undefined ? `（全部で ${total.toLocaleString("en-US")} 行）` : ""}` };
+    });
+  };
+
+  /** `POST api/values`: one column's values for its filter's list, with the other columns' filters. */
+  const values = async (asked: Asked, asker: Asker, mode: Mode): Promise<Answer> => {
+    const { name, params, body } = await tableRequest(asked, asker, mode);
+    const limit = body.limit ?? MAX_LIST;
+    if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_LIST) throw new HttpError(400, `limit は 1 から ${MAX_LIST.toLocaleString("en-US")} までの整数で送ってください`);
+    return logged(asker, name, "values", async () => {
+      const w = await wrapped(name, params, asker, mode);
+      const col = w.ss.column(body.column, "column");
+      const { dialect } = w.conn;
+      const { expr, byDay } = w.ss.listed(col);
+      // NULL (every blank) first, so that a list cut at the limit still says there are blanks
+      const nullsFirst = dialect === "postgres" || dialect === "oracle" ? " NULLS FIRST" : "";
+      const st = w.statement(`DISTINCT ${expr} AS devbi_v`, (b) => {
+        const where = w.ss.where(body, b, col.name);
+        const search = w.ss.search(col, body.search, b);
+        if (search) where.push(search);
+        // One more than the limit tells there are more.
+        return tailOf(dialect, { where, orderBy: [`devbi_v ASC${nullsFirst}`], page: { offset: 0, limit: limit + 1 } });
+      });
+      const result = await runSql(w.conn, name, st.sql, st.params, { maxRows: limit + 1, signal: asked.signal }, personOf(asked, asker));
+      const out: unknown[] = [];
+      let blank = false;
+      for (const [x] of result.rows) {
+        if (x === null || x === undefined || (typeof x === "string" && BLANK_TEXT.test(x))) blank = true;
+        // a day (`2026-04-01`), whether the database gives it with a time of 00:00 or not
+        else if (byDay && typeof x === "string") out.push(x.slice(0, 10));
+        else out.push(typeof x === "bigint" ? x.toString() : x);
+      }
+      // `""` is the blank (NULL or text of spaces only), first as in the table's list.
+      const listed = blank ? ["", ...out] : out;
+      const truncated = listed.length > limit;
+      const values = listed.slice(0, limit);
+      return { answer: json(200, { values, truncated }), note: `${values.length} 個${truncated ? "（打ち切り）" : ""}` };
+    });
+  };
+
+  /** `POST api/aggregate`: the filtered rows added up (`{ "金額": ["sum", "max"] }` → `{ "金額": { "sum": …, "max": … } }`). */
+  const aggregate = async (asked: Asked, asker: Asker, mode: Mode): Promise<Answer> => {
+    const { name, params, body } = await tableRequest(asked, asker, mode);
+    return logged(asker, name, "aggregate", async () => {
+      const w = await wrapped(name, params, asker, mode);
+      const aggs = w.ss.aggregates(body.aggs);
+      const out: Record<string, Record<string, unknown>> = {};
+      if (!aggs.length) return { answer: json(200, out), note: "集計なし" };
+      // By position (devbi_a0, devbi_a1…): a column's name is not written again as an alias.
+      const select = aggs.map((a, i) => `${w.ss.aggregate(a.col, a.fn)} AS devbi_a${i}`).join(", ");
+      const st = w.statement(select, (b) => tailOf(w.conn.dialect, { where: w.ss.where(body, b) }));
+      const result = await runSql(w.conn, name, st.sql, st.params, { maxRows: 1, signal: asked.signal }, personOf(asked, asker));
+      const row = result.rows[0] ?? [];
+      aggs.forEach((a, i) => {
+        let v = row[i] ?? null;
+        if (typeof v === "bigint") v = Number.isSafeInteger(Number(v)) ? Number(v) : v.toString();
+        (out[a.col.name] ??= {})[a.fn] = v;
+      });
+      return { answer: json(200, out), note: `${aggs.length} 個の集計` };
+    });
+  };
+
   const query = async (asked: Asked, asker: Asker, mode: Mode): Promise<Answer> => {
     // Signed in before anything else is read (the body, the file's name).
     if (mode.on && !asker.job && !asker.viewer) throw notSignedIn(asker);
-    const { name, params = {} } = ((await jsonBody(asked)) ?? {}) as { name?: unknown; params?: unknown };
+    const body = (await jsonBody(asked)) ?? {};
+    const { name, params = {} } = body as { name?: unknown; params?: unknown };
     if (typeof name !== "string" || !name) throw new HttpError(400, "name（api/ の SQL ファイルの名前）がありません");
     if (typeof params !== "object" || params === null || Array.isArray(params)) throw new HttpError(400, "params はオブジェクトで送ってください");
 
+    const b = body as Record<string, unknown>;
+    // The server-side table's Excel: every row its filters, search box and sort leave, in its order.
+    // (an empty one is none: `{}`, `[]`, "")
+    const given = (x: unknown) =>
+      typeof x === "string" ? x.trim() !== "" : Array.isArray(x) ? x.length > 0 : typeof x === "object" && x !== null ? Object.keys(x).length > 0 : x !== undefined && x !== null;
+    if ([b.columnFilters, b.sort, b.globalText].some(given)) {
+      return logged(asker, name, "query", async () => {
+        const w = await wrapped(name, params as Record<string, unknown>, asker, mode);
+        const st = w.statement("*", (binder) => tailOf(w.conn.dialect, { where: w.ss.where(b, binder), orderBy: w.ss.orderBy(b.sort, w.parts.order, w.key) }));
+        const result = await runSql(w.conn, name, st.sql, st.params, { maxRows: maxRows + 1, signal: asked.signal }, personOf(asked, asker));
+        if (result.rows.length > maxRows) {
+          throw new HttpError(422, `api/${name}.sql の結果が ${maxRows.toLocaleString("en-US")} 行を超えました。表の絞り込みかパラメーターで絞ってください`);
+        }
+        return { answer: await arrowAnswer(asked, result), note: `${result.rows.length.toLocaleString("en-US")} 行（表の絞り込み付き）` };
+      });
+    }
+
     const started = Date.now();
-    const result = await runAs(name, params as Record<string, unknown>, asker, mode);
+    const result = await runAs(name, params as Record<string, unknown>, asker, mode, asked.signal);
     let bytes = result.bytes;
     const headers: Record<string, string> = { "Content-Type": ARROW_STREAM, "Cache-Control": "no-store", "X-DevBI-Rows": String(result.rows), Vary: "Accept-Encoding" };
     // Arrow keeps text as it is: gzip makes it several times smaller on the way.
@@ -622,10 +963,12 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
         a = json(200, await describeAs(name, asker));
       } else {
         if (method !== "POST") throw new HttpError(405, "POST で呼んでください");
-        a = await query(asked, asker, mode);
+        const route = { query, rows, values, aggregate }[m[1] as "query" | "rows" | "values" | "aggregate"];
+        a = await route(asked, asker, mode);
       }
     } catch (e) {
-      const status = e instanceof HttpError || e instanceof DatasetError ? e.status : 500;
+      // 499: the browser stopped asking (nobody reads the answer; the line says so in the log).
+      const status = e instanceof QueryAborted ? 499 : e instanceof HttpError || e instanceof DatasetError ? e.status : 500;
       const message = (e as Error).message;
       if (status >= 500) log(message);
       // A 401 of DevBI's own says it knows row-level security (devbi-check --url; a login in front has its own 401).
@@ -640,7 +983,19 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
 
   return {
     async handle(req, res, request) {
-      const a = await answer(fromNode(req), request);
+      // The browser went away before the answer (another block, other filters): the database stops the SQL too.
+      const gone = new AbortController();
+      const onClose = () => {
+        if (!res.writableFinished) gone.abort();
+      };
+      res.once("close", onClose);
+      const signal = request?.signal ? AbortSignal.any([gone.signal, request.signal]) : gone.signal;
+      let a: Answer | undefined;
+      try {
+        a = await answer(fromNode(req, signal), request);
+      } finally {
+        res.off("close", onClose);
+      }
       if (!a) return false;
       res.writeHead(a.status, a.headers);
       if (a.body instanceof Readable) await pipeline(a.body, res).catch(() => undefined);
@@ -648,7 +1003,7 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
       return true;
     },
     async fetch(request, asked) {
-      const a = await answer(fromFetch(request), asked);
+      const a = await answer(fromFetch(request, asked?.signal), asked);
       if (!a) return undefined;
       if (!(a.body instanceof Readable)) return new Response((a.body as Uint8Array<ArrayBuffer> | undefined) ?? null, { status: a.status, headers: a.headers });
       // A snapshot file: closed when the browser goes away, also before the server starts sending (Next.js then

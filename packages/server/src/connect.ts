@@ -2,9 +2,9 @@ import path from "node:path";
 import { connectMssql } from "./mssql.js";
 import { connectMysql } from "./mysql.js";
 import { connectOracle } from "./oracle.js";
-import { DATE, TIMESTAMP, checkColumnNames, limited, loadDriver, typeOfValues, type ColumnType, type Connection, type Dialect, type ResultColumn } from "./result.js";
+import { DATE, QueryAborted, TIMESTAMP, checkColumnNames, limited, loadDriver, typeOfValues, type ColumnType, type Connection, type Dialect, type ResultColumn } from "./result.js";
 
-export { loadDriver, type ColumnType, type Connection, type DescribedColumn, type Dialect, type QueryOptions, type ResultColumn, type ResultSet } from "./result.js";
+export { loadDriver, QueryAborted, type ColumnType, type Connection, type DescribedColumn, type Dialect, type QueryOptions, type ResultColumn, type ResultSet } from "./result.js";
 
 const SCHEMES: Record<string, Dialect> = {
   postgres: "postgres",
@@ -102,6 +102,8 @@ async function connectSqlite(file: string): Promise<Connection> {
   return {
     dialect: "sqlite",
     async query(sql, params, options) {
+      // node:sqlite runs on this thread, to the end: a request that went away is only not started.
+      if (options?.signal?.aborted) throw new QueryAborted();
       const stmt = db.prepare(limited(sql, options?.maxRows));
       // Integers beyond 2^53 would otherwise throw.
       stmt.setReadBigInts(true);
@@ -193,11 +195,36 @@ async function connectPostgres(url: URL): Promise<Connection> {
   });
   // Without a listener, an idle connection being closed by the server would crash the process.
   pool.on("error", () => undefined);
+  /** Stop what a backend is running, from a connection of its own (the pool's may all be busy). */
+  const cancel = async (pid: number) => {
+    const other = new pg.Client({ connectionString: url.toString(), connectionTimeoutMillis: 10_000 });
+    other.on("error", () => undefined);
+    await other.connect();
+    try {
+      await other.query("SELECT pg_cancel_backend($1)", [pid]);
+    } finally {
+      await other.end().catch(() => undefined);
+    }
+  };
   return {
     dialect: "postgres",
     async query(sql, params, options) {
+      if (options?.signal?.aborted) throw new QueryAborted();
       const client = await pool.connect();
+      // The request went away: the server stops the statement, and the connection is closed, not used again (a
+      // cancel that comes late must not stop the next statement on it).
+      let aborted = false;
+      const abort = () => {
+        aborted = true;
+        cancel((client as unknown as { processID: number }).processID).catch(() => undefined);
+      };
+      options?.signal?.addEventListener("abort", abort, { once: true });
       try {
+        // stopped while it waited for the connection
+        if (options?.signal?.aborted) {
+          aborted = true;
+          throw new QueryAborted();
+        }
         // A read-only transaction: the server refuses any write, whatever the SQL says.
         // and dates in ISO form whatever the database's or user's DateStyle is (DevBI reads them as text).
         const timeout = options?.timeoutMs ? `; SET LOCAL statement_timeout = ${Math.round(options.timeoutMs)}` : "";
@@ -210,9 +237,11 @@ async function connectPostgres(url: URL): Promise<Connection> {
         return { columns, rows };
       } catch (e) {
         await client.query("ROLLBACK").catch(() => undefined);
+        if (aborted) throw new QueryAborted();
         throw e;
       } finally {
-        client.release();
+        options?.signal?.removeEventListener("abort", abort);
+        client.release(aborted || undefined);
       }
     },
     async describe(sql, params, options) {
