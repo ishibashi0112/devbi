@@ -103,6 +103,14 @@
         "button"
       ]
     },
+    "onOpen": {
+      "description": "read（既定）: 開いたらすぐ既定値で読む。wait: 開いたときは読まず、条件を入れて「表示」を押したときに初めて読む（apply は button になる）",
+      "type": "string",
+      "enum": [
+        "read",
+        "wait"
+      ]
+    },
     "tiles": {
       "type": "array",
       "items": {

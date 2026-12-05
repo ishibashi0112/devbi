@@ -216,6 +216,7 @@ revenue_fytd: { of: revenue, running: fiscal_year }   # 年度の始まりで戻
 | `params` | パラメーターの欄の設定（[レポート](#dashjson-の-params)） |
 | `fiscalYearStart` | パラメーターの既定値の `fiscal_year_start`（年度の始まり）の月。1〜12。既定は 1 |
 | `apply` | `"auto"`（既定。欄の値が決まるとすぐ表を読み直す）か `"button"`（「表示」を押したときに読み直す） |
+| `onOpen` | `"read"`（既定。開くとすぐ既定値で表を読む）か `"wait"`（開いたときはデータセットの表を読まず、条件を入れて「表示」を押したときに初めて読む。`apply` は `"button"` になる） |
 | `$schema` | エディタの補完用（[下記](#エディタでの補完と型pnpm-gen)）。DevBI は中身を見ない |
 
 ### タイル
@@ -1569,6 +1570,12 @@ SSRS のレポートのように、`api/<名前>.sql`（データセット）の
 - 複数の値は、1 つのパラメーターで 1,000 個まで送れます（サーバーの上限。「すべて」も同じ）。超えると表に「… 1,000 個までです」と出ます。候補が多いパラメーターは、`all` にせず、上の欄で候補を絞ります。
 - 値がないパラメーター（`optional` でなく、既定値もない）があると、表は読まずに「受注日（から）を入れてください」と出します。
 - 値は、欄で決まるとすぐに表を読み直します。dash.json に `"apply": "button"` と書くと、欄の右に「表示」のボタンが出て、押したときに読み直します（いくつも変えてから 1 回だけ読むとき）。候補の連動は、「表示」を押す前の欄の値で動きます。
+- `"apply": "button"` でも、開いたときは既定値ですぐ表を読みます。社内の照会画面のように、条件を入れて押すまでデータベースを読まない形にするときは、`"onOpen": "wait"` と書きます（`apply` は書かなくても `"button"` になります。`"auto"` と一緒には書けません）。
+  - 待つのは、データセットを読むタイル（`query.dataset` の表と、データセットを読む自作タイル）です。同じダッシュボードの指標ファイルのタイル（`read_api` で API を読むものも）は、開くとすぐ読みます。データセットを読むタイルがないダッシュボードには書けません（自作タイルがあれば書けます）。
+  - 開くと、欄（候補の一覧は読みます）と「表示」のボタンが出て、表は「条件を入れて「表示」を押してください」と出します。「更新」は押せません。
+  - 最初の「表示」は、欄を変えていなくても押せます。押したあとは `"apply": "button"` と同じです。
+  - 値の入ったリンク（`#/sales-search?from=2024-04-01`）や埋め込みの `params` で開いても、欄にその値が入るだけで、「表示」を押すまで読みません。
+  - GUI エディタのプレビューは、ボタンを待たずに既定値で読みます（列を選ぶため）。
 - 欄の値は、見る人が選べる絞り込みです。見てよい行の制限（権限）ではありません。人によって見てはいけない行があるなら、SQL の中を `:user.` で絞ります（[利用者ごとに見える行を変える](#利用者ごとに見える行を変える行レベル制御)）。値は、サーバーでも型を確かめます。
 
 ### dash.json の `params`
@@ -2112,7 +2119,7 @@ C:\inetpub\catalog\index.html: プロジェクト 3、ダッシュボード 8、
 | `useDevbiQuery`、`useTileSize`、`useTimeExtent` | [自作タイル](#自作タイルjsx)を参照 |
 | `useDevbiRows(query, { tileId? })` | `model` の行をそのまま読む（`explore` のタイルが使う）。期間とほかのタイルの選択（`tileId` のタイルのもの以外）で絞る。戻り値は `{ table, limit, truncated, newest, filters, loading, error }`（`table` は Apache Arrow の表で、新しいほうから `limit` 行まで。`truncated` は、それより多かったか） |
 | `useDevbi()` | ダッシュボードの文脈（`project`、`dashboard`、`engine`、`selection`、`view(name?)`、`params`（パラメーターの欄の値）、`readDataset(name, values)`、`refresh()`（「更新」））。`engine` は、はじめて読んだときに DuckDB-wasm を立ち上げる（データセットだけのダッシュボードは立ち上げない） |
-| `DevbiProvider` | `<Dashboard>` の中で使っている文脈。自分でタイルを並べるとき用 |
+| `DevbiProvider` | `<Dashboard>` の中で使っている文脈。自分でタイルを並べるとき用。`waitForApply` を付けると、データセットのタイルは `applyDraft()`（パラメーターの欄の「表示」）が呼ばれるまで読まない（`<Dashboard>` は `"onOpen": "wait"` のときに付ける） |
 | `createEngine({ bundle, baseUrl?, apiUrl?, fetch?, snapshots?, extensionRepository?, debug? })` | DuckDB-wasm を立ち上げる。`apiUrl` は `read_api` の API の場所（既定は `baseUrl` の下の `api/`。最後の `/` はなくてもよい）、`fetch` は API を呼ぶときに使う関数（ヘッダーを足すときなど）。`query(sql)`（結果はキャッシュする）、`table(sql)`（Arrow の表だけ。キャッシュしない。多い行用）と `loadView(view, { apiUrl?, fetch? })` を持つ（`loadView` に渡すと、そのビューだけほかの API から読む。同じエンジンで、API ごとに別の表になる。`useDevbi().engine` の `loadView(view)` は、そのダッシュボードの API と `fetch` で読む）。`snapshots` は[スナップショット](#毎朝のスナップショット)から読む SQL の名前と時刻で、`snapshotsOf(view)` はそのビューが読んだスナップショットと、作られた時刻を返す。ふつうは `<DevbiApp>` が自動で作る。エンジンのコード（DuckDB-wasm の JS と Apache Arrow）は最初の呼び出しで別のファイルとして読む |
 | `DashboardSelection` | クロスフィルタの状態（`set`、`clear`、`own`、`filtersFor`、`entries`、`subscribe`） |
 | `builtinTiles` | 組み込みタイルの一覧（`type` → `{ component }`。キーは組み込みの種類の名前だけなので `builtinTiles.bar.component` と書ける）。グラフ（`bar`、`line`、`area`）と `table` は `React.lazy` で、Observable Plot と spreadsheet-grid は、はじめて使うときに読む。自分で描くときは `<C {...props} />` の形で、`<Suspense>` の中に置く（関数として呼ばない。自作タイルは、もとから `<Suspense>` の中）。「[コードにする](#コードにする)」で書き出したファイルが使う |
