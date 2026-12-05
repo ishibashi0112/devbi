@@ -1,0 +1,31 @@
+{
+  "$schema": "../.devbi/dash.schema.json",
+  "title": "受注明細の検索",
+  "description": "条件を入れて「表示」を押すと読む、社内の照会画面のような形（開いただけではデータベースを読まない）",
+  "fiscalYearStart": 4,
+  "onOpen": "wait",
+  "tiles": [
+    {
+      "id": "lines",
+      "x": 0, "y": 0, "w": 12, "h": 10,
+      "type": "table",
+      "title": "受注明細",
+      "query": { "dataset": "order_lines" },
+      "options": {
+        "columns": [
+          { "field": "受注日", "pin": "left" },
+          "受注番号",
+          "行番号",
+          "顧客",
+          "地域",
+          "商品分類",
+          "商品",
+          { "field": "数量", "agg": "sum" },
+          { "field": "単価", "format": "¥#,##0" },
+          { "field": "金額", "format": "¥#,##0", "agg": "sum" }
+        ],
+        "totals": true
+      }
+    }
+  ]
+}

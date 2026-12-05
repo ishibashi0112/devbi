@@ -59,7 +59,7 @@ test("the API lists its SQL files and answers in Japanese when something is wron
   // the read_api of models/, and the choices of a dashboard's parameter (sales-report's regions).
   expect(schema.snapshots).toEqual([
     expect.objectContaining({ name: "sales_daily", params: { from: "2024-04-01" }, times: ["06:00"], models: ["sales_daily"], dashboards: [] }),
-    expect.objectContaining({ name: "regions", params: {}, times: ["06:00"], models: [], dashboards: ["sales-report"] }),
+    expect.objectContaining({ name: "regions", params: {}, times: ["06:00"], models: [], dashboards: ["sales-report", "sales-search"] }),
   ]);
   expect((await request.get(`/snapshots/${encodeURIComponent(schema.snapshots[0].file)}`)).status()).toBe(200);
   expect((await (await request.get("/api/schema")).json()).snapshots[0].updatedAt).toEqual(expect.any(String));

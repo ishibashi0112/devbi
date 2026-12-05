@@ -162,9 +162,20 @@ export function dashboardSchemas(names?: SchemaNames) {
         .enum(["auto", "button"])
         .optional()
         .describe("auto（既定）: 値が決まったらすぐ読み直す。button: 「表示」を押したときに読む（重い SQL のダッシュボード向け）"),
+      onOpen: z
+        .enum(["read", "wait"])
+        .optional()
+        .describe("read（既定）: 開いたらすぐ既定値で読む。wait: 開いたときは読まず、条件を入れて「表示」を押したときに初めて読む（apply は button になる）"),
       tiles: z.array(tile).describe("タイルの並び"),
     })
     .superRefine((d, ctx) => {
+      if (d.onOpen === "wait" && d.apply === "auto") {
+        ctx.addIssue({
+          code: "custom",
+          message: "onOpen が \"wait\" のときは「表示」のボタンで読みます。apply は書かないか \"button\" にしてください",
+          path: ["apply"],
+        });
+      }
       for (const name of Object.keys(d.params ?? {})) {
         if (reserved(name))
           ctx.addIssue({ code: "custom", message: "user で始まる名前（user.region など）は、ログインした人の値のために取ってあります", path: ["params", name] });
@@ -190,6 +201,8 @@ export interface Dashboard {
   fiscalYearStart?: number;
   /** `button`: the dataset tiles read again when 表示 is pressed, not as soon as a value is set. */
   apply?: "auto" | "button";
+  /** `wait`: the dataset tiles read nothing until 表示 is first pressed (and `apply` is `button`). */
+  onOpen?: "read" | "wait";
   tiles: TileSpec[];
 }
 
@@ -237,7 +250,8 @@ export function defineDashboard(data: unknown, name: string, source = `${name}.d
     rowHeight: d.rowHeight ?? 80,
     ...(d.params ? { params: d.params as Record<string, DashboardParamSpec> } : {}),
     ...(d.fiscalYearStart !== undefined ? { fiscalYearStart: d.fiscalYearStart } : {}),
-    ...(d.apply ? { apply: d.apply } : {}),
+    ...(d.apply || d.onOpen === "wait" ? { apply: d.onOpen === "wait" ? ("button" as const) : d.apply! } : {}),
+    ...(d.onOpen ? { onOpen: d.onOpen } : {}),
     tiles: d.tiles as TileSpec[],
   };
 }

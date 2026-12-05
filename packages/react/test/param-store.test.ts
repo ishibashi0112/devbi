@@ -109,6 +109,31 @@ describe("DashboardParams", () => {
     );
   });
 
+  it("with onOpen: wait, the tiles read nothing until the first 表示 (the choices are read)", async () => {
+    const r = reader();
+    const dashboard = defineDashboard({ title: "t", onOpen: "wait", tiles: [linesTile] }, "t", "dashboards/t.dash.json");
+    const s = new DashboardParams(dashboard, datasets, r.read, { regions: ["関東"] }, NOW, { wait: true });
+    const query = { dataset: "order_lines" };
+    expect(s.apply).toBe("button");
+    expect(s.waitsForApply()).toBe(true);
+    s.start();
+    await r.settle();
+    expect(r.calls).toEqual([{ name: "regions", params: {} }]);
+    expect(s.request(query, datasets.order_lines!)).toEqual({ apply: true });
+    s.set("to", "2026-11-30");
+    expect(s.request(query, datasets.order_lines!)).toEqual({ apply: true });
+    // The first 表示 reads, also with nothing changed in the bar; then as apply: "button".
+    s.applyDraft();
+    expect(s.waitsForApply()).toBe(false);
+    expect(s.request(query, datasets.order_lines!)).toEqual({ params: { from: "2026-01-01", to: "2026-11-30", regions: ["関東"] } });
+    s.set("to", null);
+    expect(s.value("to")).toBe("2026-11-30");
+    // Without the option (the GUI editor's preview, which has no bar), the same dashboard reads at once.
+    const preview = new DashboardParams(dashboard, datasets, r.read, { regions: ["関東"] }, NOW);
+    expect(preview.waitsForApply()).toBe(false);
+    expect(preview.request(query, datasets.order_lines!)).toEqual({ params: { from: "2026-01-01", to: null, regions: ["関東"] } });
+  });
+
   it("with apply: button, the tiles keep the applied values until 表示", async () => {
     const { s, settle } = store({ apply: "button", tiles: [linesTile] }, { from: "2024-04-01", regions: ["関東"] });
     s.start();

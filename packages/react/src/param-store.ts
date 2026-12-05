@@ -43,12 +43,24 @@ const key = (v: unknown) => String(v);
  * What a dataset tile sends: its parameters' values, or the labels of those still to fill in, or wait (choices), or
  * why it cannot be sent (more values than the API takes).
  */
-export type DatasetRequest = { params: Record<string, ParamValue> } | { missing: string[] } | { waiting: true } | { error: string };
+export type DatasetRequest =
+  | { params: Record<string, ParamValue> }
+  | { missing: string[] }
+  | { waiting: true }
+  | { error: string }
+  /** dash.json's `onOpen: "wait"`: nothing is read before the first 表示. */
+  | { apply: true };
 
-/** A tile's dataset has parameters to fill in first. Not an error: the tile says what to fill in. */
+/**
+ * A tile's dataset has parameters to fill in first, or waits for the first 表示 (`onOpen: "wait"`: no labels). Not an
+ * error: the tile says what to do.
+ */
 export class ParamsNeeded extends Error {
-  constructor(readonly labels: string[]) {
-    super(`${labels.join("、")}を入れてください`);
+  constructor(
+    readonly labels: string[],
+    message = `${labels.join("、")}を入れてください`,
+  ) {
+    super(message);
     this.name = "ParamsNeeded";
   }
 }
@@ -64,7 +76,8 @@ export class ParamsWaiting extends Error {
 /**
  * The parameters of one dashboard (the bar above the tiles) and their values. With `apply: "button"` the bar edits a
  * draft, which 表示 applies; the tiles read the applied values. The choices of a parameter (`values=<dataset>`) are
- * read with the draft values (cascading choices follow what is picked before 表示).
+ * read with the draft values (cascading choices follow what is picked before 表示). With `wait` (dash.json's `onOpen:
+ * "wait"`), the tiles read nothing until 表示 is first pressed; the choices are read from the start.
  */
 export class DashboardParams {
   readonly list: DashboardParam[];
@@ -81,6 +94,8 @@ export class DashboardParams {
   private started = false;
   /** Bumped by 更新: the tiles and the choices read again. */
   refreshes = 0;
+  /** 表示 has not been pressed yet, and the tiles wait for it (`onOpen: "wait"`). */
+  private waiting: boolean;
 
   constructor(
     private readonly dashboard: Dashboard,
@@ -88,11 +103,16 @@ export class DashboardParams {
     private readonly read: (dataset: string, params: Record<string, ParamValue>) => Promise<DatasetResult>,
     given: Record<string, ParamValue> = {},
     private readonly now = new Date(),
+    options: {
+      /** Read nothing until 表示 is first pressed (dash.json's `onOpen: "wait"`, where the bar shows the button). */
+      wait?: boolean;
+    } = {},
   ) {
     const { params, problems } = dashboardParams(dashboard, datasets);
     this.list = params;
     this.problems = problems;
-    this.apply = dashboard.apply ?? "auto";
+    this.waiting = !!options.wait;
+    this.apply = this.waiting ? "button" : (dashboard.apply ?? "auto");
     for (const p of params) {
       const g = Object.hasOwn(given, p.name) ? given[p.name] : undefined;
       let v: Value = g !== undefined ? g : this.defaultOf(p);
@@ -176,6 +196,11 @@ export class DashboardParams {
     return this.list.some((p) => !same(this.draft[p.name], this.applied[p.name]));
   }
 
+  /** The tiles wait for the first 表示 (`onOpen: "wait"`). */
+  waitsForApply(): boolean {
+    return this.waiting;
+  }
+
   /** Set a value from the bar: applied at once unless `apply: "button"`. */
   set(name: string, value: Value): void {
     const p = this.find(name);
@@ -187,9 +212,10 @@ export class DashboardParams {
     this.loadChoices();
   }
 
-  /** 表示: the tiles read the bar's values. */
+  /** 表示: the tiles read the bar's values (the first time with `onOpen: "wait"`, also when nothing changed). */
   applyDraft(): void {
-    if (!this.dirty()) return;
+    if (!this.dirty() && !this.waiting) return;
+    this.waiting = false;
     this.applied = { ...this.draft };
     this.changed();
   }
@@ -312,6 +338,7 @@ export class DashboardParams {
         );
       }
     }
+    if (this.waiting) return { apply: true };
     return this.valuesFor(dataset, this.applied, query);
   }
 
