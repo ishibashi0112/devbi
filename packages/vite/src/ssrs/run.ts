@@ -6,6 +6,7 @@ import { existsSync, lstatSync, statSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { convertReport, safeName, type ConnectionUse, type Converted, type ConvertedFile } from "./convert.js";
+import { linkOnTheWay } from "./files.js";
 import { RdlError, readRdl, type RdlReport } from "./rdl.js";
 
 export interface ImportOptions {
@@ -127,7 +128,7 @@ export async function importSsrs(options: ImportOptions): Promise<ImportResult> 
       return undefined;
     }
   };
-  const links = out.filter((f) => there(f)?.isSymbolicLink());
+  const links = out.filter((f) => linkOnTheWay(root, f.path) !== undefined);
   if (links.length) throw new ImportError(`書き出す先がリンクなので、何も書きませんでした（リンクの先のファイルを書き換えないため）: ${links.map((f) => f.path).join("、")}`);
   const existing = out.filter((f) => there(f) !== undefined);
   const used = new Set(converted.flatMap((c) => c.connectionKeys));
