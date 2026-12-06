@@ -61,6 +61,11 @@ export interface DevbiContextValue {
    * (`rows: "server"`) reads its rows from the server: a promise.
    */
   tables: Map<string, () => TableExport | undefined | Promise<TableExport | undefined>>;
+  /**
+   * Open another dashboard with values for its parameters (a table cell's `open`, SSRS's drill-through). Undefined
+   * where nothing can open one: `<Dashboard>` without `onOpenDashboard`, outside DevbiApp.
+   */
+  readonly openDashboard: ((name: string, params: Record<string, ParamValue>) => void) | undefined;
 }
 
 /** What a dataset table shows now: its columns, and its rows as the viewer filtered and sorted them. */
@@ -145,6 +150,7 @@ export function DevbiProvider({
   dashboard,
   params,
   waitForApply,
+  onOpenDashboard,
   children,
 }: {
   project: Project;
@@ -160,8 +166,12 @@ export function DevbiProvider({
    * bar has the button. Read when the store is made, like `params`.
    */
   waitForApply?: boolean;
+  /** Opens another dashboard (a table cell's `open`). Without it, such cells are not links. */
+  onOpenDashboard?: (name: string, params: Record<string, ParamValue>) => void;
   children: ReactNode;
 }) {
+  const open = useRef(onOpenDashboard);
+  open.current = onOpenDashboard;
   const first = useRef(params);
   const wait = useRef(waitForApply);
   wait.current = waitForApply;
@@ -229,6 +239,9 @@ export function DevbiProvider({
       },
       view,
       tables: new Map(),
+      get openDashboard() {
+        return open.current;
+      },
     };
   }, [project, dashboard]);
   // The choices (and `default=all`) are read once the dashboard is on the page, with or without the bar (the GUI

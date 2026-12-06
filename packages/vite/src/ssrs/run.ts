@@ -6,7 +6,7 @@ import { existsSync, lstatSync, statSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { convertReport, safeName, type ConnectionUse, type Converted, type ConvertedFile } from "./convert.js";
-import { RdlError, readRdl } from "./rdl.js";
+import { RdlError, readRdl, type RdlReport } from "./rdl.js";
 
 export interface ImportOptions {
   /** The project folder: api/, dashboards/ and ssrs/ are written in it. */
@@ -66,11 +66,18 @@ export async function importSsrs(options: ImportOptions): Promise<ImportResult> 
   const converted: Converted[] = [];
   const errors: string[] = [];
   const names = new Map<string, string>();
+  // The dashboards there will be (for drill-throughs): those in the project, and the reports being moved.
+  const nameOf = (file: string) => options.name ?? safeName(path.basename(file).replace(/\.rdl$/i, ""));
+  const inProject = existsSync(path.join(root, "dashboards"))
+    ? (await readdir(path.join(root, "dashboards"))).filter((f) => f.endsWith(".dash.json")).map((f) => f.slice(0, -".dash.json".length))
+    : [];
+  const dashboards = new Set([...inProject, ...files.map(nameOf)]);
+  const reports: { rel: string; name: string; rdl: RdlReport }[] = [];
   for (const file of files) {
     // As the notes name it: from the project (or the current folder), never a full path of someone's computer.
     const near = [root, cwd].map((d) => path.relative(d, file)).find((r) => r && !r.startsWith("..") && !path.isAbsolute(r));
     const rel = (near ?? path.basename(file)).split(path.sep).join("/");
-    const reportName = options.name ?? safeName(path.basename(file).replace(/\.rdl$/i, ""));
+    const reportName = nameOf(file);
     const other = names.get(reportName.toLowerCase());
     if (other) {
       errors.push(`${rel}: ${other} と同じ名前 ${reportName} になるので、飛ばしました（1 つずつ --name で名前を付けてください）`);
@@ -78,10 +85,37 @@ export async function importSsrs(options: ImportOptions): Promise<ImportResult> 
     }
     names.set(reportName.toLowerCase(), rel);
     try {
-      converted.push(convertReport(readRdl(await readFile(file)), { name: reportName, source: rel, ...(options.connections ? { connections: options.connections } : {}) }));
+      reports.push({ rel, name: reportName, rdl: readRdl(await readFile(file)) });
     } catch (e) {
       // One report that cannot be read does not stop the others of a folder.
       errors.push(`${rel}: ${e instanceof RdlError ? e.message : `読めませんでした（${e instanceof Error ? e.message : String(e)}）`}`);
+    }
+  }
+  const convert = (r: (typeof reports)[number], targetParams?: (dashboard: string) => readonly string[] | undefined) =>
+    convertReport(r.rdl, {
+      name: r.name,
+      source: r.rel,
+      dashboards,
+      ...(options.connections ? { connections: options.connections } : {}),
+      ...(targetParams ? { targetParams } : {}),
+    });
+  // The parameters of the dashboards drill-throughs open: those being written (a first pass), and those there.
+  const theirParams = new Map<string, readonly string[] | undefined>();
+  for (const r of reports) {
+    try {
+      const dash = convert(r).files.find((f) => f.path === `dashboards/${r.name}.dash.json`);
+      if (dash) theirParams.set(r.name.toLowerCase(), Object.keys((JSON.parse(dash.text) as { params?: object }).params ?? {}));
+    } catch {
+      // said by the second pass
+    }
+  }
+  const before = await paramsThere(root, inProject.filter((n) => !theirParams.has(n.toLowerCase())));
+  for (const [n, list] of before) theirParams.set(n.toLowerCase(), list);
+  for (const r of reports) {
+    try {
+      converted.push(convert(r, (d) => theirParams.get(d.toLowerCase())));
+    } catch (e) {
+      errors.push(`${r.rel}: ${e instanceof RdlError ? e.message : `読めませんでした（${e instanceof Error ? e.message : String(e)}）`}`);
     }
   }
   const out = converted.flatMap((c) => c.files);
@@ -143,4 +177,28 @@ export function formatImport(r: ImportResult, options: { force?: boolean; dryRun
   }
   if (r.written && r.converted.length) lines.push("", "次に: devbi-check で SQL をデータベースに流して確かめ、ssrs/ のメモの「手で直すこと」を片付けます。");
   return lines.join("\n");
+}
+
+/**
+ * The parameters in the bar of dashboards already in the project (a drill-through may open one moved before). Those
+ * that cannot be read are left out (not known: their values are written as they are).
+ */
+async function paramsThere(root: string, names: string[]): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  if (!names.length) return out;
+  try {
+    const [{ dashboardParams, parseDashboardJson }, { readDatasets }] = await Promise.all([import("devbi"), import("../index.js")]);
+    const { datasets } = await readDatasets(root, {});
+    for (const n of names) {
+      try {
+        const d = parseDashboardJson(await readFile(path.join(root, "dashboards", `${n}.dash.json`), "utf8"), n, `dashboards/${n}.dash.json`);
+        out.set(n, dashboardParams(d, datasets).params.map((p) => p.name));
+      } catch {
+        // not known
+      }
+    }
+  } catch {
+    // not known
+  }
+  return out;
 }

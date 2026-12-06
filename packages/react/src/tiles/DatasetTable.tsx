@@ -16,7 +16,7 @@ import {
 } from "@ishibashi0112/spreadsheet-grid/lite";
 import "@ishibashi0112/spreadsheet-grid/style.css";
 import {
-  choiceValue,
+  dashboardParams,
   tableColumnProblems,
   tableColumns,
   tableOptions,
@@ -27,11 +27,13 @@ import {
   type Row,
   type TableAggregate,
   type TableColumnView,
+  type TableOpen,
   type TileProps,
 } from "devbi";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { apiFolder, makeFormatters, serverBlockOf, useDevbi, useParamsVersion, type TableExport } from "../context.js";
 import { popups, useTheme } from "./grid-theme.js";
+import { openValues, typedValue } from "./open.js";
 import { aggregatesOf, ServerTable } from "./server-table.js";
 import { dateKey, fromDateKey } from "./util.js";
 
@@ -75,7 +77,7 @@ const SERVER_FILTERS = { ...FILTERS, boolean: "set" } as const;
  * A column as the grid shows it: the value it sorts, filters and finds by; the text from the dashboard's formats.
  * `server`: a server-side table's (the server filters, sorts and adds up; no groups).
  */
-function gridColumn(v: TableColumnView, kind: ValueKind, format: TileProps["format"], server: boolean): GridColumn<Row> {
+function gridColumn(v: TableColumnView, kind: ValueKind, format: TileProps["format"], server: boolean, link: ((r: Row) => boolean) | undefined): GridColumn<Row> {
   const { field: f, column: c } = v;
   const numeric = kind === "number";
   const style = c.style;
@@ -108,7 +110,16 @@ function gridColumn(v: TableColumnView, kind: ValueKind, format: TileProps["form
     valueFormatter: ({ row, value }) => format(row ? row[f.name] : value, f.name),
     // Copy what is shown (¥1,200 / 2026/4/1): Excel reads these as numbers and dates.
     formatClipboardValue: (_value: unknown, row: Row) => format(row[f.name], f.name),
+    // A cell that opens another dashboard (`open`) shows as a link: one with a value, in a row with every value to pass.
+    ...(link ? { cellClassName: ({ row }: { row?: Row }) => (row && link(row) ? "devbi-link" : undefined) } : {}),
   };
+}
+
+/** A column's `open` as the table uses it: the other dashboard's parameters, or what is wrong. */
+interface Opener {
+  open: TableOpen;
+  target: DashboardParam[];
+  problem?: string;
 }
 
 /** What the totals row writes before a value that is not a sum (as the grid writes it in a table in the browser). */
@@ -152,12 +163,15 @@ function fitWidths(columns: GridColumn<Row>[], first: readonly Row[], format: Ti
 
 /** A clicked row's value for a parameter (as its type; a list of one for a list). Undefined: none to put. */
 function paramValueOf(p: DashboardParam, raw: unknown): ParamValue | undefined {
-  const v = choiceValue(raw, p);
+  const v = typedValue(p, raw);
   if (v === undefined) return p.optional && !p.multiple ? null : undefined;
   return p.multiple ? [v] : v;
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** The console warnings already given (a column's `open` to a dashboard that is not there): once each. */
+const warned = new Set<string>();
 
 /**
  * The `table` tile of a dataset (a report): the SQL's rows in a read-only spreadsheet-grid, with the columns, groups,
@@ -199,9 +213,45 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
     if (kind) known.current.set(v.field.name, kind);
     return kind ?? known.current.get(v.field.name) ?? "text";
   });
-  const signature = JSON.stringify([views, kinds, server]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const base = useMemo(() => views.map((v, i) => gridColumn(v, kinds[i]!, format, server)), [signature]);
+  // Cells that open another dashboard (a column's `open`), where something can open one.
+  const canOpen = ctx.openDashboard !== undefined;
+  const openers = useMemo(() => {
+    const out = new Map<string, Opener>();
+    for (const c of options.columns ?? []) {
+      if (!c.open) continue;
+      const where = `options.columns の「${c.field}」の open`;
+      const name = c.open.dashboard;
+      const target = Object.hasOwn(ctx.project.dashboards, name) ? ctx.project.dashboards[name]! : undefined;
+      if (!target) {
+        // Not there (yet): the table shows, and the column's cells are not links.
+        const text = `DevBI: ${where}: ダッシュボード ${name} がありません（dashboards/${name}.dash.json）。この列のセルはリンクにしません`;
+        if (!warned.has(text)) {
+          warned.add(text);
+          console.warn(text);
+        }
+        continue;
+      }
+      const list = dashboardParams(target, ctx.project.datasets).params;
+      const lost = Object.keys(c.open.params).filter((n) => !list.some((p) => p.name.toLowerCase() === n.toLowerCase()));
+      const here = Object.values(c.open.params).flatMap((v) => (typeof v === "object" && "param" in v && !ctx.params.find(v.param) ? [v.param] : []));
+      const problem = lost.length
+        ? `${where}: ダッシュボード ${name} にパラメーター ${lost.join("、")} がありません${list.length ? `（あるのは ${list.map((p) => p.name).join("、")}）` : ""}`
+        : here.length
+          ? `${where}: このダッシュボードにパラメーター ${here.join("、")} がありません`
+          : undefined;
+      out.set(c.field, { open: c.open, target: list, ...(problem ? { problem } : {}) });
+    }
+    return out;
+  }, [options.columns, ctx.project, ctx.params]);
+  const linkColumns = canOpen ? [...openers].filter(([, o]) => !o.problem).map(([field]) => field) : [];
+  // Whether a row's cell is a link (the columns keep one function: it reads the table as it is now).
+  const isLink = useRef<(r: Row, column: string) => boolean>(() => false);
+  const signature = JSON.stringify([views, kinds, server, linkColumns]);
+  const base = useMemo(
+    () => views.map((v, i) => gridColumn(v, kinds[i]!, format, server, linkColumns.includes(v.field.name) ? (r) => isLink.current(r, v.field.name) : undefined)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [signature],
+  );
   const [columns, setColumns] = useState(base);
   const [shown, setShown] = useState(base);
   if (shown !== base) {
@@ -296,13 +346,34 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
     }
     ctx.params.setValues(values);
   };
-  const activeRow = useRef<Row | null>(null);
+  // A cell whose column has `open`: the other dashboard's values from its row, when it opens one.
+  const valuesFrom = (r: Row, column: string): Record<string, ParamValue> | undefined => {
+    const o = openers.get(column);
+    return o && !o.problem && ctx.openDashboard ? openValues(o.open, o.target, r, column, (n) => ctx.params.value(n)) : undefined;
+  };
+  isLink.current = (r, column) => valuesFrom(r, column) !== undefined;
+  const opensFrom = (r: Row, column: string): (() => void) | undefined => {
+    const values = valuesFrom(r, column);
+    const open = ctx.openDashboard;
+    const o = openers.get(column);
+    return values && open && o ? () => open(o.open.dashboard, values) : undefined;
+  };
+  const active = useRef<{ row: Row; column: string } | null>(null);
+  // New rows (another parameter's value): the grid keeps its active cell's place without saying so, so Enter waits
+  // until a cell is chosen again rather than act on a row no longer shown.
+  useEffect(() => {
+    active.current = null;
+  }, [rows]);
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    // Enter / Space on the active cell clicks its row; not in the search box or the find bar.
-    if (!click.length || (e.key !== "Enter" && e.key !== " ") || e.nativeEvent.isComposing || !activeRow.current) return;
+    // Enter / Space on the active cell clicks it (not with Shift, Ctrl, ⌘ or Alt); not in the search box or the find bar.
+    if ((e.key !== "Enter" && e.key !== " ") || e.nativeEvent.isComposing || !active.current) return;
+    if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
     if ((e.target as HTMLElement).closest("input, textarea, select, button, [contenteditable]")) return;
+    const opens = opensFrom(active.current.row, active.current.column);
+    if (!opens && !click.length) return;
     e.preventDefault();
-    toggle(activeRow.current);
+    if (opens) opens();
+    else toggle(active.current.row);
   };
 
   // What the Excel button writes: the table as the viewer has it (filtered, sorted, the columns shown; every row of a
@@ -384,6 +455,7 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
   const problem =
     problems[0] ??
     missing[0] ??
+    [...openers.values()].find((o) => o.problem)?.problem ??
     (unknown.length
       ? `options.click の ${unknown.join("、")} はこのダッシュボードのパラメーターにありません（dash.json の params に type を書くか、そのパラメーターを使うデータセットの表を置いてください）`
       : undefined);
@@ -438,12 +510,14 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
         ariaLabel={tile.title ?? tile.id}
         getRowClassName={(r) => (selected(r) ? "devbi-selected" : undefined)}
         onActiveCellChange={(cell) => {
-          activeRow.current = cell?.row ?? null;
+          active.current = cell ? { row: cell.row, column: cell.columnKey } : null;
         }}
-        onCellClick={({ row: r, event }) => {
-          // Shift / Ctrl / ⌘ + click extend or add to the selected cells for copying; they put no values.
+        onCellClick={({ row: r, columnKey, event }) => {
+          // Shift / Ctrl / ⌘ + click extend or add to the selected cells for copying; they open and put nothing.
           if (event.shiftKey || event.ctrlKey || event.metaKey) return;
-          toggle(r);
+          const opens = opensFrom(r, columnKey);
+          if (opens) opens();
+          else toggle(r);
         }}
       />
     </div>

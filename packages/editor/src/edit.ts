@@ -384,7 +384,7 @@ export function setColumnKey(rows: readonly ColumnRow[], field: string, key: str
   return rows.map((r) => (r.field === field ? { ...r, spec: withKey(r.spec, key, value, COLUMN_KEYS) } : r));
 }
 
-const COLUMN_KEYS = ["field", "label", "format", "width", "align", "pin", "hidden", "filter", "agg", "style"];
+const COLUMN_KEYS = ["field", "label", "format", "width", "align", "pin", "hidden", "filter", "agg", "style", "open"];
 
 /** `options.groupBy` as a list (it may be one name). */
 export function groupsOf(options: unknown): string[] {

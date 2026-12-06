@@ -192,7 +192,7 @@ export const TILE_TYPES = {
         input: "json",
         label: "列",
         description:
-          '出す列と順（データセットの表）。列の名前か { "field": 列の名前, "label", "format", "width", "align", "pin", "hidden", "filter", "agg", "style" }。書かなければ全部の列を SQL の順に',
+          '出す列と順（データセットの表）。列の名前か { "field": 列の名前, "label", "format", "width", "align", "pin", "hidden", "filter", "agg", "style", "open" }。書かなければ全部の列を SQL の順に',
         schema: {
           type: "array",
           items: {
@@ -222,6 +222,26 @@ export const TILE_TYPES = {
                         additionalProperties: false,
                       },
                     ],
+                  },
+                  open: {
+                    type: "object",
+                    description: 'セルのクリックで別のダッシュボードを開く（SSRS のドリルスルー）: { "dashboard": "受注明細", "params": { "受注番号": "受注番号" } }',
+                    properties: {
+                      dashboard: { type: "string", description: "開くダッシュボードの名前（dashboards/<名前>.dash.json）" },
+                      params: {
+                        type: "object",
+                        description: "開くダッシュボードのパラメーター → 値: 行の列の名前、{ \"param\": このダッシュボードのパラメーター }、{ \"value\": 値 }",
+                        additionalProperties: {
+                          anyOf: [
+                            { type: "string", description: "クリックした行の列の名前" },
+                            { type: "object", properties: { param: { type: "string" } }, required: ["param"], additionalProperties: false },
+                            { type: "object", properties: { value: { type: ["string", "number", "boolean"] } }, required: ["value"], additionalProperties: false },
+                          ],
+                        },
+                      },
+                    },
+                    required: ["dashboard"],
+                    additionalProperties: false,
                   },
                 },
                 required: ["field"],

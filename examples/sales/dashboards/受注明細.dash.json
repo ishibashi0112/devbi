@@ -1,0 +1,27 @@
+{
+  "$schema": "../.devbi/dash.schema.json",
+  "title": "受注明細",
+  "apply": "button",
+  "params": { "受注番号": {} },
+  "tiles": [
+    {
+      "id": "明細の表",
+      "x": 0, "y": 0, "w": 12, "h": 10,
+      "type": "table",
+      "query": { "dataset": "受注明細.明細" },
+      "options": {
+        "columns": [
+          { "field": "行番号", "label": "行" },
+          "受注日",
+          { "field": "顧客", "label": "顧客名" },
+          "商品分類",
+          "商品",
+          { "field": "数量", "format": "#,##0", "agg": "sum" },
+          { "field": "単価", "format": "¥#,##0" },
+          { "field": "金額", "format": "¥#,##0", "agg": "sum" }
+        ],
+        "totals": true
+      }
+    }
+  ]
+}

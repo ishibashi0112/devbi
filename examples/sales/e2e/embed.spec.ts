@@ -150,6 +150,7 @@ test("from JavaScript: the list of dashboards, mount to switch, mountAll for ele
     "sales-report",
     "sales-search",
     "受注一覧",
+    "受注明細",
   ]);
 
   // The page's own menu calls mount() with another dashboard: the Excel one, with the JSX tile.
@@ -169,9 +170,52 @@ test("from JavaScript: the list of dashboards, mount to switch, mountAll for ele
     return devbi.mountAll();
   });
   expect(added).toBe(1);
-  await expect(page.locator("#later .devbi-error")).toHaveText("ダッシュボード nope がありません（あるのは sales, sales-daily, sales-db, sales-explore, sales-malloy, sales-report, sales-search, 受注一覧）");
+  await expect(page.locator("#later .devbi-error")).toHaveText("ダッシュボード nope がありません（あるのは sales, sales-daily, sales-db, sales-explore, sales-malloy, sales-report, sales-search, 受注一覧, 受注明細）");
   await page.evaluate(() => (window as unknown as { DevBI: Devbi }).DevBI.unmount("#later"));
   await expect(page.locator("#later")).toBeEmpty();
+  expect(errors).toEqual([]);
+});
+
+test("open from an embedded table: the cells are links only when the page passes onOpenDashboard, which mounts the other dashboard (read at once)", async ({ page }) => {
+  const { errors } = await open(page);
+  const reads: { name: string; params: Record<string, unknown> }[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/query")) reads.push(r.postDataJSON());
+  });
+  await page.evaluate(() => (window as unknown as { DevBI: Devbi }).DevBI.mount("#report-area", { dashboard: "受注一覧", params: { 終了日: "2026-10-30" } }));
+  const orders = tile(page, "受注の表");
+  await expect(orders.locator(".ssg-total-row").last()).toHaveText("合計37,266¥120,950,040");
+  await expect(orders.locator(".devbi-link")).toHaveCount(0);
+
+  // The page's function: it shows the other dashboard in the same place, with the values, without waiting for 表示.
+  await page.evaluate(() => {
+    const devbi = (window as unknown as { DevBI: Devbi }).DevBI;
+    const opened: unknown[] = [];
+    Object.assign(window, { opened });
+    const onOpenDashboard = (dashboard: string, params: Record<string, unknown>) => {
+      opened.push([dashboard, params]);
+      devbi.mount("#report-area", { dashboard, params, readAtOnce: true, onOpenDashboard });
+    };
+    devbi.mount("#report-area", { dashboard: "受注一覧", params: { 終了日: "2026-10-30" }, onOpenDashboard });
+  });
+  const link = orders.locator(".ssg-body-cell.devbi-link").first();
+  await expect(link).toBeVisible();
+  const no = (await link.textContent())!.trim();
+  await link.click();
+  await expect(report(page).locator(".devbi-head h1")).toHaveText("受注明細");
+  await expect(tile(page, "明細の表").locator(".ssg-total-row").last()).toHaveText(/^合計[\d,]+¥[\d,]+$/);
+  expect(await page.evaluate(() => (window as unknown as { opened: unknown[] }).opened)).toEqual([["受注明細", { 受注番号: no }]]);
+  expect(reads.filter((r) => r.name === "受注明細.明細").map((r) => r.params)).toEqual([{ 受注番号: no }]);
+
+  // readAtOnce: a dashboard that waits for 表示 ("onOpen": "wait") reads at once.
+  const rows: unknown[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/rows")) rows.push(r.postDataJSON().params);
+  });
+  await page.evaluate(() => (window as unknown as { DevBI: Devbi }).DevBI.mount("#report-area", { dashboard: "sales-search", params: { customer: 1 }, readAtOnce: true }));
+  await expect(report(page).locator(".devbi-head h1")).toHaveText("受注明細の検索");
+  await expect(tile(page, "lines").locator(".ssg-body-cell").first()).toBeVisible();
+  expect(rows[0]).toEqual(expect.objectContaining({ customer: 1 }));
   expect(errors).toEqual([]);
 });
 

@@ -12,7 +12,10 @@
       "options": {
         "columns": [
           "受注日",
-          "受注番号",
+          {
+            "field": "受注番号",
+            "open": { "dashboard": "受注明細", "params": { "受注番号": "受注番号" } }
+          },
           { "field": "顧客", "label": "顧客名" },
           "商品",
           { "field": "数量", "format": "#,##0", "agg": "sum" },

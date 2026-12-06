@@ -44,7 +44,7 @@ describe("tableOptions", () => {
       "options.limit はありません（データセットの表の options は columns・groupBy・totals・search・click・rows）",
       "options.columns の 顧客 が 2 回あります",
       "options.columns[2]: field（列の名前）が要ります",
-      "options.columns[3].colour はありません（使えるのは field・label・format・width・align・pin・hidden・filter・agg・style）",
+      "options.columns[3].colour はありません（使えるのは field・label・format・width・align・pin・hidden・filter・agg・style・open）",
       "options.columns[3].width は 20 以上の数（px）で書きます",
       "options.columns[3].agg は sum・avg・min・max・count のどれかです",
       'options.columns[3].style は "bar"（データバー）・"scale"（色の濃さ）か { "chips": { "値": "good", … } } です',
@@ -57,6 +57,34 @@ describe("tableOptions", () => {
     ]);
     expect(options).toEqual({ columns: [{ field: "顧客" }, { field: "金額" }], groupBy: [], totals: false, search: true, rows: "client" });
     expect(tableOptions([]).problems).toEqual(["options はオブジェクトで書きます"]);
+  });
+
+  it("open: a cell that opens another dashboard, with values from the row, this dashboard's parameters or written here", () => {
+    const { options, problems } = tableOptions({
+      columns: [
+        { field: "顧客ID", open: { dashboard: "顧客", params: { id: "顧客ID", from: { param: "開始日" }, kind: { value: 1 }, all: { value: true } } } },
+        { field: "地域", open: { dashboard: "地域" } },
+        { field: "顧客", open: "顧客" },
+        { field: "金額", open: { dashboard: "x", params: { a: "", b: { param: 1 }, c: { value: null }, d: { param: "p", value: 1 } }, target: "_blank" } },
+      ],
+    });
+    expect(options.columns).toEqual([
+      { field: "顧客ID", open: { dashboard: "顧客", params: { id: "顧客ID", from: { param: "開始日" }, kind: { value: 1 }, all: { value: true } } } },
+      { field: "地域", open: { dashboard: "地域", params: {} } },
+      { field: "顧客" },
+      { field: "金額", open: { dashboard: "x", params: {} } },
+    ]);
+    expect(problems).toEqual([
+      'options.columns[2].open は { "dashboard": "ダッシュボードの名前", "params": { "そのパラメーター": "列の名前" } } で書きます',
+      "options.columns[3].open.target はありません（dashboard と params だけ）",
+      'options.columns[3].open.params.a は、列の名前か { "param": "このダッシュボードのパラメーター" } か { "value": 値 } です',
+      'options.columns[3].open.params.b は、列の名前か { "param": "このダッシュボードのパラメーター" } か { "value": 値 } です',
+      'options.columns[3].open.params.c は、列の名前か { "param": "このダッシュボードのパラメーター" } か { "value": 値 } です',
+      'options.columns[3].open.params.d は、列の名前か { "param": "このダッシュボードのパラメーター" } か { "value": 値 } です',
+    ]);
+    expect(tableColumnProblems(tableOptions({ columns: [{ field: "顧客", open: { dashboard: "顧客", params: { id: "ID", from: { param: "開始日" } } } }] }).options, FIELDS.map((f) => f.name))).toEqual([
+      "options.columns の「顧客」の open の「ID」は結果の列にありません（列: 顧客ID、地域、顧客、受注数、金額、最終受注日）",
+    ]);
   });
 
   it("rows: server has no groups, and no search box unless written", () => {

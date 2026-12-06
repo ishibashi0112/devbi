@@ -450,7 +450,22 @@ describe("devbi-check", () => {
           }),
           // a server-side table of a dataset with no -- key:
           tile("paged", 10, { type: "table", query: { dataset: "regions" }, options: { rows: "server" } }),
+          // cells that open other dashboards
+          tile("opens", 12, {
+            type: "table",
+            query: { dataset: "regions" },
+            options: {
+              columns: [
+                { field: "r", open: { dashboard: "detail", params: { region: "r", since: { param: "from" }, n: { value: "x" }, nope: "r", day: { param: "nope" } } } },
+                { field: "s", open: { dashboard: "gone" } },
+              ],
+            },
+          }),
         ],
+      }),
+      "dashboards/detail.dash.json": JSON.stringify({
+        params: { n: { type: "integer" } },
+        tiles: [tile("t", 0, { type: "table", query: { dataset: "lines" } })],
       }),
       "dashboards/r/Own.tsx": 'export const query = { dataset: "lines", params: { from: { param: "since" } } };\nexport default function T() {\n  return null;\n}\n',
     };
@@ -468,6 +483,10 @@ describe("devbi-check", () => {
       "error dashboards/r.dash.json タイル opts: options.totals は true か false です",
       "error dashboards/r.dash.json タイル opts: options.click の nope はこのダッシュボードのパラメーターにありません（dash.json の params に type を書くか、そのパラメーターを使うデータセットの表を置いてください）",
       'error dashboards/r.dash.json タイル paged: サーバーで絞る表（"rows": "server"）には、api/regions.sql に -- key: の行が要ります（どの行も同じ順に並べ、ページの境目で行が抜けたり重なったりしないように）',
+      "error dashboards/r.dash.json タイル opens: options.columns の「r」の open: ダッシュボード detail にパラメーター since・nope・day がありません（あるのは n・from・region）",
+      "error dashboards/r.dash.json タイル opens: options.columns の「r」の open: このダッシュボードにパラメーター nope がありません",
+      'error dashboards/r.dash.json タイル opens: options.columns の「r」の open: パラメーター n の値 "x" は整数ではありません',
+      "warning dashboards/r.dash.json タイル opens: options.columns の「s」の open: ダッシュボード gone がありません（dashboards/gone.dash.json）。作るまで、この列のセルはリンクになりません",
     ]);
     expect(Object.fromEntries(r.tiles.map((t) => [t.id, t.note]))).toEqual({
       // no DEVBI_DB: the columns' names are left unchecked
@@ -477,6 +496,8 @@ describe("devbi-check", () => {
       own: "エラー",
       opts: "エラー",
       paged: "エラー",
+      opens: "エラー",
+      t: "データセット lines（api/lines.sql）を読むタイル。データベースにつながらないため、列の名前は確かめていません。行はデータベースから読むため数えていません",
     });
   }, 60_000);
 

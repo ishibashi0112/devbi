@@ -3,7 +3,7 @@
  * data sources, datasets (the query, its parameters, its fields), report parameters, and the tables in the body.
  * Elements are read by their names without namespaces, so every schema version reads the same way.
  */
-import { at, child, children, parseXml, textAt, xmlText, type XmlElement } from "./xml.js";
+import { at, child, children, descendants, parseXml, textAt, xmlText, type XmlElement } from "./xml.js";
 
 export interface RdlDataSource {
   name: string;
@@ -121,6 +121,8 @@ export interface RdlItem {
   left: number;
   /** A table DevBI can read (`Tablix` that is not a matrix or a list, or a 2005 `Table`). */
   table?: RdlTable;
+  /** The reports its cells open (drill-throughs) when it is not such a table (a matrix, a list): they do not move. */
+  drills?: string[];
 }
 
 export interface RdlReport {
@@ -456,6 +458,10 @@ function readItems(reportItems: XmlElement | undefined, top = 0, left = 0, out: 
       else item.table = table;
     } else if (el.name === "Table") {
       item.table = readTable2005(el);
+    }
+    if (!item.table) {
+      const drills = [...new Set(descendants(el, "Drillthrough").map((d) => (textAt(d, "ReportName") ?? "").trim()))];
+      if (drills.length) item.drills = drills;
     }
     out.push(item);
   }

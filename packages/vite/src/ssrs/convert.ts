@@ -20,6 +20,16 @@ export interface ConvertOptions {
    * or the shared data source's name.
    */
   connections?: Record<string, string>;
+  /**
+   * The dashboards the project will have (those there and those being written): a drill-through to a report that is
+   * not one of them is left in the notes. Undefined: not known (nothing said).
+   */
+  dashboards?: ReadonlySet<string>;
+  /**
+   * The parameters (in the bar) of a dashboard a drill-through opens, when known: a value for one it does not have is
+   * left out, with a note (else that table would show an error). Undefined: not known.
+   */
+  targetParams?: (dashboard: string) => readonly string[] | undefined;
 }
 
 export interface ConvertedFile {
@@ -479,7 +489,7 @@ export function convertReport(report: RdlReport, options: ConvertOptions): Conve
     todo(
       `${what[item.type] ?? item.type} ${item.name} は移していません（${
         item.type === "Subreport" ? "サブレポートの中身を同じダッシュボードの表にするか、別のダッシュボードにします" : item.type === "List" ? "中の項目を表の列にするか、自作タイル（JSX）で書きます" : "DevBI のグラフは指標ファイル（models/）から作るか、データセットを読む自作タイル（JSX）で書きます"
-      }）。`,
+      }）。${lostDrills(item.drills)}`,
     );
   }
   for (const item of tableItems) {
@@ -492,10 +502,14 @@ export function convertReport(report: RdlReport, options: ConvertOptions): Conve
     if (tableItems.length > 1) tile.title = item.name;
     tile.query = { dataset: datasetName(ds) };
     if (item.type === "Matrix" || !item.table) {
-      todo(`マトリックス ${item.name}（列のグループのある表）は、DevBI の表では同じ形にできないので、データセットの列をそのまま並べました。列で分けて見るなら、指標ファイルの表かピボット（探索のタイル）にします。`);
+      todo(`マトリックス ${item.name}（列のグループのある表）は、DevBI の表では同じ形にできないので、データセットの列をそのまま並べました。列で分けて見るなら、指標ファイルの表かピボット（探索のタイル）にします。${lostDrills(item.drills)}`);
     } else {
-      const options = tableOptions(item.name, item.table, ds, currency, todo, info);
-      if (Object.keys(options).length) tile.options = options;
+      const tableOpts = tableOptions(item.name, item.table, ds, currency, todo, info, {
+        paramName: (n) => planOf(n)?.name,
+        ...(options.dashboards ? { dashboards: options.dashboards } : {}),
+        ...(options.targetParams ? { targetParams: options.targetParams } : {}),
+      });
+      if (Object.keys(tableOpts).length) tile.options = tableOpts;
     }
     tiles.push(tile);
     y += tile.h as number;
@@ -530,6 +544,20 @@ export function convertReport(report: RdlReport, options: ConvertOptions): Conve
     }
     params[plan.name] = Array.isArray(plan.default) ? { default: plan.default } : {};
   }
+  // A drill-through's values from this report's parameters: only those with a field in the bar.
+  for (const t of tiles) {
+    const columns = (t.options as { columns?: unknown[] } | undefined)?.columns ?? [];
+    for (const c of columns) {
+      const open = typeof c === "object" && c !== null ? (c as { field: string; label?: string; open?: { dashboard: string; params: Record<string, unknown> } }) : undefined;
+      if (!open?.open) continue;
+      for (const [k, v] of Object.entries(open.open.params)) {
+        const from = typeof v === "object" && v !== null && "param" in v ? (v as { param: string }).param : undefined;
+        if (from === undefined || Object.hasOwn(params, from)) continue;
+        delete open.open.params[k];
+        todo(`表 ${t.id} の「${open.label ?? open.field}」の列: クリックでレポート ${open.open.dashboard} を開くとき、パラメーター ${from} の値を ${k} に渡していました。${from} はこのダッシュボードの欄にないので、渡していません。`);
+      }
+    }
+  }
   const dashboard = {
     $schema: "../.devbi/dash.schema.json",
     title: name,
@@ -562,7 +590,20 @@ function cellText(cell: RdlCell | undefined): string | undefined {
   return undefined;
 }
 
-/** The table's `options`: its columns (labels, formats, hidden), groups and totals. */
+/** What a table's drill-throughs need to know of this report and the others. */
+interface DrillContext {
+  /** This report's parameter (by its RDL name) as the dashboard names it, if it has a field in the bar. */
+  paramName: (rdlName: string) => string | undefined;
+  dashboards?: ReadonlySet<string>;
+  targetParams?: (dashboard: string) => readonly string[] | undefined;
+}
+
+/** The end of a note on an item that does not move as a table: the reports its cells opened. */
+function lostDrills(reports: readonly string[] | undefined): string {
+  return reports?.length ? `セルのクリックで開いていたレポート（${reports.join("、")}）も移していません。` : "";
+}
+
+/** The table's `options`: its columns (labels, formats, hidden, drill-throughs), groups and totals. */
 function tableOptions(
   tableName: string,
   table: RdlTable,
@@ -570,6 +611,7 @@ function tableOptions(
   currency: string | undefined,
   todo: (t: string) => void,
   info: (t: string) => void,
+  reports: DrillContext,
 ): Record<string, unknown> {
   const options: Record<string, unknown> = {};
   const field = (n: string) => ds.fields.find((f) => f.name.toLowerCase() === n.toLowerCase());
@@ -612,19 +654,34 @@ function tableOptions(
     const text = cellText(cell);
     const label = cellText(table.header?.find((c) => c.col === cell.col));
     const where = `表 ${tableName} の${label ? `「${label}」の` : ` ${cell.col + 1} 列目の`}列`;
+    // A cell that does not become a column of the table (fixed text such as 「詳細」, an expression, an image…): its
+    // drill-through has no cell to open from.
+    const unmoved = () => {
+      for (const a of cell.actions) {
+        if (a.kind === "drillthrough") todo(`${where}: クリックでレポート ${a.report} を開いていました。DevBI でクリックで開けるのは SQL の列をそのまま出すセルなので、移していません（開くときに渡す値の列の open に書きます）。`);
+      }
+    };
     if (cell.other) {
+      unmoved();
       const what: Record<string, string> = { Image: "画像", Chart: "グラフ（データバー・スパークライン）", GaugePanel: "ゲージ（インジケーター）", Rectangle: "四角形", Subreport: "サブレポート", Tablix: "入れ子の表" };
       todo(`${where}: セルの中の${what[cell.other] ?? ` ${cell.other}`}は移していません。${cell.other === "GaugePanel" || cell.other === "Chart" ? "表の options の列の style（\"bar\" や \"scale\"）で近い形にできます。" : ""}`);
       continue;
     }
-    if (text === undefined || text === "") continue;
+    if (text === undefined || text === "") {
+      unmoved();
+      continue;
+    }
     const ref = fieldRef(text);
     if (ref === undefined) {
       if (isExpression(text)) todo(`${where}: 式（${text}）は移していません。SQL に列として書いてください。`);
+      unmoved();
       continue;
     }
     const col = column(ref);
-    if (col === undefined || seen.has(col)) continue;
+    if (col === undefined || seen.has(col)) {
+      unmoved();
+      continue;
+    }
     seen.add(col);
     const spec: Record<string, unknown> = { field: col };
     if (label && !isExpression(label) && label !== col) spec.label = label;
@@ -644,9 +701,17 @@ function tableOptions(
     }
     const agg = aggs.get(col);
     if (agg) spec.agg = agg;
+    let opens = false;
     for (const a of cell.actions) {
-      if (a.kind === "drillthrough") {
-        todo(`${where}: クリックでレポート ${a.report} を開いていました（${a.params.map((p) => `${p.name} ← ${p.value.trim().replace(/^=\s*/, "")}`).join("、") || "パラメーターなし"}）。今はまだ移していません。`);
+      if (a.kind === "drillthrough" && !opens) {
+        const open = drillThrough(a, where, column, todo, reports);
+        if (open) {
+          spec.open = open;
+          opens = true;
+          info(`${where}: クリックでレポート ${a.report} を開いていたので、セルのクリックでダッシュボード ${open.dashboard} を開く形（open）にしました。`);
+        }
+      } else if (a.kind === "drillthrough") {
+        todo(`${where}: クリックで開くレポートが 2 つ以上ありました。DevBI のセルが開くのは 1 つなので、${a.report} は移していません。`);
       } else if (a.kind === "hyperlink") {
         todo(`${where}: クリックで URL（${a.value.trim()}）を開いていました。今はまだ移していません。`);
       }
@@ -654,6 +719,13 @@ function tableOptions(
     columns.push(Object.keys(spec).length === 1 ? col : spec);
   }
   if (columns.length) options.columns = columns;
+  for (const row of table.others) {
+    for (const cell of row.cells) {
+      for (const a of cell.actions) {
+        if (a.kind === "drillthrough") todo(`表 ${tableName}: ${row.role === "group" ? "グループ" : "合計"}の行のクリックでレポート ${a.report} を開いていました。DevBI で開けるのは明細の行のセルからなので、移していません。`);
+      }
+    }
+  }
   const groupBy: string[] = [];
   for (const g of table.groups) {
     const refs = g.expressions.map((e) => fieldRef(e));
@@ -673,6 +745,66 @@ function tableOptions(
   if (table.filters) todo(`表 ${tableName}: 表の絞り込み（フィルター ${table.filters} 個）は移していません。SQL の WHERE に書いてください。`);
   if (table.sorts || table.groups.some((g) => g.sorts)) info(`表 ${tableName}: SSRS の表の並べ替えは移していません。最初の並びは SQL の ORDER BY です（見る人は列の見出しで並べ替えられます）。`);
   return options;
+}
+
+/**
+ * A drill-through (「レポートに移動」) as a column's `open`: the report's DevBI name, and its parameters' values from
+ * the row's fields, this report's parameters or written values. What cannot move goes to the notes.
+ */
+function drillThrough(
+  a: Extract<RdlCell["actions"][number], { kind: "drillthrough" }>,
+  where: string,
+  column: (field: string) => string | undefined,
+  todo: (t: string) => void,
+  reports: DrillContext,
+): { dashboard: string; params: Record<string, unknown> } | undefined {
+  if (a.report === "" || isExpression(a.report)) {
+    todo(`${where}: クリックで開くレポートが式（${a.report}）でした。移していません。`);
+    return undefined;
+  }
+  // The report's name as devbi-ssrs names its file (SharePoint mode gives `…/受注明細.rdl`); SSRS ignores case.
+  const base = safeName(lastPart(a.report).replace(/\.rdl$/i, ""));
+  const known = reports.dashboards ? [...reports.dashboards].find((d) => d.toLowerCase() === base.toLowerCase()) : undefined;
+  const dashboard = known ?? base;
+  if (reports.dashboards && known === undefined) {
+    todo(`${where}: クリックでレポート ${a.report} を開きます。そのレポートも devbi-ssrs で移してください（dashboards/${dashboard}.dash.json）。`);
+  }
+  const theirs = reports.targetParams?.(dashboard);
+  const params: Record<string, unknown> = {};
+  for (const p of a.params) {
+    // <Omit>true</Omit>: not passed. An expression decides it per row: DevBI passes it always.
+    if (p.omit !== undefined && /^=?\s*true$/i.test(p.omit)) continue;
+    if (p.omit !== undefined && isExpression(p.omit) && !/^=\s*false$/i.test(p.omit.trim())) {
+      todo(`${where}: クリックで開くレポートのパラメーター ${p.name} を渡すかどうかが式（${p.omit.trim()}）でした。DevBI ではいつも渡します。`);
+    }
+    let name = /^user$/i.test(p.name) ? `${p.name}_` : p.name;
+    if (theirs) {
+      const same = theirs.find((n) => n.toLowerCase() === name.toLowerCase());
+      if (same === undefined) {
+        todo(`${where}: クリックで開くレポート ${a.report} にパラメーター ${p.name} を渡していました。ダッシュボード ${dashboard} にはその欄がない（そのレポートのデータセットが使っていない）ので、渡していません。`);
+        continue;
+      }
+      name = same;
+    }
+    const f = fieldRef(p.value);
+    const ref = paramRef(p.value);
+    if (f !== undefined) {
+      const col = column(f);
+      if (col !== undefined) params[name] = col;
+    } else if (ref !== undefined) {
+      const here = reports.paramName(ref);
+      if (here !== undefined) params[name] = { param: here };
+      else todo(`${where}: クリックで開くレポートに、ないパラメーター ${ref} を渡していました。`);
+    } else if (!isExpression(p.value) || literalExpr(p.value) !== undefined) {
+      // As text in the parameter's own form (the other dashboard reads it as its type: "1" for an integer is 1).
+      const v = isExpression(p.value) ? literalExpr(p.value)! : p.value;
+      const d = dateLiteral(v);
+      params[name] = { value: d ? (d.time ? `${d.date}T${d.time}` : d.date) : /^(true|false)$/i.test(v.trim()) ? v.trim().toLowerCase() : v };
+    } else {
+      todo(`${where}: クリックで開くレポートのパラメーター ${p.name} の値が式（${p.value.trim()}）でした。移していません（SQL の列にすれば、列の名前で渡せます）。`);
+    }
+  }
+  return { dashboard, params };
 }
 
 function notesMarkdown(

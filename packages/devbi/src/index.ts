@@ -42,6 +42,7 @@ export {
   CHIP_TONES,
   TABLE_AGGREGATES,
   TABLE_OPTION_KEYS,
+  openColumns,
   tableOptions,
   tableColumnProblems,
   tableColumns,
@@ -51,6 +52,8 @@ export {
   type TableAggregate,
   type TableColumn,
   type TableColumnView,
+  type OpenValue,
+  type TableOpen,
   type TableOptions,
 } from "./table.js";
 export {

@@ -159,6 +159,8 @@ export const css = `
 .devbi-table-grid .devbi-dimmed { opacity: 1; }
 .devbi-table-grid .ssg-body-cell.devbi-dimmed { opacity: 0.45; }
 .devbi-table-grid .ssg-body-cell.devbi-selected { background: var(--devbi-accent-soft); }
+/* A cell that opens another dashboard (a column's open: SSRS's drill-through). */
+.devbi-table-grid .ssg-body-cell.devbi-link { color: var(--devbi-accent); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .devbi-pivot tbody th { font-weight: 500; }
 .devbi-pivot tbody td { cursor: pointer; }
 .devbi-pivot .devbi-total, .devbi-pivot tfoot th { font-weight: 650; }
