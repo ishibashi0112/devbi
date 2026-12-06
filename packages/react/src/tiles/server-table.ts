@@ -32,7 +32,8 @@ export function presetRange(preset: string, now: Date): { from: string; to: stri
 
 /**
  * The grid's filters as the server reads them: a date preset (today, this month, the last 30 days) as the days it
- * is for the viewer now (the server's today may be another day), an unknown one as no condition (as the grid does).
+ * is for the viewer now (the server's today may be another day), an unknown one as no condition (as the grid does);
+ * a true / false column's list (the grid's `set`) as a list of text, which the server reads as はい / いいえ.
  */
 export function serverFilters(filters: Record<string, ColumnFilterValue> | undefined, now: Date): Record<string, unknown> | undefined {
   if (!filters || !Object.keys(filters).length) return undefined;
@@ -43,6 +44,8 @@ export function serverFilters(filters: Record<string, ColumnFilterValue> | undef
       const condition = range ? { mode: "range", ...range } : null;
       if (!condition && !f.set) continue;
       out[key] = { ...f, condition };
+    } else if (f.kind === "set") {
+      out[key] = { kind: "textSet", condition: null, set: { mode: f.mode ?? "include", values: f.values } };
     } else {
       out[key] = f;
     }
@@ -91,8 +94,9 @@ export type Totals = Record<string, Record<string, unknown>>;
  */
 export class ServerTable {
   private block: { first: readonly Row[]; info: ServerBlock };
-  /** Row counts by filters (not sort): asked once with the first block of each. */
+  /** Row counts by filters (not sort): asked once with the first block of each (or cut by a block that came short). */
   private counts = new Map<string, number>();
+  /** The totals asked last (read, being read, or failed: asked again with other filters, options, parameters or 更新). */
   private totalsKey: string | undefined;
   private totalsAbort: AbortController | undefined;
   /** The filters of the last block read (the totals are read again with them when the options change). */
@@ -123,6 +127,7 @@ export class ServerTable {
     this.block = { first, info };
     this.counts.clear();
     this.totalsKey = undefined;
+    this.onMessage("totals", null);
   }
 
   /** What the totals row and the styles add up changed (options): read again. */
@@ -145,15 +150,19 @@ export class ServerTable {
     this.last = { q, filterKey };
     this.readTotals(q, filterKey);
     const plain = !q.columnFilters && !q.globalText;
+    const known = this.counts.get(filterKey) ?? (plain ? info.total : undefined);
     if (plain && !q.sort && startIndex === 0 && endIndex <= SERVER_BLOCK) {
-      return { rows: first.slice(0, endIndex), totalRowCount: info.total };
+      this.onMessage("rows", null);
+      return { rows: first.slice(0, endIndex), totalRowCount: known! };
     }
-    const known = plain ? info.total : this.counts.get(filterKey);
     const r = await readBlock({ ...this.call(q, signal), start: startIndex, end: endIndex, count: known === undefined, key: this.key });
+    let total = known ?? r.total ?? r.rows.length;
+    // Fewer rows than counted (deleted since): the table ends where they do, not with rows that never come.
+    if (r.rows.length < endIndex - startIndex && startIndex + r.rows.length < total) total = startIndex + r.rows.length;
     // (from a table restarted since: its rows, not counted for the new one)
-    if (r.total !== undefined && this.block.info === info) this.counts.set(filterKey, r.total);
+    if (this.block.info === info && total !== known) this.counts.set(filterKey, total);
     this.onMessage("rows", null);
-    return { rows: r.rows, totalRowCount: known ?? r.total ?? r.rows.length };
+    return { rows: r.rows, totalRowCount: total };
   }
 
   /** The totals and ranges of these filters, when they are not the ones read last (one request at a time). */
@@ -173,8 +182,9 @@ export class ServerTable {
       },
       (e: unknown) => {
         if (abort.signal.aborted) return;
-        // read again with the next block
-        this.totalsKey = undefined;
+        // Not the last filters' sums under these rows; not asked again with every block (a column the database cannot
+        // add up, a busy server), only with other filters, options, parameters or 更新.
+        this.onTotals({});
         this.onMessage("totals", e instanceof Error ? e.message : String(e));
       },
     );
@@ -194,5 +204,11 @@ export class ServerTable {
   /** Every row the grid's filters leave, in its order (for Excel): the dataset's SQL with them, read once. */
   readAll(query: Parameters<typeof tableQuery>[0]): Promise<{ rows: Row[] }> {
     return readFiltered({ ...this.call(tableQuery(query)), key: this.key });
+  }
+
+  /** Those rows added up now (for Excel: the totals row on the page may still be reading other filters' sums). */
+  sumsOf(query: Parameters<typeof tableQuery>[0], aggs: Record<string, TableAggregate[]>): Promise<Totals> {
+    const { sort: _, ...filters } = tableQuery(query);
+    return readTotals({ ...this.call(filters), aggs });
   }
 }

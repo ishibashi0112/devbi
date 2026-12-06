@@ -22,6 +22,7 @@ describe("the grid's query as the API's", () => {
           出荷日: { kind: "dateSet", condition: { mode: "preset", preset: "nextWeek" }, set: null },
           納品日: { kind: "dateSet", condition: { mode: "preset", preset: "nextWeek" }, set: { mode: "include", values: ["2026-02-11"] } },
           地域: { kind: "set", mode: "include", values: ["関東"] },
+          済: { kind: "set", values: ["はい", ""] },
         },
         sort: [{ columnKey: "金額", direction: "desc" }],
         globalText: "  グリス ",
@@ -32,7 +33,9 @@ describe("the grid's query as the API's", () => {
       columnFilters: {
         受注日: { kind: "dateSet", condition: { mode: "range", from: "2026-02-10", to: "2026-02-10" }, set: null },
         納品日: { kind: "dateSet", condition: null, set: { mode: "include", values: ["2026-02-11"] } },
-        地域: { kind: "set", mode: "include", values: ["関東"] },
+        // (a true / false column's list: as text, the only kind of list the server takes)
+        地域: { kind: "textSet", condition: null, set: { mode: "include", values: ["関東"] } },
+        済: { kind: "textSet", condition: null, set: { mode: "include", values: ["はい", ""] } },
       },
       sort: [{ columnKey: "金額", direction: "desc" }],
       globalText: "グリス",
@@ -162,8 +165,55 @@ describe("ServerTable", () => {
     expect(messages).toEqual([["totals", "API の lines を読めません（400）: 列 x は合計に使えません"]]);
   });
 
+  it("clears what went wrong when the plain first block answers again (from memory, no request)", async () => {
+    const messages: [string, string | null][] = [];
+    const fetch = (async () => Response.json({ error: "混んでいます" }, { status: 503 })) as unknown as typeof globalThis.fetch;
+    const t = new ServerTable(first, info, { apiUrl: "http://x/api/", fetch }, ["n"], {}, () => {}, (what, m) => messages.push([what, m]));
+    await expect(t.dataSource.getRows({ startIndex: 0, endIndex: 100, query: { globalText: "x" }, signal })).rejects.toThrow("混んでいます");
+    await t.dataSource.getRows({ startIndex: 0, endIndex: 100, query: { globalText: "" }, signal });
+    expect(messages).toEqual([["rows", null]]);
+  });
+
+  it("does not keep the last filters' totals when these fail, nor ask again with every block", async () => {
+    const totals: unknown[] = [];
+    const asked: string[] = [];
+    const fetch = (async (url: string, init: RequestInit) => {
+      const what = url.split("/").pop()!;
+      asked.push(what);
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      if (what === "aggregate") return body.globalText ? Response.json({ error: "混んでいます" }, { status: 503 }) : Response.json({ 金額: { sum: 1200 } });
+      const n = Array.from({ length: 100 }, (_, i) => (body.start as number) + i);
+      return new Response(arrow.tableToIPC(arrow.tableFromArrays({ n: Int32Array.from(n) }), "stream") as Uint8Array<ArrayBuffer>, {
+        headers: { "Content-Type": "application/vnd.apache.arrow.stream", "X-DevBI-Total-Rows": "250" },
+      });
+    }) as unknown as typeof globalThis.fetch;
+    const t = new ServerTable(first, info, { apiUrl: "http://x/api/", fetch }, ["n"], { 金額: ["sum"] }, (x) => totals.push(x), () => {});
+    await t.dataSource.getRows({ startIndex: 0, endIndex: 100, query: {}, signal });
+    await new Promise((r) => setTimeout(r, 0));
+    await t.dataSource.getRows({ startIndex: 0, endIndex: 100, query: { globalText: "x" }, signal });
+    await new Promise((r) => setTimeout(r, 0));
+    await t.dataSource.getRows({ startIndex: 100, endIndex: 200, query: { globalText: "x" }, signal });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(totals).toEqual([{ 金額: { sum: 1200 } }, {}]);
+    expect(asked.filter((w) => w === "aggregate")).toHaveLength(2);
+  });
+
+  it("ends the table where the rows do when a block comes short (rows deleted since they were counted)", async () => {
+    const api = fakeApi(230);
+    const t = new ServerTable(first, info, { apiUrl: "http://x/api/", fetch: api.fetch }, ["n"], {}, () => {}, () => {});
+    const r = await t.dataSource.getRows({ startIndex: 200, endIndex: 300, query: {}, signal });
+    expect([r.rows.length, r.totalRowCount]).toEqual([30, 230]);
+    // and so does the first block from then on
+    expect((await t.dataSource.getRows({ startIndex: 0, endIndex: 100, query: {}, signal })).totalRowCount).toBe(230);
+  });
+
   it("says when the server has no server-side table (an older one, or a site of files)", async () => {
-    for (const answer of [new Response("Not Found", { status: 404 }), new Response("<!doctype html>", { headers: { "Content-Type": "text/html" } })]) {
+    for (const answer of [
+      new Response("Not Found", { status: 404 }),
+      new Response("<!doctype html>", { headers: { "Content-Type": "text/html" } }),
+      // the C# reference's IIS handler before it knew api/rows
+      Response.json({ error: "ありません" }, { status: 404 }),
+    ]) {
       const fetch = (async () => answer) as unknown as typeof globalThis.fetch;
       const t = new ServerTable(first, info, { apiUrl: "http://x/api/", fetch }, ["n"], {}, () => {}, () => {});
       await expect(t.dataSource.getRows({ startIndex: 100, endIndex: 200, query: {}, signal })).rejects.toThrow(

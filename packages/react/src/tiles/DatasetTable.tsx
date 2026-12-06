@@ -308,8 +308,6 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
   // What the Excel button writes: the table as the viewer has it (filtered, sorted, the columns shown; every row of a
   // collapsed group too, the grouping columns first).
   const byName = useMemo(() => new Map(fields.map((f) => [f.name, f])), [fields]);
-  const totalsNow = useRef(totals);
-  totalsNow.current = totals;
   useEffect(() => {
     const dates = new Set(views.flatMap((v, i) => (kinds[i] === "date" ? [v.field.name] : [])));
     const shownFieldsOf = (cols: { key: string; title: string }[]) =>
@@ -317,13 +315,16 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
         const f = byName.get(c.key);
         return f ? [{ ...f, label: c.title || f.label }] : [];
       });
-    // A server-side table: every row its filters leave, in its order, from the server; its totals as the page has them.
+    // A server-side table: every row its filters leave, in its order, and their totals, from the server.
     const readServer = async (): Promise<TableExport | undefined> => {
       const t = table.current;
       if (!grid.current || !t) return undefined;
       const state = grid.current.getState();
       const { columns: cols } = grid.current.getExportData({ scope: "view", rows: { start: 0, count: 1 } });
-      const { rows: all } = await t.readAll({ columnFilters: state.filters.columnFilters, sort: state.sort, globalText: state.filters.globalText });
+      const q = { columnFilters: state.filters.columnFilters, sort: state.sort, globalText: state.filters.globalText };
+      const sums: Record<string, TableAggregate[]> = {};
+      if (options.totals) for (const v of views) if (v.agg) sums[v.field.name] = [v.agg];
+      const [{ rows: all }, added] = await Promise.all([t.readAll(q), Object.keys(sums).length ? t.sumsOf(q, sums) : undefined]);
       const out = all.map((r) => {
         const row: Row = {};
         for (const c of cols) {
@@ -335,7 +336,7 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
       let total: Row | undefined;
       if (options.totals) {
         total = {};
-        for (const v of views) if (v.agg) total[v.field.name] = numberOf(totalsNow.current[v.field.name]?.[v.agg]) ?? null;
+        for (const v of views) if (v.agg) total[v.field.name] = numberOf(added?.[v.field.name]?.[v.agg]) ?? null;
       }
       return {
         fields: shownFieldsOf(cols),

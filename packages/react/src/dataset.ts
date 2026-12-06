@@ -84,7 +84,8 @@ async function post(o: TableCall, what: "rows" | "values" | "aggregate" | "query
           .json()
           .then((b: { error?: string }) => b.error)
           .catch(() => undefined);
-    if (!error && (page || res.status === 404 || res.status === 405)) {
+    // (404 for the dataset itself names its file; an older server's 404 or 405 does not, or says nothing)
+    if (page || ((res.status === 404 || res.status === 405) && !error?.includes(`api/${o.name}.sql`))) {
       throw new Error(
         `このサーバーはサーバーで絞る表（"rows": "server"）に対応していません（api/${what} がありません）。サーバーの DevBI を新しくするか、表の options の "rows" を外してください`,
       );
