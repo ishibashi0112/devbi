@@ -1,0 +1,436 @@
+# 設計: 書き戻し（自社のデータベースに入力する）
+
+- 状態: **設計**（作るのはまだ）。2026-12-05 に作成。同じ日に、持ち主が [一般企業でよく要る機能の検討](business-features.md) の線引きで「SQL ファイルで書き戻す」を選びました。[14 章](#14-決めること)を決めてから、[13 章](#13-作る順番pr-の分け方)の順で PR に分けて作り、決まった形を [reference.md](../reference.md) と [deploying.md](../deploying.md) に書きます。
+- このフォルダ（`docs/design/`）のファイルは、ドキュメントのサイトのページになりません。
+- 関係する設計: [行レベル制御](row-level-security.md)（利用者、`:user.`、`-- roles:`、開発サーバーの `devUsers` をそのまま使う）、[SQL のデータセット](sql-datasets.md)（`-- param:`、`-- key:`、表の `options` をそのまま使う）。
+- 画面のイメージ（作りもののデータ、操作できる）: <https://claude.ai/artifact/KPQmakDdsbd2u6E2Jvcdhe>
+
+## 1. 何をするか
+
+ダッシュボードの画面から、**自社のデータベースに書き込めるようにします**。書き込みは、サーバーに置いた SQL ファイル（`actions/*.sql`）1 つにつき 1 つの操作（アクション）だけです。ブラウザが送るのは、操作の名前とパラメーターの値だけです。
+
+```sql
+-- actions/visit_result.sql
+-- 訪問の結果を入れる。担当の本人だけ。
+-- param: id integer hidden
+-- param: version integer hidden
+-- param: result text label=結果 values=visit_results
+-- param: note text label=メモ optional max=400
+-- roles: 営業
+-- expect: 1
+UPDATE visits
+   SET result = :result, note = :note, status = '承認待ち',
+       version = version + 1, updated_by = :user.id, updated_at = CURRENT_TIMESTAMP
+ WHERE id = :id AND version = :version AND owner = :user.id
+```
+
+```json
+{ "id": "my-visits", "type": "table", "title": "自分の訪問予定",
+  "query": { "dataset": "my_visits" },
+  "options": { "actions": [ { "label": "結果を入れる", "action": "visit_result", "when": { "status": ["未入力", "差し戻し"] } } ] } }
+```
+
+画面では 3 つの形で使います（[7 章](#7-画面)）。
+
+1. **表の行のボタン**: 「結果を入れる」「承認」「差し戻し」。行の値をパラメーターに入れ、足りない値は入力欄で聞く。
+2. **入力のタイル**（`"type": "form"`）: 新しい行の登録。入力欄は SQL ファイルの先頭の `-- param:` から作る。
+3. **表の中で直す**: spreadsheet-grid のセルを直し、行ごとに操作を実行する。予算の数字のような、Excel のような一括の修正に。
+
+**なぜ入れるか**は [business-features.md の 3.3 と 5.10](business-features.md#510-書き戻し自社のデータベースに入力する) に書きました。短く言うと、kintone・Salesforce はデータがそれぞれのクラウドにあるので、基幹システムと合わせるのに CSV と FTP のつなぎが要ります。DevBI は自社のデータベースを直接読んでいるので、入力も同じ場所に書けば、データの置き場所は 1 つのままです。
+
+## 2. 前提
+
+### 2.1 書く先は、いつも自社のデータベース
+
+DevBI は、自分のデータの置き場所を持ちません。書く先は、`api/*.sql` が読んでいるのと同じ自社のデータベース（の、入力用の表かストアドプロシージャ）です。DevBI がデータベースの表を作ったり、列を足したりすることもしません（表はデータベースの側で作ります）。
+
+### 2.2 守れるのはサーバーだけ
+
+行レベル制御と同じく、ブラウザの中のもの（dash.json の `when`、ボタンを隠すこと、入力欄の候補）は守りになりません。ブラウザの開発者ツールから、どんな名前と値でも送れるからです。だれが・どの操作を・どの行に・どんな値で書けるかは、**すべてサーバーが決めます**（`-- roles:`、パラメーターの確かめ、SQL の `WHERE`）。
+
+### 2.3 読み取りの約束は変えない
+
+`api/*.sql` と `POST …/api/query` は、今と同じく読み取り専用です（SELECT と WITH だけ、読み取り専用のトランザクション）。書き込みは、別のフォルダ（`actions/`）、別の口（`POST …/api/action`）、別のデータベースのユーザー（`DEVBI_WRITE_DB`）で、読み取りの道とは混ぜません。`actions/` か `DEVBI_WRITE_DB` がなければ、今の DevBI とまったく同じです。
+
+## 3. 範囲
+
+v1 で作るもの:
+
+- `actions/*.sql` の読み方と確かめ（先頭のコメント、書ける文、パラメーター）
+- 書き込み用の接続（`DEVBI_WRITE_DB`）と、5 つのデータベースでの実行（トランザクション、変わった行の数）
+- `POST …/api/action`、`GET …/api/schema` の `actions`
+- 記録（だれが・いつ・どの操作を・どの値で・何行）
+- 画面: 表の行のボタン、入力のタイル、表の中で直す、実行のあとの読み直し、自作タイル（JSX）からの `useDevbiAction`
+- `devbi-serve`、Node（Next.js）、C#、開発サーバー（`devUsers`）
+- `devbi-check`、`pnpm gen`（パラメーターの型）、GUI エディタ、管理画面（操作の一覧）
+- `examples/sales` の見本（受注の対応状況とメモ）
+
+v1 で作らないもの（あとで考える）:
+
+- ファイルの添付（画像、PDF。置き場所と大きさの管理が要る）
+- 結果の行を返す操作（`INSERT … RETURNING`、`OUTPUT inserted.id`）。v1 は変わった行の数だけを返し、画面は読み直す
+- 1 つの操作で 2 つ以上の文。込み入った処理はストアドプロシージャに書く
+- CSV や Excel のファイルからの一括の取り込み
+- ワークフローのエンジン（分岐する経路、代理、期限）、画面からアプリと表を作る仕組み（[business-features.md の 5.9](business-features.md#59-線の外作らないもの)）
+- 静的なサイト（[deploying.md](../deploying.md) のパターン 1）での書き込み。サーバーがないので書けない
+- オフラインでの入力
+
+## 4. 全体の形
+
+```
+ブラウザ（表の行のボタン・入力のタイル・表の中で直す・useDevbiAction）
+   │  POST …/api/action  { "name": "visit_result", "params": { "id": 12, "version": 3, "result": "受注見込み" } }
+   │  （Content-Type: application/json、同じオリジン）
+   ▼
+サーバー（devbi-serve / Node・Next.js / C# / 開発サーバー）
+   1. ほかのサイトからのリクエストを断る ……………………… 403
+   2. 利用者（ホストが渡す）。いなければ ……………………… 401
+   3. actions/<name>.sql を読み、書き方を確かめる ………… 404・500
+   4. -- roles: を確かめる …………………………………………… 403
+   5. パラメーターを型・候補・長さで確かめる ………………… 400
+   6. 書き込み用の接続で、トランザクションを始め、1 文を実行
+   7. 変わった行の数を -- expect: と比べ、違えば取り消す … 409
+   8. 確定（コミット）し、記録を 1 行書く
+   ▼
+自社のデータベース（入力用の表、ストアドプロシージャ）
+   │
+   └─ 読み取りの API（api/*.sql）と基幹システムは、同じ表をそのまま読む
+```
+
+## 5. `actions/*.sql` の書き方
+
+### 5.1 先頭のコメント
+
+`api/*.sql` と同じく、ファイルの先頭から続く `--` のコメントに書きます。先頭のコメントより後ろに書くとエラーです（今の `-- param:` と同じ）。
+
+| 行 | 中身 |
+| --- | --- |
+| （ふつうの文） | 操作の説明。管理画面と GUI エディタに出す |
+| `-- param:` | パラメーター。書き方は今の `api/*.sql` と同じ（型、`label`、`default`、`values`、`optional`、`hidden`）。書き戻しでは、**SQL の中のパラメーターはすべて `-- param:` で型を書く**（型のないパラメーターはエラー）。`max` と `min` を足す（5.3） |
+| `-- roles:` | この操作をしてよい役割。**必ず書く**（ないとエラー）。全員に許すときも、`-- roles: *`（ログインした人すべて）とわざと書く |
+| `-- expect:` | 変わるはずの行の数（5.4）。UPDATE・DELETE・MERGE では**必ず書く** |
+| `-- connection:` | 接続先の名前。今と同じ（`DEVBI_WRITE_DB_<名前>` を使う） |
+| `-- log:` | `no-values` で、記録にパラメーターの値を書かない（名前だけ）。個人の情報を入れる操作に |
+
+`-- snapshot:`、`-- key:`、`-- access:` は、書き戻しでは使えません（エラー）。
+
+### 5.2 書ける文
+
+1 つのファイルに 1 つの文です。最初の言葉で決めます。
+
+| 最初の言葉 | データベース | 中身 |
+| --- | --- | --- |
+| `INSERT` | すべて | 新しい行。`INSERT … VALUES` と `INSERT … SELECT` |
+| `UPDATE` | すべて | 行を変える。`WHERE` が要る |
+| `DELETE` | すべて | 行を消す。`WHERE` が要る |
+| `MERGE` | SQL Server・Oracle・PostgreSQL 15 以上 | あれば変え、なければ足す |
+| `CALL` | PostgreSQL・Oracle・MySQL | ストアドプロシージャを呼ぶ（Oracle は `CALL 名前(…)` の形。`BEGIN … END;` は書けない） |
+| `EXEC` / `EXECUTE` | SQL Server | ストアドプロシージャを呼ぶ（`EXEC dbo.approve_visit @id = :id`） |
+
+断るもの（どこにあってもエラー）:
+
+- 表の形と権限を変える言葉: `CREATE`、`ALTER`、`DROP`、`TRUNCATE`、`RENAME`、`GRANT`、`REVOKE`、`DENY`
+- トランザクションを自分で動かす言葉: `BEGIN`、`COMMIT`、`ROLLBACK`、`SAVEPOINT`（DevBI が始めて、確定するため）
+- 文を組み立てて実行するもの: `EXEC(`・`EXECUTE(`（文字の SQL）、`sp_executesql`、`EXECUTE IMMEDIATE`、`PREPARE`
+- 外に出るもの、サーバーを動かすもの: `OPENROWSET`、`OPENDATASOURCE`、`OPENQUERY`、`xp_` で始まる名前、`USE`、`SHUTDOWN`、`KILL`、`BACKUP`、`RESTORE`、`DBCC`、`ATTACH`、`PRAGMA`
+- `SELECT … INTO`、2 つ目の文（`;` のあとに文があるもの）
+- `WHERE` のない `UPDATE`・`DELETE`（全部の行を変えたいときも `WHERE 1 = 1` とわざと書く）
+
+これは「うっかり」を止めるための確かめです。いちばん確かな守りは、書き込み用のデータベースのユーザーの権限です（[6.1](#61-データベースのユーザーを分ける)）。
+
+### 5.3 パラメーター
+
+- 型（`text`・`integer`・`number`・`date`・`datetime`・`boolean`）の確かめは、今と同じです。合わない値は `400` です。
+- `max` と `min` を足します。`text` は文字の数（既定は今と同じ 4,000）、数と日付は値の範囲です。
+- **`values` の候補を、サーバーでも確かめます。** 読み取りでは、候補は入力欄に出すだけでした。書き戻しでは、候補のデータセット（`api/visit_results.sql`）を、同じ利用者として読み、その 1 列目にない値を `400` で断ります。候補のデータセットにパラメーターがあるとき（顧客によって候補が変わる、など）は、サーバーでは確かめられないので、`devbi-check` が注意を出します。そのときは SQL の側で確かめます（`WHERE … AND EXISTS (SELECT 1 FROM visit_results WHERE code = :result)`、か外部キー）。
+- `optional` のないパラメーターに `null` や空の文字が来たら `400` です。
+- 複数の値（`integer[]`）は、今と同じく `IN (:ids)` の形でだけ使えます。まとめて承認するときに（`WHERE id IN (:ids) AND status = '承認待ち'`）。
+- `:user.id` と `:user.<属性>` は、行レベル制御と同じです。ブラウザから送ることはできません。
+- パラメーターの名前は、画面の入力欄と、表の列から値を入れるときの名前です（[7.1](#71-表の行のボタン)）。
+
+### 5.4 `-- expect:` と、2 人が同時に直したとき
+
+`-- expect:` は、変わるはずの行の数です。実行のあと、変わった行の数がこれに合わなければ、**取り消して（ロールバック）** `409` を返し、画面は「ほかの人が先に直したか、もう対象ではありません。読み直してください」と出して表を読み直します。
+
+| 書き方 | 意味 |
+| --- | --- |
+| `-- expect: 1` | ちょうど 1 行 |
+| `-- expect: 0-1` | 0 行か 1 行（あれば変える） |
+| `-- expect: 1+` | 1 行以上 |
+| `-- expect: any` | 何行でもよい（わざと決めないしるし） |
+
+- `INSERT … VALUES` は、書かなければ `1` とします（`ON CONFLICT` と `ON DUPLICATE KEY UPDATE` のあるものは、数が変わるので書かなければエラー）。`INSERT … SELECT` と、UPDATE・DELETE・MERGE は、書かなければエラーです。
+- `CALL`・`EXEC` は、データベースが変わった行の数を正しく返さないので、`-- expect:` は書けません。確かめはストアドプロシージャの中に書き、合わなければエラーを出します（[5.5](#55-利用者に見せるエラー)）。
+
+**同時に直したとき**は、版（`version`）の列で止めるのを勧めます。表を読むときに `version` も読み、操作に渡し、`WHERE … AND version = :version` で書き、`version = version + 1` で進めます。別の人が先に直していれば、変わる行が 0 になり、`-- expect: 1` で止まります。SQL Server の `rowversion` の列でも同じことができます。
+
+### 5.5 利用者に見せるエラー
+
+データベースのエラーは、今と同じく、ブラウザには短い文だけを返し、詳しいことはサーバーのログに書きます（表や列の名前を見せないため）。ただし、**SQL やストアドプロシージャがわざと出したエラーの文は、そのまま利用者に見せます**（`422`）。入力の決まり（「承認待ちのものだけ承認できます」「この日はもう予約があります」）を、データベースの側で書けるようにするためです。
+
+| データベース | わざと出すエラー |
+| --- | --- |
+| SQL Server | `THROW 50001, N'この日はもう予約があります', 1;`（番号 50000 以上） |
+| Oracle | `RAISE_APPLICATION_ERROR(-20001, 'この日はもう予約があります');`（-20000〜-20999） |
+| PostgreSQL | `RAISE EXCEPTION 'この日はもう予約があります';`（SQLSTATE `P0001`） |
+| MySQL・MariaDB | `SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'この日はもう予約があります';` |
+| SQLite | トリガーの中の `RAISE(ABORT, 'この日はもう予約があります')` |
+
+一意の制約（同じ番号の 2 つ目）や外部キーの違反は、「同じものがもうあります」「関係するデータがありません」のような決まった文にします。
+
+### 5.6 よくある書き方
+
+```sql
+-- actions/visit_new.sql。訪問の予定を足す。
+-- param: customer_id integer label=顧客 values=my_customers
+-- param: visit_at datetime label=日時
+-- param: purpose text label=目的 max=100
+-- roles: 営業
+INSERT INTO visits (customer_id, visit_at, purpose, owner, status, version, updated_by, updated_at)
+VALUES (:customer_id, :visit_at, :purpose, :user.id, '未入力', 0, :user.id, CURRENT_TIMESTAMP)
+```
+
+```sql
+-- actions/visit_approve.sql。まとめて承認する。課長だけ、自分の課の分だけ。
+-- param: ids integer[] hidden
+-- roles: 営業課長
+-- expect: 1+
+UPDATE visits SET status = '承認済み', approved_by = :user.id, approved_at = CURRENT_TIMESTAMP
+ WHERE id IN (:ids) AND status = '承認待ち'
+   AND owner IN (SELECT login FROM staff WHERE section = :user.section)
+```
+
+```sql
+-- actions/order_reserve.sql。在庫の引き当ては基幹のストアドプロシージャに任せる（SQL Server）。
+-- param: order_no text hidden
+-- roles: 受注
+EXEC dbo.reserve_stock @order_no = :order_no, @user = :user.id
+```
+
+あれば変え、なければ足す（予算の入力など）は、データベースごとに書き方が違います（SQL Server・Oracle は `MERGE`、PostgreSQL・SQLite は `INSERT … ON CONFLICT … DO UPDATE`、MySQL は `INSERT … ON DUPLICATE KEY UPDATE`）。PostgreSQL・SQLite・MySQL の形は `INSERT` で始まるので、`-- expect:` を書きます。PostgreSQL と SQLite は足しても変えても 1 行と数えるので `-- expect: 1`、MySQL の `ON DUPLICATE KEY UPDATE` は変えた行を 2 と数えるので `-- expect: 1+` にします（[9 章](#9-データベースごとの実行)）。
+
+## 6. 守り
+
+### 6.1 データベースのユーザーを分ける
+
+| 接続 | 変数 | ユーザーに与える権限 |
+| --- | --- | --- |
+| 読み取り（今のまま） | `DEVBI_DB`、`DEVBI_DB_<名前>` | SELECT だけ |
+| 書き込み（新しい） | `DEVBI_WRITE_DB`、`DEVBI_WRITE_DB_<名前>` | 入力用の表への INSERT・UPDATE（要るときだけ DELETE）と、決めたストアドプロシージャの EXECUTE だけ。SELECT は、`WHERE` と `values` で読む表だけ |
+
+- 名前を `DEVBI_DB_WRITE` にしないのは、今の読み取りの `-- connection: write` が `DEVBI_DB_WRITE` を読むためです（ぶつからないように、前を変えます）。
+- `actions/*.sql` の `-- connection: sales` は `DEVBI_WRITE_DB_SALES` を使います。**`DEVBI_DB` には戻りません。** 書き込み用の変数がなければ、その操作は使えません（`api/schema` に出さず、呼ぶと `404`。サーバーのログと `devbi-check` に理由を出す）。
+- 書き込み用と読み取り用の URL が同じなら、`devbi-check` が注意を出します（読み取りのユーザーに書き込みの権限があることになるため）。SQLite は同じファイルでよい（読み取りは読み取り専用で開くため）。
+- deploying.md に、SQL Server・PostgreSQL・Oracle・MySQL の権限の付け方（`GRANT INSERT, UPDATE ON visits TO devbi_write` など）を書きます。
+
+### 6.2 書き込みの口が開く条件
+
+- `actions/` のフォルダに SQL ファイルがあり、**かつ**その接続の `DEVBI_WRITE_DB` があるときだけです。
+- `devbi-serve --no-actions` と Node の `actions: false` で、ファイルがあっても閉じられます。
+- `actions/` の SQL は、`api/` と同じく、ビルドに入れず、開発サーバーもブラウザに渡しません（`server.fs.deny` に `**/actions/**/*.sql`）。
+
+### 6.3 利用者と役割
+
+- 書き戻しには、**いつも**ログインした利用者が要ります。行レベルのモードかどうかに関係なく、利用者がいなければ `401` です。
+- `-- roles:` に書いた役割のどれかを持たない人には `403` を返し、`api/schema` の `actions` にも出しません。役割の比べ方は、行レベル制御と同じです。
+- 「本人の行だけ」「自分の課の分だけ」は、SQL の `WHERE` に `:user.id`・`:user.<属性>` で書きます。合わない行は変わらないので、`-- expect:` で止まります。
+- 属性と役割は、読み取りと同じく、ホストが渡したものか、`access/user.sql` で表から引いたものです。
+
+### 6.4 ほかのサイトから勝手に書かせる攻撃（CSRF）
+
+ログインが Cookie や Windows 認証のとき、ほかのサイトのページが、見ている人のブラウザから DevBI に書かせようとすることがあります。次の 3 つで止めます。
+
+1. `Content-Type: application/json` だけを受け付ける（今の `api/query` と同じ。ほかのサイトのフォームからは送れず、スクリプトから送るとブラウザが先に確かめる）。
+2. `Origin`（なければ `Sec-Fetch-Site`）が同じオリジンでなければ `403`。埋め込みでほかのオリジンから呼ぶときは、`allowedOrigins` に書いたものだけを通す。
+3. ホストの CSRF のトークンは、今の `mount` の `fetch` でヘッダーに足せる（ASP.NET の偽造防止トークンなど）。C# の見本は、トークンを確かめる形にする。
+
+### 6.5 記録
+
+操作ごとに 1 行、JSON Lines で書きます。
+
+```json
+{"at":"2026-12-05T10:15:03+09:00","user":"sato","action":"visit_result","params":{"id":12,"version":3,"result":"受注見込み","note":"来週に正式な見積"},"rows":1,"status":200,"ms":42}
+```
+
+- 書く先: `devbi-serve --action-log <ファイル>`、Node の `actionLog(entry)`、C# の `DevBIOptions.ActionLog`（`ILogger` に渡す見本つき）。既定は、サーバーのログ（`log`）に 1 行。
+- 断ったもの（`400`・`403`・`409`・`422`）も書きます。値は 1 つにつき 200 文字まで、`-- log: no-values` なら名前だけ。
+- 記録はブラウザには返しません。管理画面（devbi-catalog）の閲覧数と同じく、数えて出すのはあとで考えます。
+- データベースの中にも残したいときは、SQL に `updated_by = :user.id` を書く（5.6 の例）か、データベースのトリガーで履歴の表に書きます。
+
+### 6.6 時間と大きさの上限
+
+時間の上限は読み取りと同じ（既定 60 秒）、本文は 256 KB まで、1 つのリクエストで 1 つの操作です。同じボタンの二度押しは、画面が実行中のボタンを止めて防ぎます。サーバーでは止めないので、二度押しで困る `INSERT` は、データベースの一意の制約で止めます。
+
+## 7. 画面
+
+### 7.1 表の行のボタン
+
+データセットの表（`query.dataset`）の `options.actions` に書きます。
+
+| キー | 中身 |
+| --- | --- |
+| `label` | ボタンの文字 |
+| `action` | `actions/<名前>.sql` の名前 |
+| `params` | パラメーターに入れる列: `{ "id": "訪問ID" }`。書かなければ、パラメーターと同じ名前の列 |
+| `when` | このボタンを出す行: `{ "status": ["未入力", "差し戻し"] }`。画面だけの決まりで、守りはサーバー（2.2） |
+| `confirm` | 押したときの確かめの文（「承認しますか？」）。書かなければ聞かない |
+| `kind` | `primary`（既定）か `danger`（消すとき。赤い枠） |
+
+- 列から埋まらない、`hidden` でないパラメーターがあれば、押したときに小さな入力欄を開いて聞きます（「結果を入れる」の結果とメモ）。
+- 行を選んで（チェック）まとめて実行するボタンは、`"multiple": true` で表の上に出します。パラメーターが `integer[]` のとき、選んだ行の値をまとめて渡します（5.6 のまとめて承認）。
+- 指標ファイルの表（`query.dataset` のない表）には付けられません（行の元がわからないため）。
+
+### 7.2 入力のタイル
+
+```json
+{ "id": "new-visit", "type": "form", "x": 8, "y": 0, "w": 4, "h": 5, "title": "訪問の予定を足す",
+  "query": { "action": "visit_new" },
+  "options": { "submit": "足す", "values": { "customer_id": "$customer" }, "after": "clear" } }
+```
+
+- 入力欄は、`-- param:` の順に、型に合う形で並べます（日付は日付の欄、`values` は選ぶ欄、`boolean` はチェック）。今のパラメーターの欄と同じ部品です。
+- `values` は最初の値です。`"$customer"` はダッシュボードのパラメーター（パラメーターの欄）の値で、変われば入れ直します。
+- `after` は保存のあと: `clear`（既定。最初の値に戻す）か `keep`。
+- 印刷と Excel・CSV の書き出しには出しません。
+
+### 7.3 表の中で直す
+
+```json
+"options": { "edit": { "action": "budget_set", "columns": ["予算"], "params": { "month": "月", "section": "課" } } }
+```
+
+- `columns` の列だけを、spreadsheet-grid で直せるようにします（ほかの列は今のまま読み取り専用）。
+- 行を離れたとき（か Enter）、その行の値で操作を 1 回実行します。成功した行は印が消え、失敗した行は赤い印と理由をセルに出します。`409` の行は、その行を読み直します。
+- データセットに `-- key:` が要ります（どの行かを見分けるため）。
+- 貼り付け（Excel からの範囲の貼り付け）も、行ごとの実行になります。何行も貼ったときは、全部が終わってから成功と失敗の数を出します。
+
+### 7.4 実行のあと
+
+- 成功したら、タイルの上に「保存しました」を少し出し、**同じダッシュボードのデータを読み直します**（今の「更新」と同じ。スナップショットから読むタイルも、データベースから読み直す）。
+- 埋め込み先には `mount(…, { onAction({ name, rows }) })` で知らせます（アプリの側の画面も直すとき）。
+
+### 7.5 自作タイル（JSX）から
+
+```tsx
+import { useDevbiAction } from "@devbi/react";
+
+const { run, running, error } = useDevbiAction("visit_result");
+await run({ id: r.id, version: r.version, result: "受注見込み" }); // → { rows: 1 }。あとで読み直す
+```
+
+`pnpm gen` が、操作のパラメーターの名前と型を `.devbi/` に書き、`run` の引数に型を付けます（今のデータセットの行の型と同じ）。込み入った入力画面（明細の多い伝票）は、このフックで自作タイルとして書けます。
+
+### 7.6 役割のない人と、古いサーバー
+
+- `api/schema` の `actions` にない操作のボタンとタイルは、出しません（その人に役割がない）。
+- サーバーが書き戻しを知らない（`api/schema` に `actions` がない、`api/action` が `404`）ときは、ボタンを出さず、入力のタイルには「このサーバーは入力に対応していません」と出します。
+
+## 8. API の形
+
+`POST …/api/action`:
+
+```json
+{ "name": "visit_result", "params": { "id": 12, "version": 3, "result": "受注見込み", "note": "来週に正式な見積" } }
+```
+
+| 状態 | 本文 | とき |
+| --- | --- | --- |
+| `200` | `{ "rows": 1 }` | 確定した |
+| `400` | `{ "error": "…" }` | パラメーターの型・候補・長さが合わない |
+| `401` | `{ "error": "…", "access": 1 }` | ログインしていない |
+| `403` | `{ "error": "…" }` | 役割がない、ほかのサイトから |
+| `404` | `{ "error": "…" }` | その操作がない、書き戻しが閉じている |
+| `409` | `{ "error": "…", "rows": 0 }` | 変わった行の数が `-- expect:` に合わず、取り消した |
+| `415` | `{ "error": "…" }` | JSON でない |
+| `422` | `{ "error": "この日はもう予約があります" }` | SQL がわざと出したエラー（5.5） |
+| `500` | `{ "error": "…" }` | そのほか（詳しくはサーバーのログ） |
+
+`GET …/api/schema` に足すもの:
+
+```json
+{ "datasets": [ … ], "access": 1,
+  "actions": [ { "name": "visit_result", "description": "訪問の結果を入れる。担当の本人だけ。",
+                 "params": [ { "name": "result", "type": "text", "label": "結果", "values": "visit_results" }, … ] } ] }
+```
+
+`actions` は、その人が使える操作だけです。書き戻しが閉じているサーバーは、`actions` を出しません。
+
+## 9. データベースごとの実行
+
+| データベース | 書き込み用の接続 | トランザクション | 変わった行の数 | 気をつけること |
+| --- | --- | --- | --- | --- |
+| SQLite | 読み取りとは別に、書ける形でファイルを開く（`node:sqlite`） | `BEGIN IMMEDIATE` … `COMMIT` | `changes` | 待ち時間（`busy_timeout`）を 5 秒に。ファイルのある場所に書ける権限が要る |
+| PostgreSQL | `pg` のプール | `BEGIN` … `COMMIT`、`SET LOCAL statement_timeout` | `rowCount` | `CALL` の `rowCount` は数でない（`-- expect:` を断るのはこのため） |
+| SQL Server | `mssql` のプール | `Transaction` … `commit()` | `rowsAffected` の合計 | トリガーが別の表を変えると数が増える（`SET NOCOUNT ON` をトリガーに書く）。ストアドプロシージャは `SET NOCOUNT ON` を勧める |
+| Oracle | `oracledb` のプール（`autoCommit: false`） | 文の実行 … `commit()` | `rowsAffected` | `CALL` はかっこが要る（`CALL p()`）。日付は今と同じく `TO_DATE` に書き換える |
+| MySQL・MariaDB | `mysql2` のプール | `START TRANSACTION READ WRITE` … `COMMIT` | `affectedRows` | 既定では「値が変わった行」を数え、同じ値で UPDATE した行を 0 と数える。接続に `FOUND_ROWS` を付けて「合った行」を数える（ほかのデータベースと同じにする）。`ON DUPLICATE KEY UPDATE` は、変えた行を 2 と数える（5.6） |
+
+パラメーターの渡し方（日付を文字で渡して SQL の側で日付にする、など）は、読み取りと同じ書き換えを使います。
+
+## 10. ホストごと
+
+- **`devbi-serve`**: `DEVBI_WRITE_DB` があれば書き戻しを開きます。足すオプションは `--action-log <ファイル>`、`--no-actions`、`--allowed-origin <オリジン>`。利用者は今の `--user-header`（前に置いた IIS や nginx がログインを確かめて渡す）で受け取ります。`--user-header` のない置き方では、書き戻しは使えません（全員 `401`。起動のときに「書き戻しには --user-header が要ります」と出す）。
+- **Node（`@devbi/server`）、Next.js**: `createApiHandler({ …, actions?, actionLog?, allowedOrigins? })`。`handle`・`fetch` が `api/action` にも答え、`run` と同じく `action(name, params, { user })` を足します。Next.js の `route.ts` はそのまま（`fetch` を渡しているため）。
+- **C#（ASP.NET）**: `MapDevBIApi` と `DevBIHttpHandler` に `api/action` を足します。利用者は今の `HttpContext.User`。ASP.NET Core では偽造防止トークン（`IAntiforgery`）を確かめる形を見本にします。WebForms・MVC 5 は `__RequestVerificationToken` を `mount` の `fetch` で送る見本にします。パリティのテストに、`actions/*.sql` の読み方と、書ける文の確かめを足します。
+- **開発サーバー（Vite）**: `.env.local` の `DEVBI_WRITE_DB` に書きます。**開発用のデータベースを指すことを強く勧めます。** 書き戻しのあるプロジェクトでは、開発サーバーの画面の上に「書き込み先: devdb.example.local / sales」と出します。利用者は `devUsers` で選んだ人で、選んでいなければ `401`（「表示する利用者」で選ぶように出す）。`vite preview` は `devUsers` を読まないので、書き戻しは `401` です。
+- **静的なサイト**: 書き戻しはありません（ボタンとタイルは 7.6 のとおり出さない）。
+
+## 11. 今ある仕組みへの影響
+
+- **`devbi-check`**: `actions/*.sql` の書き方（5.1〜5.4）、`-- roles:` の書き忘れ、型のないパラメーター、`values` のデータセットがあるか、`DEVBI_WRITE_DB` があるか、読み取りと同じ URL でないか、dash.json の `actions`・`form`・`edit` が指す操作とパラメーターがあるか、`edit` の表に `-- key:` があるか。データベースにつなげるときは、文を準備（prepare）だけして確かめ、実行はしない。
+- **`pnpm gen`**: 操作のパラメーターの型（7.5）と、dash.json の補完（`action` の名前）。
+- **GUI エディタ**: タイルの種類に「入力」を足し、設定欄で操作を選ぶ。表の `actions` と `edit` は、まず JSON で書く（今の `click` と同じ）。
+- **管理画面（devbi-catalog）**: プロジェクトの画面に「操作」の一覧（説明、役割、書く表、使っているダッシュボード）を足す。書く操作は、どの役割の人が何を変えられるかを管理者が見る、いちばん大事な一覧になる。
+- **行レベル制御**: 利用者、`:user.`、`-- roles:`、`access/user.sql`、`devUsers` をそのまま使う。行レベルのモードでないプロジェクトでも、書き戻しには利用者が要る（6.3）。`actions/*.sql` の `:user.` と `-- roles:` では、読み取りの行レベルのモードは入らない（モードは今と同じく `api/*.sql` と `access/` で決まる。書き戻しを足しただけで、全部の `api/*.sql` に `-- access: all` が要るようにはしない）。利用者を受け取っているのにモードでないときの注意（「本番では requireUser を付けます」）は、書き戻しのためだけに利用者を受け取っているプロジェクトでは出さない。
+- **スナップショット**: 変わらない。書き戻しのあとの読み直しは、データベースから読む（7.4）。
+- **ファイル出力・印刷**: ボタンと入力のタイルは出さない。
+- **ドキュメント**: reference.md に「データベースに書き込む（書き戻し）」の節、deploying.md にデータベースのユーザーの分け方と権限、CSRF、開発用のデータベース、manual-check.md に見本での確かめ方。docs/index.md の「DevBI がしないこと」に、画面からアプリを作る仕組みとワークフローのエンジンを足す。
+- **見本**: `examples/sales` の SQLite に「受注の対応状況」の表（受注番号、状況: 未対応・対応中・完了、メモ、版、直した人と日時）を足し、受注明細のレポートに「対応中にする」「完了にする」のボタンと「メモを入れる」を付ける。`examples/sales` 全体を行レベルのモードにしないよう、開発サーバーの `devUsers` だけで利用者を渡す。ボタンを押すと git の `db/sales.sqlite` が変わってしまうので、見本は、git に入れない作業用のコピー（`db/work.sqlite`）を読み書きする形にする（作り方は作るときに決める）。
+
+## 12. 落とし穴と対策（まとめ）
+
+| 落とし穴 | 対策 |
+| --- | --- |
+| 読み取りのユーザーに書き込みの権限を付けてしまう | 書き込みは `DEVBI_WRITE_DB` だけ、`DEVBI_DB` に戻らない。同じ URL なら `devbi-check` が注意 |
+| 開発サーバーから本番のデータベースに書いてしまう | 開発サーバーの画面に書き込み先を出す。deploying.md と AGENTS.md に、開発用のデータベースを使うよう書く |
+| `WHERE` を書き忘れて全部の行を変える | `WHERE` のない UPDATE・DELETE はエラー。`-- expect:` で数を決める |
+| 2 人が同時に直して、後の人が上書きする | 版の列と `-- expect: 1`（5.4） |
+| 画面でボタンを隠しただけで守ったつもりになる | 役割と行の決まりは SQL とサーバー（2.2）。`devbi-check` が `-- roles:` の書き忘れを止める |
+| ほかのサイトから書かせられる | JSON だけ、同じオリジンだけ、ホストの CSRF のトークン（6.4） |
+| 基幹の表に直接書いて、基幹の決まりを飛ばす | 入力用の表に書くか、基幹の担当が用意したストアドプロシージャを呼ぶ（deploying.md に書く） |
+| データベースのエラーで表の名前が見える | わざと出したエラーだけを見せ、ほかは短い文（5.5） |
+| MySQL で同じ値の UPDATE が 0 行になり、`409` になる | `FOUND_ROWS` で「合った行」を数える（9 章） |
+| 古いサーバー（コピーした C#）が書き戻しを知らない | `404` になり、画面はボタンを出さない（7.6）。書けないほうに倒れる |
+| 記録に個人の情報が残る | `-- log: no-values`。記録のファイルの置き場所の権限を deploying.md に書く |
+
+## 13. 作る順番（PR の分け方）
+
+1. **この設計書**（と、[business-features.md](business-features.md) の決まったこと）。
+2. **サーバーの中心（Node）**: `actions/*.sql` の読み方と書ける文の確かめ、`-- roles:`・`-- expect:`・`-- log:`、`values` の確かめ、書き込み用の接続（まず SQLite と PostgreSQL）、`POST api/action`、`api/schema` の `actions`、CSRF の確かめ、記録、`devbi-serve` のオプション、`server.fs.deny`。reference に節を足す。
+3. **SQL Server・Oracle・MySQL** の書き込み（9 章）。CI のデータベースで、同じ操作が同じ結果になることを確かめる。
+4. **画面**: 表の行のボタン、入力のタイル、実行のあとの読み直し、`useDevbiAction`、`onAction`、開発サーバー（書き込み先の表示、`devUsers`）、`examples/sales` の見本と e2e。
+5. **表の中で直す**（spreadsheet-grid の編集、行ごとの実行、貼り付け）。
+6. **C#**: `api/action`、偽造防止トークン、パリティのテスト。
+7. **Next.js の見本と deploying.md**（データベースのユーザーと権限、CSRF、開発用のデータベース、記録）。
+8. **`devbi-check`・`pnpm gen`・GUI エディタ・管理画面**。
+
+2 と 3 で、行レベル制御（PR 6 つ）と同じくらいの大きさです。
+
+## 14. 決めること
+
+どれも勧めを付けています。勧めのままでよければ、そう言ってもらえれば 13 章の 2 から作ります。
+
+1. **名前**: フォルダは `actions/`、口は `POST …/api/action`、接続の変数は `DEVBI_WRITE_DB`。勧め: このまま。
+2. **書き込み用の接続を必ず分けるか**: `DEVBI_WRITE_DB` がなければ書き戻しは閉じる（`DEVBI_DB` に戻らない）。勧め: 分ける（読み取りの約束を崩さないため）。
+3. **`-- roles:` を必ず書くか**: 全員に許すときも `-- roles: *` と書く。勧め: 必ず書く。
+4. **`values` の候補をサーバーでも確かめるか**: 1 回多くデータベースを読む。勧め: 確かめる。
+5. **記録の書き方**: ファイル（JSON Lines）と、ホストに渡す関数。値は既定で書き、`-- log: no-values` で外す。勧め: このまま。データベースの表に書く形は、要るとわかってから。
+6. **ストアドプロシージャ（`CALL`・`EXEC`）を許すか**: 勧め: 許す（基幹の決まりを飛ばさずに書く、いちばん安全な道のため）。
+7. **開発サーバーでも書けるようにするか**: 勧め: 書ける。ただし書き込み先を画面に出し、`devUsers` で選んだ人だけ。
+8. **見本**: `examples/sales` に「受注の対応状況」。勧め: このまま（今の受注のデータに足せて、ボタン・入力・承認のどれも見せられるため）。
+
+作るときに確かめること:
+
+- spreadsheet-grid の編集の API（行を離れたときの知らせ、貼り付け、セルの印）が、7.3 の使い方に足りるか。足りなければ、表の中で直すのは後に回し、ライブラリに報告する。
+- 各データベースのドライバで、変わった行の数とわざと出したエラーの番号が、9 章と 5.5 のとおりに取れるか（CI のデータベースで）。
+- IIS の Windows 認証で、`Origin` と `Sec-Fetch-Site` が届くか（社内のブラウザの版によっては `Sec-Fetch-Site` がない）。
