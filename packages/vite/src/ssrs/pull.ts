@@ -24,6 +24,8 @@ export interface PullOptions {
   connect?: (url: string) => Promise<Connection>;
   /** Definitions read per query (the server sends each in full; a report with images can be megabytes). Default 50. */
   batch?: number;
+  /** And at most this many bytes of them per query (a larger one alone). Default 32 MiB. */
+  batchBytes?: number;
 }
 
 export type ItemKind = "レポート" | "リンク レポート" | "共有データセット";
@@ -66,10 +68,10 @@ export interface PullResult {
   /** Files there already (nothing is written then, unless `force`). */
   existing: string[];
   /**
-   * The execution log read: its table, its first entry, and how many days the server keeps (-1: all of them).
-   * Undefined: none read.
+   * The execution log read: its table, its first entry, how many days the server keeps (-1: all of them, 0: none),
+   * and whether the server writes it (false: stopped). Undefined: none read.
    */
-  log?: { table: string; since?: string; daysKept?: number };
+  log?: { table: string; since?: string; daysKept?: number; enabled?: boolean };
   problems: string[];
 }
 
@@ -109,13 +111,15 @@ const text = (v: unknown) => (v === null || v === undefined ? undefined : String
 const id = (v: unknown) => String(v ?? "").toLowerCase();
 const count = (v: unknown) => (typeof v === "number" ? v : typeof v === "bigint" ? Number(v) : typeof v === "string" && v !== "" ? Number(v) : 0);
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+/** SQL Server's "Invalid object name" (208): the table is not there, in any language. */
+const missingTable = (e: unknown) => (e as { number?: unknown } | null)?.number === 208 || /Invalid object name|オブジェクト名.*無効/i.test(message(e));
 /** A report's name as devbi-ssrs names it from its file (SharePoint mode's names end in .rdl). */
 const reportName = (name: string) => safeName(name.replace(/\.(rdl|rsd)$/i, ""));
 
 export async function pullReports(options: PullOptions): Promise<PullResult> {
   const out = path.resolve(options.out);
   const connect = options.connect ?? (async (url: string) => (await import("@devbi/server")).connect(url));
-  if (!/^mssql:/i.test(options.db)) throw new PullError("ReportServer のデータベースは SQL Server です。mssql://ユーザー:パスワード@サーバー/ReportServer の形で書いてください");
+  if (!/^(mssql|sqlserver):/i.test(options.db)) throw new PullError("ReportServer のデータベースは SQL Server です。mssql://ユーザー:パスワード@サーバー/ReportServer の形で書いてください");
   let db: Connection;
   try {
     db = await connect(options.db);
@@ -132,7 +136,7 @@ export async function pullReports(options: PullOptions): Promise<PullResult> {
     let items: Values[];
     try {
       items = await rows(`SELECT c.ItemID, c.Path, c.Name, c.Type, c.Hidden, c.CreationDate, c.ModifiedDate, c.LinkSourceID,
-       cu.UserName AS CreatedBy, mu.UserName AS ModifiedBy
+       cu.UserName AS CreatedBy, mu.UserName AS ModifiedBy, DATALENGTH(c.Content) AS Size
   FROM dbo.Catalog c
   LEFT JOIN dbo.Users cu ON cu.UserID = c.CreatedByID
   LEFT JOIN dbo.Users mu ON mu.UserID = c.ModifiedByID
@@ -142,9 +146,10 @@ export async function pullReports(options: PullOptions): Promise<PullResult> {
       throw new PullError(`レポートの一覧（dbo.Catalog）を読めません。ReportServer のデータベースにつないでいるか、読む権限があるかを確かめてください（${message(e)}）`);
     }
 
-    // The execution log (ExecutionLogStorage since SSRS 2008 R2, ExecutionLog before): one line per request, so
-    // only those that opened a report count (Source 6 is a page turn, export or sort in a view already open;
-    // RequestType 0 a person, 1 a subscription, 2 a cache refresh).
+    // The execution log (the table ExecutionLogStorage since SSRS 2008, ExecutionLog in 2005; since 2008 ExecutionLog
+    // is a view kept for old tools, read only when the table is not there): one line per request, so only those that
+    // opened a report count (Source 6 is a page turn, export or sort in a view already open; RequestType 0 a person,
+    // 1 a subscription, 2 a cache refresh).
     const usage = new Map<string, Values>();
     let log: PullResult["log"];
     const failed: string[] = [];
@@ -167,25 +172,32 @@ export async function pullReports(options: PullOptions): Promise<PullResult> {
         break;
       } catch (e) {
         failed.push(`dbo.${table}: ${message(e)}`);
+        if (!missingTable(e)) break; // there but not read (no right, too slow): that is what to fix
       }
     }
     if (!log) problems.push(`実行ログを読めないので、開かれた回数は出していません（${failed.join("、")}）`);
     else {
       try {
-        const [kept] = await rows(`SELECT CAST(Value AS NVARCHAR(100)) AS Value FROM dbo.ConfigurationInfo WHERE Name = N'ExecutionLogDaysKept'`);
-        const n = Number(kept?.["Value"]);
-        if (kept?.["Value"] !== null && kept?.["Value"] !== undefined && Number.isInteger(n)) log.daysKept = n;
+        const settings = await rows(`SELECT Name, CAST(Value AS NVARCHAR(100)) AS Value FROM dbo.ConfigurationInfo WHERE Name IN (N'ExecutionLogDaysKept', N'EnableExecutionLogging')`);
+        const value = (name: string) => text(settings.find((x) => String(x["Name"]).toLowerCase() === name.toLowerCase())?.["Value"])?.trim();
+        const kept = value("ExecutionLogDaysKept");
+        if (kept && Number.isInteger(Number(kept))) log.daysKept = Number(kept);
+        if (/^false$/i.test(value("EnableExecutionLogging") ?? "")) {
+          log.enabled = false;
+          problems.push("サーバーの実行ログが止まっています（EnableExecutionLogging が False）。止めてからは数えられないので、開いた回数が 0 でも使われていないとは限りません");
+        }
       } catch {
         // not said
       }
     }
 
-    // Subscriptions that deliver (a cache refresh plan is kept in the same table: not one).
+    // Subscriptions that deliver (a cache refresh plan is kept in the same table, and the null delivery provider only
+    // fills the cache: not ones).
     const subscriptions = new Map<string, Values[]>();
     try {
       for (const s of await rows(`SELECT Report_OID, DeliveryExtension, EventType FROM dbo.Subscriptions`)) {
         const how = String(s["DeliveryExtension"] ?? "").trim();
-        if (!how || String(s["EventType"] ?? "") === "RefreshCache") continue;
+        if (!how || /^null$/i.test(how) || String(s["EventType"] ?? "") === "RefreshCache") continue;
         const key = id(s["Report_OID"]);
         subscriptions.set(key, [...(subscriptions.get(key) ?? []), s]);
       }
@@ -256,13 +268,26 @@ export async function pullReports(options: PullOptions): Promise<PullResult> {
       inventory.push(row);
       rowOf.set(key, row);
     }
+    // A report opened only through linked reports would look unused: say so on it.
+    const linksTo = new Map<InventoryRow, InventoryRow[]>();
+    for (const i of items.filter((x) => x["Type"] === 4)) {
+      const source = rowOf.get(id(i["LinkSourceID"]));
+      const linked = rowOf.get(id(i["ItemID"]));
+      if (source && linked) linksTo.set(source, [...(linksTo.get(source) ?? []), linked]);
+    }
+    for (const [row, links] of linksTo) {
+      const runs = links.reduce((n, l) => n + l.runs, 0);
+      addNote(row, `リンク レポート ${links.length} 個からも開かれています${log ? `（人が開いた回数 ${runs}）` : ""}`);
+    }
 
-    // Write nothing when a file is there (unless force), and never through a link.
+    // Write nothing when a file is there (unless force), never through a link, nor where a folder cannot be made.
     const targets = [...fileOf.values(), "inventory.csv"];
     const existing: string[] = [];
     for (const f of targets) {
       const link = linkOnTheWay(out, f);
       if (link) throw new PullError(`書き出す先がリンクなので、何も書きませんでした（リンクの先のファイルを書き換えないため）: ${link}`);
+      const notFolder = fileOnTheWay(out, f);
+      if (notFolder) throw new PullError(`フォルダを作るところにファイルがあるので、何も書きませんでした: ${notFolder}`);
       try {
         lstatSync(path.join(out, ...f.split("/")));
         existing.push(f);
@@ -283,11 +308,27 @@ export async function pullReports(options: PullOptions): Promise<PullResult> {
         throw new PullError(`${f} を書けませんでした${done}: ${message(e)}`);
       }
     };
-    // The definitions, a few at a time: each written as it comes, and read the way devbi-ssrs would.
+    // The definitions, a few at a time (by count and by size): each written as it comes, and read the way devbi-ssrs
+    // would.
     const ids = [...fileOf.keys()].filter((x) => /^[0-9a-f-]{36}$/.test(x));
-    const size = Math.max(1, options.batch ?? 50);
-    for (let n = 0; n < ids.length; n += size) {
-      const some = ids.slice(n, n + size);
+    const most = Math.max(1, options.batch ?? 50);
+    const bytes = options.batchBytes ?? 32 * 1024 * 1024;
+    const batches: string[][] = [];
+    let total = 0;
+    for (const x of ids) {
+      const size = count(byId.get(x)?.["Size"]);
+      const last = batches.at(-1);
+      if (last && last.length < most && total + size <= bytes) {
+        last.push(x);
+        total += size;
+      } else {
+        batches.push([x]);
+        total = size;
+      }
+    }
+    // Reports shown inside others (subreports): not in the execution log on their own.
+    const insideOf = new Map<string, string[]>();
+    for (const some of batches) {
       let contents: Values[];
       try {
         contents = await rows(`SELECT ItemID, CAST(Content AS VARBINARY(MAX)) AS Content FROM dbo.Catalog WHERE ItemID IN (${some.map((x) => `'${x}'`).join(", ")})`);
@@ -306,7 +347,13 @@ export async function pullReports(options: PullOptions): Promise<PullResult> {
         if (row.kind !== "レポート") continue;
         try {
           const name = reportName(path.posix.basename(file, ".rdl"));
-          const converted = convertReport(readRdl(content), { name, source: file, dashboards, connections: {} });
+          const report = readRdl(content);
+          const folder = row.path.slice(0, row.path.lastIndexOf("/"));
+          for (const sub of report.subreports ?? []) {
+            const at = (sub.startsWith("/") ? sub : `${folder}/${sub}`).toLowerCase();
+            insideOf.set(at, [...new Set([...(insideOf.get(at) ?? []), row.path])]);
+          }
+          const converted = convertReport(report, { name, source: file, dashboards, connections: {} });
           row.todos = converted.notes.filter((x) => x.level === "todo").length;
         } catch (e) {
           row.note = [`devbi-ssrs で読めません（${e instanceof RdlError ? e.message : message(e)}）`, row.note].filter(Boolean).join("。");
@@ -315,8 +362,10 @@ export async function pullReports(options: PullOptions): Promise<PullResult> {
     }
     const written = new Set(result.written);
     for (const row of inventory) {
+      const parents = insideOf.get(row.path.toLowerCase());
+      if (parents && row.kind === "レポート") addNote(row, `${parents.join("、")} の中にサブレポートとして出ます（親のレポートを開いたときに使われるので、実行ログでは親の回数を見ます）`);
       if (!row.file || written.has(row.file)) continue;
-      row.note = [row.note, "中身がないので、ファイルにしていません"].filter(Boolean).join("。");
+      addNote(row, "中身がないので、ファイルにしていません");
       delete row.file;
     }
     await write("inventory.csv", inventoryCsv(inventory, log));
@@ -324,6 +373,24 @@ export async function pullReports(options: PullOptions): Promise<PullResult> {
   } finally {
     await db.close();
   }
+}
+
+const addNote = (row: InventoryRow, note: string) => {
+  row.note = [row.note, note].filter(Boolean).join("。");
+};
+
+/** The first part on the way to a file below `root` that is there and not a folder, or undefined. */
+function fileOnTheWay(root: string, rel: string): string | undefined {
+  let at = root;
+  for (const part of rel.split("/").slice(0, -1)) {
+    at = path.join(at, part);
+    try {
+      if (!lstatSync(at).isDirectory()) return at;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
 }
 
 /** The inventory for Excel: UTF-8 with a BOM, one item per line. */
@@ -395,7 +462,8 @@ export function formatPull(r: PullResult, options: { out: string; force?: boolea
     const mailed = all.filter((x) => x.runs === 0 && x.subscriptionRuns > 0).length;
     const d = r.log.daysKept;
     const kept = d === undefined ? "" : d < 0 ? "。サーバーはログを消さない" : d === 0 ? "。サーバーはログを残さない" : `。サーバーは ${d} 日分を残す`;
-    lines.push(`  実行ログ（${r.log.since ? `${r.log.since} から` : "空"}${kept}）: 人が開いたもの ${opened} 個、購読だけで動いたもの ${mailed} 個、どちらもないもの ${all.length - opened - mailed} 個`);
+    const table = r.log.table === "ExecutionLogStorage" ? "" : `dbo.${r.log.table}、`;
+    lines.push(`  実行ログ（${table}${r.log.since ? `${r.log.since} から` : "空"}${kept}）: 人が開いたもの ${opened} 個、購読だけで動いたもの ${mailed} 個、どちらもないもの ${all.length - opened - mailed} 個`);
   }
   const subs = r.rows.reduce((n, x) => n + x.subscriptions, 0);
   if (subs) {

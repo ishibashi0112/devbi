@@ -135,6 +135,8 @@ export interface RdlReport {
   dataSets: RdlDataSet[];
   parameters: RdlParameter[];
   items: RdlItem[];
+  /** The reports it shows inside it (`<Subreport>`'s `ReportName`: a name in its folder, or a path), each once. */
+  subreports?: string[];
 }
 
 export class RdlError extends Error {}
@@ -485,6 +487,7 @@ export function readRdl(bytes: Uint8Array): RdlReport {
   const items = bodies.flatMap((b) => readItems(child(b, "ReportItems")));
   items.sort((a, b) => a.top - b.top || a.left - b.left);
   const language = textAt(root, "Language")?.trim();
+  const subreports = [...new Set(bodies.flatMap((b) => descendants(b, "Subreport")).map((s) => (textAt(s, "ReportName") ?? "").trim()))].filter(Boolean);
   return {
     schema,
     ...(language ? { language } : {}),
@@ -493,5 +496,6 @@ export function readRdl(bytes: Uint8Array): RdlReport {
     dataSets: children(child(root, "DataSets"), "DataSet").map(readDataSet),
     parameters: children(child(root, "ReportParameters"), "ReportParameter").map(readParameter),
     items,
+    ...(subreports.length ? { subreports } : {}),
   };
 }

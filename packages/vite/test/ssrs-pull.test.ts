@@ -17,7 +17,9 @@ function set(columns: string[], rows: unknown[][]): ResultSet {
 
 type Item = [string, string, string, number, boolean, string, string, string | null, string | null, string | null, string | null];
 
-function server(options: { noStorage?: boolean; noLog?: boolean; noSubscriptions?: boolean; daysKept?: string | null; items?: Item[] } = {}): { connect: () => Promise<Connection>; sql: string[]; closed: () => boolean } {
+const sqlError = (text: string, number: number) => Object.assign(new Error(text), { number });
+
+function server(options: { noStorage?: boolean; noLog?: boolean; deniedStorage?: boolean; noSubscriptions?: boolean; daysKept?: string | null; logging?: string; items?: Item[] } = {}): { connect: () => Promise<Connection>; sql: string[]; closed: () => boolean } {
   const sql: string[] = [];
   let closed = false;
   const items: Item[] = options.items ?? [
@@ -38,9 +40,13 @@ function server(options: { noStorage?: boolean; noLog?: boolean; noSubscriptions
         return set(["ItemID", "Content"], items.filter((i) => ids.has(i[0].toLowerCase())).map((i) => [i[0], i[10]]));
       }
       if (/FROM dbo\.Catalog c/.test(text))
-        return set(["ItemID", "Path", "Name", "Type", "Hidden", "CreationDate", "ModifiedDate", "LinkSourceID", "CreatedBy", "ModifiedBy"], items.map((i) => i.slice(0, 10)));
-      if (/FROM dbo\.ExecutionLogStorage/.test(text) && (options.noStorage || options.noLog)) throw new Error("Invalid object name 'dbo.ExecutionLogStorage'.");
-      if (/FROM dbo\.ExecutionLog\b/.test(text) && options.noLog) throw new Error("Invalid object name 'dbo.ExecutionLog'.");
+        return set(
+          ["ItemID", "Path", "Name", "Type", "Hidden", "CreationDate", "ModifiedDate", "LinkSourceID", "CreatedBy", "ModifiedBy", "Size"],
+          items.map((i) => [...i.slice(0, 10), i[10] === null ? null : Buffer.from(i[10], "base64").length]),
+        );
+      if (/FROM dbo\.ExecutionLogStorage/.test(text) && options.deniedStorage) throw sqlError("The SELECT permission was denied on the object 'ExecutionLogStorage'.", 229);
+      if (/FROM dbo\.ExecutionLogStorage/.test(text) && (options.noStorage || options.noLog)) throw sqlError("オブジェクト名 'dbo.ExecutionLogStorage' が無効です。", 208);
+      if (/FROM dbo\.ExecutionLog\b/.test(text) && options.noLog) throw sqlError("Invalid object name 'dbo.ExecutionLog'.", 208);
       if (/GROUP BY ReportID/.test(text))
         return set(["ReportID", "Runs", "Users", "SubscriptionRuns", "LastRun", "MaxRows"], [
           [ID.list.toLowerCase(), 120, 14, 20, "2026-12-04 17:45:12.330", 5321],
@@ -48,16 +54,21 @@ function server(options: { noStorage?: boolean; noLog?: boolean; noSubscriptions
           [ID.linked, 3, 1, 0, "2026-11-01 08:00:00.000", 40],
         ]);
       if (/MIN\(TimeStart\)/.test(text)) return set(["Since"], [["2026-10-07 00:01:02.000"]]);
-      if (/ConfigurationInfo/.test(text)) return set(["Value"], [[options.daysKept === undefined ? "60" : options.daysKept]]);
+      if (/ConfigurationInfo/.test(text))
+        return set(["Name", "Value"], [
+          ["ExecutionLogDaysKept", options.daysKept === undefined ? "60" : options.daysKept],
+          ["EnableExecutionLogging", options.logging ?? "True"],
+        ]);
       if (/FROM dbo\.Subscriptions/.test(text)) {
         if (options.noSubscriptions) throw new Error("SELECT permission was denied");
         return set(["Report_OID", "DeliveryExtension", "EventType"], [
           [ID.list, "Report Server Email", "TimedSubscription"],
           [ID.list, "Report Server Email", "TimedSubscription"],
           [ID.list, "Report Server FileShare", "SnapshotUpdated"],
-          // A cache refresh plan, and one with no delivery: not subscriptions.
+          // A cache refresh plan, one with no delivery, and the null delivery provider (fills the cache): not subscriptions.
           [ID.detail, "", "RefreshCache"],
           [ID.detail, null, "TimedSubscription"],
+          [ID.detail, "NULL", "TimedSubscription"],
         ]);
       }
       throw new Error(`unexpected: ${text}`);
@@ -94,7 +105,7 @@ describe("devbi-ssrs-pull", () => {
     expect(csv.split("\r\n")[0]).toBe(
       "﻿パス,種類,人が最後に開いた日時（実行ログ 2026-10-07 から）,人が開いた回数,開いた人の数,購読での実行,最大の行数,購読,購読の配信,手で直すこと（devbi-ssrs の目安）,非表示,リンク レポートの元,ファイル,更新日時,更新した人,作成日時,作成した人,メモ",
     );
-    expect(csv.split("\r\n")[1]).toBe("/販売/受注一覧,レポート,2026-12-04 17:45,120,14,20,5321,3,メール・ファイル共有,2,,,販売/受注一覧.rdl,2015-06-01 10:30,CORP\\yamada,2013-04-01 09:00,CORP\\admin,同じ名前 受注一覧 のレポートがほかのフォルダにもあります（devbi-ssrs では 1 つずつ --name で名前を付けます）");
+    expect(csv.split("\r\n")[1]).toBe("/販売/受注一覧,レポート,2026-12-04 17:45,120,14,20,5321,3,メール・ファイル共有,2,,,販売/受注一覧.rdl,2015-06-01 10:30,CORP\\yamada,2013-04-01 09:00,CORP\\admin,同じ名前 受注一覧 のレポートがほかのフォルダにもあります（devbi-ssrs では 1 つずつ --name で名前を付けます）。リンク レポート 1 個からも開かれています（人が開いた回数 3）");
     expect(formatPull(r, { out: "ssrs/rdl" })).toBe(
       [
         "ReportServer のレポート 4 個（ほかに リンク レポート 1、共有データセット 1）",
@@ -110,7 +121,7 @@ describe("devbi-ssrs-pull", () => {
 
     // The definitions are read a few at a time, by id; the list without them.
     expect(s.sql.filter((q) => q.includes("CAST(Content AS VARBINARY(MAX))"))).toHaveLength(1);
-    expect(s.sql.find((q) => q.includes("FROM dbo.Catalog c"))).not.toContain("Content");
+    expect(s.sql.find((q) => q.includes("FROM dbo.Catalog c"))!.replace("DATALENGTH(c.Content) AS Size", "")).not.toContain("Content");
     // Opens by people only: not page turns, exports or sorts in a view already open, nor subscriptions.
     expect(s.sql.find((q) => q.includes("GROUP BY ReportID"))).toContain("WHERE Source <> 6");
 
@@ -129,17 +140,22 @@ describe("devbi-ssrs-pull", () => {
     expect(inventoryCsv([{ ...row, modifiedBy: "=cmd" }]).split("\r\n")[1]).toBe("/=HYPERLINK(1),レポート,,,,,,0,,,,,,,'=cmd,,'+x,");
   });
 
-  it("SSRS 2008 and before: the execution log is ExecutionLog. Without a log or subscriptions to read, it says so", async () => {
-    const old = await pullReports({ db: "mssql://x@db/ReportServer", out: tmp(), connect: server({ noStorage: true }).connect });
+  it("SSRS 2005: the execution log is ExecutionLog. Without a log or subscriptions to read, it says so", async () => {
+    const old = await pullReports({ db: "sqlserver://x@db/ReportServer", out: tmp(), connect: server({ noStorage: true }).connect });
     expect(old.log?.table).toBe("ExecutionLog");
+    expect(formatPull(old, { out: "x" })).toContain("  実行ログ（dbo.ExecutionLog、2026-10-07 から。サーバーは 60 日分を残す）: ");
+    // The table there but not read: not the view kept for old tools (it counts otherwise), but why.
+    const denied = await pullReports({ db: "mssql://x@db/ReportServer", out: tmp(), connect: server({ deniedStorage: true }).connect });
+    expect(denied.log).toBeUndefined();
+    expect(denied.problems).toEqual(["実行ログを読めないので、開かれた回数は出していません（dbo.ExecutionLogStorage: The SELECT permission was denied on the object 'ExecutionLogStorage'.）"]);
     const none = await pullReports({ db: "mssql://x@db/ReportServer", out: tmp(), connect: server({ noLog: true, noSubscriptions: true }).connect });
     expect(none.log).toBeUndefined();
     expect(none.problems).toEqual([
-      "実行ログを読めないので、開かれた回数は出していません（dbo.ExecutionLogStorage: Invalid object name 'dbo.ExecutionLogStorage'.、dbo.ExecutionLog: Invalid object name 'dbo.ExecutionLog'.）",
+      "実行ログを読めないので、開かれた回数は出していません（dbo.ExecutionLogStorage: オブジェクト名 'dbo.ExecutionLogStorage' が無効です。、dbo.ExecutionLog: Invalid object name 'dbo.ExecutionLog'.）",
       "購読（dbo.Subscriptions）を読めないので、購読の数は出していません（SELECT permission was denied）",
     ]);
     expect(inventoryCsv(none.rows, none.log).split("\r\n")[0]).toContain("人が最後に開いた日時（実行ログなし）");
-    expect(inventoryCsv(none.rows, none.log).split("\r\n")[1]).toBe("/販売/受注一覧,レポート,,,,,,0,,2,,,販売/受注一覧.rdl,2015-06-01 10:30,CORP\\yamada,2013-04-01 09:00,CORP\\admin,同じ名前 受注一覧 のレポートがほかのフォルダにもあります（devbi-ssrs では 1 つずつ --name で名前を付けます）");
+    expect(inventoryCsv(none.rows, none.log).split("\r\n")[1]).toBe("/販売/受注一覧,レポート,,,,,,0,,2,,,販売/受注一覧.rdl,2015-06-01 10:30,CORP\\yamada,2013-04-01 09:00,CORP\\admin,同じ名前 受注一覧 のレポートがほかのフォルダにもあります（devbi-ssrs では 1 つずつ --name で名前を付けます）。リンク レポート 1 個からも開かれています");
     expect(formatPull(none, { out: "x" })).toContain("  注意: 購読（dbo.Subscriptions）を読めないので、購読の数は出していません（SELECT permission was denied）");
   });
 
@@ -152,6 +168,9 @@ describe("devbi-ssrs-pull", () => {
     const unsaid = await pullReports({ db: "mssql://x@db/ReportServer", out: tmp(), connect: server({ daysKept: null }).connect });
     expect(unsaid.log).not.toHaveProperty("daysKept");
     expect(formatPull(unsaid, { out: "x" })).toContain("  実行ログ（2026-10-07 から）: ");
+    const stopped = await pullReports({ db: "mssql://x@db/ReportServer", out: tmp(), connect: server({ logging: "False" }).connect });
+    expect(stopped.log?.enabled).toBe(false);
+    expect(formatPull(stopped, { out: "x" })).toContain("  注意: サーバーの実行ログが止まっています（EnableExecutionLogging が False）。止めてからは数えられないので、開いた回数が 0 でも使われていないとは限りません");
   });
 
   it("reads the definitions a few at a time and writes each as it comes", async () => {
@@ -161,6 +180,32 @@ describe("devbi-ssrs-pull", () => {
     expect(s.sql.filter((q) => q.includes("CAST(Content AS VARBINARY(MAX))"))).toHaveLength(3);
     expect(r.written).toHaveLength(5);
     expect(existsSync(path.join(out, "古い/受注一覧.rdl"))).toBe(true);
+    // And by size: a large one alone (the sample reports are a few kilobytes; the dataset 16 bytes).
+    const small = server();
+    await pullReports({ db: "mssql://x@db/ReportServer", out: tmp(), batchBytes: 100, connect: small.connect });
+    expect(small.sql.filter((q) => q.includes("CAST(Content AS VARBINARY(MAX))")).map((q) => q.match(/'[0-9a-f-]{36}'/g)!.length)).toEqual([1, 1, 2, 1]);
+  });
+
+  it("a report only shown inside others (a subreport) says where", async () => {
+    const report = (inside: string) =>
+      Buffer.from(`<Report xmlns="http://schemas.microsoft.com/sqlserver/reporting/2016/01/reportdefinition"><ReportSections><ReportSection><Body><ReportItems>${inside}</ReportItems></Body></ReportSection></ReportSections></Report>`).toString("base64");
+    const item = (n: number, p: string, body: string): Item => [`A1B2C3D4-0000-0000-0000-00000000020${n}`, p, p.split("/").pop()!, 2, false, "2010-01-01 00:00:00.000", "2010-01-01 00:00:00.000", null, null, null, body];
+    const r = await pullReports({
+      db: "mssql://x@db/ReportServer",
+      out: tmp(),
+      connect: server({
+        items: [
+          item(1, "/販売/親", report(`<Subreport Name="a"><ReportName>明細</ReportName></Subreport><Subreport Name="b"><ReportName>/共通/ヘッダー</ReportName></Subreport>`)),
+          item(2, "/販売/明細", report("")),
+          item(3, "/共通/ヘッダー", report("")),
+        ],
+      }).connect,
+    });
+    expect(r.rows.map((x) => [x.path, x.note])).toEqual([
+      ["/販売/親", undefined],
+      ["/販売/明細", "/販売/親 の中にサブレポートとして出ます（親のレポートを開いたときに使われるので、実行ログでは親の回数を見ます）"],
+      ["/共通/ヘッダー", "/販売/親 の中にサブレポートとして出ます（親のレポートを開いたときに使われるので、実行ログでは親の回数を見ます）"],
+    ]);
   });
 
   it("names that a folder cannot hold: Windows' device names, long names, a report and a folder or two reports with one name", async () => {
@@ -208,10 +253,15 @@ describe("devbi-ssrs-pull", () => {
     expect(r.written).toEqual([]);
     expect(readFileSync(path.join(out, "inventory.csv"), "utf8")).toBe("mine");
 
-    // A file where a folder should be.
+    // A file where a folder should be: nothing is written.
     const blocked = tmp();
     writeFileSync(path.join(blocked, "古い"), "");
-    await expect(pullReports({ db: "mssql://x@db/ReportServer", out: blocked, connect: server().connect })).rejects.toThrow(/^古い\/壊れた_ 帳票_\.rdl を書けませんでした（3 個は書きました。直してから --force で取り出し直します）: /);
+    await expect(pullReports({ db: "mssql://x@db/ReportServer", out: blocked, connect: server().connect })).rejects.toThrow(`フォルダを作るところにファイルがあるので、何も書きませんでした: ${path.join(blocked, "古い")}`);
+    expect(existsSync(path.join(blocked, "販売"))).toBe(false);
+    // A file that cannot be written: how many were.
+    const half = tmp();
+    mkdirSync(path.join(half, "古い/受注一覧.rdl"), { recursive: true });
+    await expect(pullReports({ db: "mssql://x@db/ReportServer", out: half, force: true, connect: server().connect })).rejects.toThrow(/^古い\/受注一覧\.rdl を書けませんでした（4 個は書きました。直してから --force で取り出し直します）: /);
   });
 
   it("only SQL Server; says when it cannot connect; never writes through a link", async () => {
