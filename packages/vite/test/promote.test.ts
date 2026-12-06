@@ -27,6 +27,13 @@ const TILES: Record<BuiltinTileType, PromotedTile> = {
     query: { metrics: "sales", measures: ["revenue", "orders"], dimensions: ["customer"], sort: ["-revenue", { field: "customer", desc: false }], limit: 10 },
   },
   table: { id: "detail", type: "table", title: "明細", query: { measures: ["revenue", "orders"], dimensions: ["customer"], time: "fiscal_year" } },
+  schedule: {
+    id: "plan",
+    type: "schedule",
+    title: "顧客ごとの受注",
+    query: { dataset: "order_lines" },
+    options: { lane: "顧客", start: "受注日", text: "商品", period: { from: "from", to: "to" } },
+  },
   pivot: { id: "customer-year", type: "pivot", query: { measures: ["revenue"], dimensions: ["customer"], time: "year" }, options: { columns: "受注日", totals: false } },
   explore: {
     id: "rows",

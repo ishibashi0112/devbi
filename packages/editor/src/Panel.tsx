@@ -306,7 +306,7 @@ function TilePanel({ metrics, datasets, api, name, spec, tile, live, onSelect, o
               value={type ?? ""}
               onChange={(e) => {
                 clearSelection(tile.id);
-                onTile((t) => changeType(spec, t, e.target.value as BuiltinTileType, metrics));
+                onTile((t) => changeType(spec, t, e.target.value as BuiltinTileType, metrics, Object.keys(datasets).sort()));
               }}
             >
               {TILE_TYPE_NAMES.map((t) => (
@@ -494,6 +494,30 @@ function QueryEditor({
         }}
       />
     ) : null;
+  if (tile.type === "schedule") {
+    // A schedule lays out a dataset's rows (its columns are chosen in 表示 below).
+    const names = Object.keys(datasets).sort();
+    const info = dataset !== undefined && Object.hasOwn(datasets, dataset) ? datasets[dataset] : undefined;
+    return (
+      <>
+        <h3>データ</h3>
+        <Field label="データセット" hint="api/<名前>.sql の結果の 1 行が 1 つの予定です。行にする列（担当者）・開始・終了などは、下の「表示」で列の名前を書きます">
+          {(ids) => (
+            <select {...ids} value={dataset ?? ""} onChange={(e) => e.target.value && onTile((t) => setDataset(spec, t, e.target.value, metrics))}>
+              {dataset === undefined && <option value="">（選んでください）</option>}
+              {names.map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+              {dataset !== undefined && !info && <option value={dataset}>{dataset}（ありません）</option>}
+            </select>
+          )}
+        </Field>
+        {!names.length && <p className="devbi-ed-warn">データセット（api/*.sql）がありません。予定の行を返す SQL を api/ に置いてください</p>}
+      </>
+    );
+  }
   if (dataset !== undefined) {
     if (tile.type !== "table") {
       return (

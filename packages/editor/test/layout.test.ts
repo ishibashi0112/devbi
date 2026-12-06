@@ -55,6 +55,9 @@ describe("newTile", () => {
     expect(newTile("table", spec(), view, false).query).toEqual({ measures: ["revenue"], dimensions: ["region", "product"], limit: 100 });
     expect(newTile("date-range", spec(), view, false)).toMatchObject({ w: 12, h: 1, options: { default: "latest_fiscal_year" } });
     expect(newTile("date-range", spec(), view, false)).not.toHaveProperty("query");
+    // A schedule reads a dataset (the project's first), never a metrics file, even where one is to be named.
+    expect(newTile("schedule", spec(), view, true, "schedules")).toEqual({ id: "schedule", x: 0, y: 3, w: 12, h: 6, type: "schedule", title: "予定表", query: { dataset: "schedules" } });
+    expect(newTile("schedule", spec(), view, false)).not.toHaveProperty("query");
   });
 
   it("takes a free id, and names the metrics file when the dashboard has none to share", () => {

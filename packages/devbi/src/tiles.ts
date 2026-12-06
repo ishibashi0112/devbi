@@ -3,6 +3,7 @@
  * Used to validate dash.json and to build its JSON Schema (editor completion).
  */
 import { formatTime } from "./format.js";
+import { SCHEDULE_COLORS, SCHEDULE_VIEWS } from "./schedule-names.js";
 import { CHIP_TONES, TABLE_AGGREGATES } from "./table.js";
 import type { Grain } from "./types.js";
 
@@ -298,6 +299,66 @@ export const TILE_TYPES = {
         label: "行の持ち方",
         description:
           "client（既定）は結果を全部ブラウザへ。server はサーバーで絞り込み・並べ替え・合計をして、見えている分だけ読む（数十万行の結果に。データセットに -- key: の行が要る。groupBy は使えない）",
+      },
+    },
+  },
+  schedule: {
+    label: "予定表",
+    size: { w: 12, h: 6 },
+    description:
+      "データセット（query.dataset）の行（1 行が 1 つの予定）を、担当者 × 日の表に並べる。‹ 今日 › と 1週・2週・月で日を動かす。狭い画面では日ごとの一覧。予定のクリックで詳しく",
+    query: true,
+    options: {
+      lane: {
+        type: "string",
+        label: "行にする列",
+        description: "行に並べる列（担当者、車、設備など）。行は SQL の ORDER BY の順。予定のない人も出すときは、人の表から LEFT JOIN し、開始を NULL で返す",
+      },
+      start: { type: "string", label: "開始の列", description: "予定の最初の日の列（日付か日時）。時刻があれば予定の前に出す" },
+      end: {
+        type: "string",
+        label: "終了の列",
+        description: "予定の最後の日の列（日付ならその日まで、日時ならその時刻まで）。何日も続く予定は、その日のどのマスにも出る。書かなければ開始の日だけ",
+      },
+      text: { type: "string", label: "予定に出す列", description: "予定に出す文字の列（行き先、件名）。書かなければ、ほかの options で使っていない最初の列" },
+      color: { type: "string", label: "色分けの列", description: "予定を色分けする列（種類）。上に色の見本が出る" },
+      colors: {
+        type: "object",
+        input: "json",
+        label: "色",
+        description: '値ごとの色: { "訪問": "blue", "休み": "gray" }。書かない値は、まだ使っていない色を出てきた順に',
+        schema: { type: "object", additionalProperties: { enum: SCHEDULE_COLORS } },
+      },
+      details: {
+        type: "array",
+        input: "json",
+        label: "詳しく出す列",
+        description: '予定をクリックしたときに出す列（["行き先", "時間", "メモ"]）。書かなければ全部の列',
+        schema: { type: "array", items: { type: "string" } },
+      },
+      period: {
+        type: "object",
+        input: "json",
+        label: "期間のパラメーター",
+        description:
+          '日をダッシュボードのパラメーター（date）から読み、‹ 今日 › と 1週・2週・月で書きかえる: { "from": "from", "until": "until" }。to は最後の日、until はその次の日（日時の列は 開始 < :until と書ける）。SQL がその日の分だけを読む。書かなければ、読んだ行のうちその日の分を出す',
+        schema: {
+          type: "object",
+          properties: {
+            from: { type: "string", description: "最初の日のパラメーター（date）" },
+            to: { type: "string", description: "最後の日のパラメーター（date）。until とどちらか一つ" },
+            until: { type: "string", description: "最後の日の次の日のパラメーター（date）。to とどちらか一つ" },
+          },
+          required: ["from"],
+          additionalProperties: false,
+        },
+      },
+      view: {
+        type: "string",
+        enum: SCHEDULE_VIEWS,
+        enumLabels: ["1週", "2週", "月"],
+        label: "最初の表示",
+        description: "開いたときの日の数: week（今日から 7 日）、two-weeks（14 日）、month（今月）。period があるときは、そのパラメーターの既定値の日",
       },
     },
   },

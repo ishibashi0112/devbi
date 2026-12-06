@@ -92,9 +92,15 @@ export function metricsNameOf(metrics: Record<string, MetricsView>, spec: RawDas
  * The tile as another built-in type: the query stays (a type without one drops it, a type that needs one gets the
  * one a new tile would start with), and so do the options the new type has, with its defaults for the rest. The
  * metrics file the tile reads goes with it (`query.metrics`, or the period picker's `options.metrics`). Title, place
- * and size stay.
+ * and size stay. A schedule reads a dataset: the tile's, else the first of `datasets` (as a new schedule).
  */
-export function changeType(spec: RawDashboard, tile: RawTile, type: BuiltinTileType, metrics: Record<string, MetricsView>): RawTile {
+export function changeType(
+  spec: RawDashboard,
+  tile: RawTile,
+  type: BuiltinTileType,
+  metrics: Record<string, MetricsView>,
+  datasets: readonly string[] = [],
+): RawTile {
   if (tile.type === type) return tile;
   const info = TILE_TYPES[type];
   const query = isObj(tile.query) ? tile.query : undefined;
@@ -104,7 +110,12 @@ export function changeType(spec: RawDashboard, tile: RawTile, type: BuiltinTileT
   const base = viewFor(metrics, spec);
   const fresh = ownView ? newTile(type, spec, ownView, true) : newTile(type, spec, base.view, base.needsMetrics);
   let next = setTileKey(tile, "type", type);
+  // A dataset's rows only go to a type that reads them as they are (a schedule reads nothing else: its dataset is
+  // chosen in the panel).
+  const fromDataset = query?.dataset !== undefined;
   if (!info.query) next = setTileKey(next, "query", undefined);
+  else if (type === "schedule") next = setTileKey(next, "query", fromDataset ? query : datasets[0] !== undefined ? { dataset: datasets[0] } : {});
+  else if (fromDataset && type !== "table") next = setTileKey(next, "query", fresh.query);
   else if (!query || isEmpty(query)) {
     const { metrics: _, ...rest } = isObj(fresh.query) ? fresh.query : {};
     next = setTileKey(next, "query", own && !ownView ? { metrics: own, ...rest } : fresh.query);
@@ -121,6 +132,8 @@ export function changeType(spec: RawDashboard, tile: RawTile, type: BuiltinTileT
     typeof tile.type === "string" && Object.hasOwn(TILE_TYPES, tile.type) ? TILE_TYPES[tile.type as BuiltinTileType].options : {};
   const keeps = (k: string) => {
     const o = (info.options as Record<string, TileOptionSchema>)[k];
+    // (a schedule's options name its columns: none means the same in another type, such as markdown's text)
+    if ((type === "schedule") !== (tile.type === "schedule")) return false;
     return o !== undefined && !!o.dataset === !!before[k]?.dataset;
   };
   const merged: Obj = { ...(isObj(fresh.options) ? fresh.options : {}), ...Object.fromEntries(Object.entries(old).filter(([k]) => keeps(k))) };

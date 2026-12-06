@@ -126,7 +126,7 @@ export function TileFrame({ tile, style }: { tile: TileSpec; style: CSSPropertie
     (unknownType ? new Error(`タイルの種類 ${tile.type} はありません（使えるのは ${Object.keys(builtinTiles).join(", ")}）`) : null) ??
     mod.error ??
     queryError ??
-    data.error;
+    (builtin?.showsErrors && data.error && !(data.error instanceof ParamsNeeded) ? null : data.error);
   const props: TileProps = {
     rows: data.rows,
     fields,

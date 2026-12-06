@@ -113,7 +113,7 @@ measures:
 
 `query` は `measures`、`dimensions`、`time`（day / week / month / quarter / year / fiscal_year）、`filters`、`sort`（`"-revenue"` で降順）、`limit`。名前で言えない集計は `query.malloy`（[Malloy](https://www.malloydata.dev/)）か `query.sql`（DuckDB の SQL）で書けます。指標ファイルの名前（`sales`）が、その明細を期間と選択で絞った行です。12 列のグリッド、行の高さは既定 80px。
 
-組み込みタイル: `kpi`、`bar`、`line`、`area`、`barlist`、`table`、`pivot`（`options.columns` で列にする軸）、`date-range`（`options.default` で最初の期間）、`select`、`markdown`（`options.text`）。
+組み込みタイル: `kpi`、`bar`、`line`、`area`、`barlist`、`table`、`schedule`（担当者 × 日の予定表。データセットの行を並べる）、`pivot`（`options.columns` で列にする軸）、`date-range`（`options.default` で最初の期間）、`select`、`markdown`（`options.text`）。
 
 ### 昇格したタイル
 

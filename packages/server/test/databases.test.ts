@@ -43,7 +43,7 @@ interface Case {
   upper?: boolean;
 }
 
-const drop = (exists: string) => [`DROP TABLE IF EXISTS order_lines`, `DROP TABLE IF EXISTS orders`, `DROP TABLE IF EXISTS customers`, `DROP TABLE IF EXISTS products`, `DROP TABLE IF EXISTS devbi_types`, `DROP TABLE IF EXISTS devbi_ddl_probe`].map((s) => s.replace("IF EXISTS", exists));
+const drop = (exists: string) => [`DROP TABLE IF EXISTS schedules`, `DROP TABLE IF EXISTS staff`, `DROP TABLE IF EXISTS order_lines`, `DROP TABLE IF EXISTS orders`, `DROP TABLE IF EXISTS customers`, `DROP TABLE IF EXISTS products`, `DROP TABLE IF EXISTS devbi_types`, `DROP TABLE IF EXISTS devbi_ddl_probe`].map((s) => s.replace("IF EXISTS", exists));
 
 const MYSQL: Case = {
   name: "MySQL",
@@ -186,6 +186,14 @@ function sampleTables(): { table: string; ddl: string; columns: string[]; rows: 
         columns: ["order_no", "line_no", "product_id", "qty", "unit_price"],
         rows: all("SELECT order_no, line_no, product_id, qty, unit_price FROM order_lines"),
       },
+      // The people's schedule (api/schedules.sql): dates and times as text in SQLite, DATETIME_ elsewhere.
+      { table: "staff", ddl: "id INTEGER PRIMARY KEY, name NVARCHAR(50) NOT NULL, section NVARCHAR(20) NOT NULL, sort_order INTEGER NOT NULL", columns: ["id", "name", "section", "sort_order"], rows: all("SELECT id, name, section, sort_order FROM staff") },
+      {
+        table: "schedules",
+        ddl: "id INTEGER PRIMARY KEY, staff_id INTEGER NOT NULL, kind NVARCHAR(10) NOT NULL, title NVARCHAR(100) NOT NULL, starts_at DATETIME_ NOT NULL, ends_at DATETIME_ NOT NULL, customer_id INTEGER, note NVARCHAR(200)",
+        columns: ["id", "staff_id", "kind", "title", "starts_at", "ends_at", "customer_id", "note"],
+        rows: all("SELECT id, staff_id, kind, title, starts_at, ends_at, customer_id, note FROM schedules"),
+      },
     ];
   } finally {
     db.close();
@@ -203,10 +211,14 @@ for (const c of CASES) {
       admin = await c.admin(c.url!);
       for (const sql of c.types) await admin.exec(sql);
       for (const t of sampleTables()) {
-        const ddl = c.name === "Oracle" ? t.ddl.replace(/NVARCHAR\((\d+)\)/g, "NVARCHAR2($1)").replace(/VARCHAR\((\d+)\)/g, "VARCHAR2($1)") : t.ddl;
+        const datetime = c.name === "Oracle" ? "DATE" : c.name === "SQL Server" ? "DATETIME2(0)" : "DATETIME";
+        const typed = t.ddl.replace(/DATETIME_/g, datetime);
+        const ddl = c.name === "Oracle" ? typed.replace(/NVARCHAR\((\d+)\)/g, "NVARCHAR2($1)").replace(/VARCHAR\((\d+)\)/g, "VARCHAR2($1)") : typed;
         await admin.exec(`CREATE TABLE ${t.table} (${ddl})`);
-        // Oracle's DATE from text needs its format: as a Date at local midnight, the way the driver binds dates
-        const rows = c.name === "Oracle" && t.table === "orders" ? t.rows.map((r) => [r[0], new Date(`${String(r[1])}T00:00:00`), r[2]]) : t.rows;
+        // Oracle's DATE from text needs its format: as a Date in local time, the way the driver binds dates
+        const local = (v: unknown) => new Date(String(v).length === 10 ? `${String(v)}T00:00:00` : String(v).replace(" ", "T"));
+        const times = t.table === "orders" ? [1] : t.table === "schedules" ? [4, 5] : [];
+        const rows = c.name === "Oracle" ? t.rows.map((r) => r.map((v, i) => (times.includes(i) && v !== null ? local(v) : v))) : t.rows;
         await admin.insert(t.table, t.columns, rows);
       }
       conn = await connect(c.url!);
@@ -291,6 +303,28 @@ for (const c of CASES) {
         if (col("顧客").nullable !== undefined) expect(col("顧客").nullable).toBe(false);
         if (col("受注日").nullable !== undefined) expect(col("受注日").nullable).toBe(mysqlLike(c));
         expect((await big.describe("customer_totals")).columns.map((x) => x.name)).toEqual(["顧客ID", "地域", "顧客", "受注数", "数量", "金額"]);
+        // The schedule (api/schedules.sql): people LEFT JOIN their entries in [from, until), as in SQLite.
+        const week = { from: "2026-12-07", until: "2026-12-14", section: null };
+        const plan = tableFromIPC((await big.run("schedules", week)).bytes);
+        const sqlite = createApiHandler({ dir: SAMPLE, env: { DEVBI_DB: `sqlite:${path.join(SAMPLE, "db", "sales.sqlite")}` } });
+        try {
+          const expected = tableFromIPC((await sqlite.run("schedules", week)).bytes);
+          const ids = (t: Table) => Array.from({ length: t.numRows }, (_, i) => t.get(i)!.toJSON()["予定ID"]).map((v) => (v === null ? null : Number(v)));
+          expect(plan.numRows).toBe(expected.numRows);
+          // (the same entries; their order within one person and time can differ)
+          expect(new Set(ids(plan))).toEqual(new Set(ids(expected)));
+        } finally {
+          await sqlite.close();
+        }
+        const rowsOf = (t: Table) => Array.from({ length: t.numRows }, (_, i) => t.get(i)!.toJSON());
+        // a person with no entries in the week: one row, its start empty
+        expect(rowsOf(plan).filter((r) => r["担当者"] === "小林 誠").map((r) => r["開始"])).toEqual([null]);
+        // times as the wall clock (UTC in the rows), an all-day entry at midnight
+        const meeting = rowsOf(plan).find((r) => r["担当者"] === "佐藤 健" && r["行き先"] === "週次会議")!;
+        expect([meeting["開始"], meeting["終了"]]).toEqual([Date.UTC(2026, 11, 7, 9), Date.UTC(2026, 11, 7, 10)]);
+        const off = rowsOf(plan).find((r) => r["種類"] === "休み")!;
+        expect(new Date(Number(off["開始"])).getUTCHours()).toBe(0);
+        expect(tableFromIPC((await big.run("schedules", { ...week, section: "サービス" })).bytes).numRows).toBeLessThan(plan.numRows);
         const until = tableFromIPC((await big.run("order_lines", { from: "2024-04-01", to: "2024-04-02", regions: ["関東"], customer: null })).bytes);
         expect(until.numRows).toBeGreaterThan(0);
         expect(new Set(Array.from({ length: until.numRows }, (_, i) => until.get(i)!.toJSON()["地域"]))).toEqual(new Set(["関東"]));

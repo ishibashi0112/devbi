@@ -62,7 +62,7 @@ test("moving between pages in the app (no reload) puts the other dashboard in, a
 
 test("the route answers like devbi-serve: the SQL files, Japanese errors, and only known host names", async ({ request }) => {
   const schema = await (await request.get("/devbi/api/schema")).json();
-  expect(schema.datasets.map((d: { name: string }) => d.name)).toEqual(["customer_totals", "customers", "order_lines", "orders", "regions", "sales_daily", "受注一覧.受注", "受注一覧.地域一覧", "受注明細.明細"]);
+  expect(schema.datasets.map((d: { name: string }) => d.name)).toEqual(["customer_totals", "customers", "order_lines", "orders", "regions", "sales_daily", "schedules", "sections", "受注一覧.受注", "受注一覧.地域一覧", "受注明細.明細"]);
   const wrongType = await request.post("/devbi/api/query", { headers: { "Content-Type": "text/plain" }, data: "{}" });
   expect([wrongType.status(), (await wrongType.json()).error]).toEqual([415, "Content-Type: application/json で送ってください"]);
   const noName = await request.post("/devbi/api/query", { data: { name: "nope" } });

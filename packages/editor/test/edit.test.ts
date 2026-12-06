@@ -135,6 +135,22 @@ describe("changeType", () => {
     expect(changeType(spec, tile(), "date-range", metrics).options).toEqual({ default: "latest_fiscal_year" });
   });
 
+  it("keeps a dataset only for a type that reads it as it is: a schedule reads nothing else", () => {
+    const report = tile({ type: "table", title: "予定", query: { dataset: "schedules" }, options: { totals: true } });
+    const plan = changeType(spec, report, "schedule", metrics);
+    expect(plan.query).toEqual({ dataset: "schedules" });
+    expect(plan).not.toHaveProperty("options");
+    expect(changeType(spec, plan, "table", metrics).query).toEqual({ dataset: "schedules" });
+    // To a chart: what a new chart starts with. From measures to a schedule: none yet (its dataset is chosen in the panel).
+    expect(changeType(spec, plan, "bar", metrics).query).toEqual({ measures: ["revenue"], time: "month" });
+    expect(changeType(spec, tile({ query: { measures: ["revenue"] } }), "schedule", metrics)).not.toHaveProperty("query");
+    expect(changeType(spec, tile({ query: { measures: ["revenue"] } }), "schedule", metrics, ["schedules", "staff"]).query).toEqual({ dataset: "schedules" });
+    // A schedule's options name its columns: markdown's text is not one, nor the other way.
+    const text = tile({ type: "markdown", options: { text: "# 見出し" } });
+    expect(changeType(spec, text, "schedule", metrics, ["schedules"])).not.toHaveProperty("options");
+    expect(changeType(spec, { ...plan, options: { lane: "担当者", start: "開始", text: "行き先" } }, "markdown", metrics).options).toEqual({ text: expect.not.stringContaining("行き先") });
+  });
+
   it("starts the query over between the model's rows (explore) and measures, keeping the metrics file, the filters and the period", () => {
     const filters = [{ field: "region", in: ["東"] }];
     const bar = tile({ query: { metrics: "sales", measures: ["revenue"], time: "month", filters, sort: ["-revenue"], limit: 5, period: false } });

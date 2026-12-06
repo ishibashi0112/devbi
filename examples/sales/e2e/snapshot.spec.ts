@@ -41,7 +41,7 @@ test("a report's choices on a morning snapshot: the page reads the saved file, n
 test("the list of dashboards says which ones are taken every morning", async ({ page }) => {
   await page.goto("/");
   const items = page.locator(".devbi-index li");
-  await expect(items).toHaveCount(9);
+  await expect(items).toHaveCount(10);
   await expect(items.filter({ hasText: "日次集計" })).toContainText("毎日 6:00 の時点のデータ");
   await expect(items.filter({ hasText: "DB から" })).not.toContainText("時点のデータ");
 });

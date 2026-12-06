@@ -63,6 +63,26 @@
       { "name": "明細数" }
     ]
   },
+  "schedules": {
+    "sql": "037775b44a151b11",
+    "columns": [
+      { "name": "担当者", "type": "string" },
+      { "name": "課", "type": "string" },
+      { "name": "予定ID", "type": "int" },
+      { "name": "種類", "type": "string" },
+      { "name": "行き先", "type": "string" },
+      { "name": "開始" },
+      { "name": "終了" },
+      { "name": "顧客", "type": "string" },
+      { "name": "メモ", "type": "string" }
+    ]
+  },
+  "sections": {
+    "sql": "0d45d1de6979f7a1",
+    "columns": [
+      { "name": "課", "type": "string" }
+    ]
+  },
   "受注一覧.受注": {
     "sql": "68e49de7c6d8006c",
     "columns": [

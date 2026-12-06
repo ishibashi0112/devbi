@@ -54,6 +54,19 @@ test("the API lists its SQL files and answers in Japanese when something is wron
     { name: "orders", description: expect.stringContaining("受注の明細"), params: ["from"], parameters: [from], connection: "DEVBI_DB" },
     { name: "regions", description: expect.stringContaining("地域の一覧"), params: [], parameters: [], connection: "DEVBI_DB", snapshot: ["06:00"] },
     { name: "sales_daily", description: expect.stringContaining("日・地域・商品分類"), params: ["from"], parameters: [from], connection: "DEVBI_DB", snapshot: ["06:00"] },
+    // The schedule tile's rows (dashboards/schedule.dash.json): the days it shows come in from and until (hidden).
+    {
+      name: "schedules",
+      description: expect.stringContaining("担当者ごとの予定"),
+      params: ["until", "from", "section"],
+      parameters: [
+        { name: "from", type: "date", label: "期間（から）", default: "today", hidden: true },
+        { name: "until", type: "date", label: "期間（の次の日）", default: "today+7", hidden: true },
+        { name: "section", type: "text", label: "課", optional: true, values: "sections" },
+      ],
+      connection: "DEVBI_DB",
+    },
+    { name: "sections", description: expect.stringContaining("課の一覧"), params: [], parameters: [], connection: "DEVBI_DB" },
     // What devbi-ssrs wrote from ssrs/受注一覧.rdl (an SSRS report): its prompts, defaults and choices.
     {
       name: "受注一覧.受注",

@@ -26,6 +26,11 @@ import {
   dashboardParams,
   tableColumnProblems,
   tableOptions,
+  scheduleColumnProblems,
+  scheduleOptions,
+  schedulePeriodParams,
+  addDays,
+  resolveDefault,
   tileBindings,
   sqlColumns,
   withSources,
@@ -817,6 +822,35 @@ async function checkOnce(dir: string, options: CheckOptions, as?: { name: string
               for (const p of checkParamValues(list, written).problems) fail(`${at}: ${p}`);
             }
           }
+          if (t.type === "schedule") {
+            // The schedule's options, and the date parameters it moves (`period`): one date each; hidden (or
+            // optional) ones need a default, as nobody fills them in; the defaults make a period (not last < first).
+            const { options: opts, problems } = scheduleOptions(t.options);
+            for (const p of problems) fail(p);
+            const names = opts ? schedulePeriodParams(opts) : [];
+            const until = opts?.period?.until !== undefined;
+            const defaults: string[] = [];
+            names.forEach((n, i) => {
+              const p = bar.find((x) => x.name.toLowerCase() === n.toLowerCase());
+              const word = i === 0 ? "today" : until ? "today+7" : "today+6";
+              if (!p) fail(`options.period の ${n} はこのダッシュボードのパラメーターにありません（SQL に -- param: ${n} date … を書くか、dash.json の params に "type": "date" で書いてください）`);
+              else if (p.type !== "date" || p.multiple) fail(`options.period の ${n} は 1 つの日付（date）のパラメーターにしてください（いまは ${p.type ? `${p.type}${p.multiple ? "[]" : ""}` : "型なし"}）`);
+              else if (p.default === undefined) {
+                if (p.hidden || p.optional) fail(`options.period の ${n} に既定値がありません。開いたときの日を、SQL の -- param: に default=${word} のように書いてください`);
+              } else {
+                const v = resolveDefault(p, { now: new Date(), fiscalYearStart: dashboard.fiscalYearStart ?? 1 });
+                if (typeof v === "string") defaults.push(v);
+              }
+            });
+            if (defaults.length === 2) {
+              const [first, end] = defaults as [string, string];
+              const last = until ? addDays(end, -1) : end;
+              if (last < first)
+                fail(
+                  `options.period の既定値では、最後の日（${last}）が最初の日（${first}）より前になります（${until ? `until は最後の日の次の日です。default=today+7 で 1 週` : `to は最後の日です。default=today+6 で 1 週`}）`,
+                );
+            }
+          }
           let columnsNote = "";
           if (info) {
             // The columns as the database describes them (not the rows): the names the options and -- key: use.
@@ -825,6 +859,10 @@ async function checkOnce(dir: string, options: CheckOptions, as?: { name: string
               const columns = d.columns.map((c) => c.name);
               columnsNote = `列 ${columns.length} 個の名前はデータベースに聞いて確かめました。`;
               if (t.type === "table") for (const p of tableColumnProblems(tableOptions(t.options).options, columns)) fail(p);
+              if (t.type === "schedule") {
+                const opts = scheduleOptions(t.options).options;
+                if (opts) for (const p of scheduleColumnProblems(opts, columns)) fail(p);
+              }
               const missing = (info.key ?? []).filter((k) => !columns.includes(k));
               if (missing.length && !keysChecked.has(name)) {
                 keysChecked.add(name);
