@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseDataset } from "@devbi/server";
@@ -128,7 +128,17 @@ describe("xml", () => {
     expect(xmlText(new Uint8Array([0xef, 0xbb, 0xbf, ...enc("<a>受注</a>")]))).toBe("<a>受注</a>");
     const le = new Uint8Array([0xff, 0xfe, ...Array.from("<a>受</a>").flatMap((c) => [c.charCodeAt(0) & 0xff, c.charCodeAt(0) >> 8])]);
     expect(xmlText(le)).toBe("<a>受</a>");
-    expect(() => xmlText(new Uint8Array([0x3c, 0xff, 0x3e]))).toThrow();
+    expect(() => xmlText(new Uint8Array([0x3c, 0xff, 0x3e]))).toThrow("UTF-8 として読めない文字があります");
+  });
+
+  it("reads the encoding the declaration names, and refuses a nesting no report has", () => {
+    // 受注 in Shift_JIS.
+    const sjis = new Uint8Array([...enc(`<?xml version="1.0" encoding="shift_jis"?><a>`), 0x8e, 0xf3, 0x92, 0x8d, ...enc("</a>")]);
+    expect(parseXml(xmlText(sjis)).text).toBe("受注");
+    // .NET's StringWriter says utf-16 whatever the file is saved in.
+    expect(xmlText(enc(`<?xml version="1.0" encoding="utf-16"?><a>受注</a>`))).toContain("<a>受注</a>");
+    expect(() => xmlText(enc(`<?xml version="1.0" encoding="x-nothing"?><a/>`))).toThrow("文字コード x-nothing は読めません");
+    expect(() => parseXml("<a>".repeat(300) + "</a>".repeat(300))).toThrow("要素の入れ子が深すぎます（256 段まで）");
   });
 });
 
@@ -179,9 +189,16 @@ describe("expressions", () => {
     expect(numberFormat("F3", "¥")).toEqual({ format: "0.000" });
     expect(numberFormat("D5", "¥")).toEqual({ format: "00000" });
     expect(numberFormat("#,##0'円'", "¥")).toEqual({ format: '#,##0"円"' });
-    expect(numberFormat("#,##0;▲#,##0", "¥")).toEqual({ format: "#,##0;▲#,##0" });
+    expect(numberFormat("#,##0;▲#,##0", "¥")).toEqual({ format: '#,##0;"▲"#,##0' });
     expect(numberFormat("yyyy/MM/dd", "¥")).toEqual({});
     expect(numberFormat("G", "¥")).toEqual({});
+    expect(numberFormat("#,##0 kg", "¥")).toEqual({ format: '#,##0 "kg"' });
+    expect(numberFormat("#,##0件", "¥")).toEqual({ format: '#,##0"件"' });
+    expect(numberFormat("0.00E+00", "¥")).toEqual({ format: "0.00E+00" });
+    expect(numberFormat("E2", "¥")).toEqual({ format: "0.00E+000" });
+    expect(numberFormat("N100", "¥").note).toBe("書式 N100 は移していません");
+    expect(numberFormat("X", "¥").note).toBe("書式 X は移していません");
+    expect(numberFormat("t", "¥")).toEqual({});
     expect(numberFormat("=IIf(true, \"N0\", \"N2\")", "¥").note).toContain("式");
   });
 });
@@ -505,11 +522,11 @@ describe("convertReport", () => {
     }
     expect(c.notes.filter((n) => n.level === "info").map((n) => n.text)).toContainEqual(expect.stringContaining("クエリのパラメーター @Kind はいつも O'Neil だった"));
     expect(c.connections).toEqual([
-      { variable: "DEVBI_DB", from: ["データソース DS（サーバー srv、データベース Sales、種類 SQL）"] },
-      { connection: "Ora", variable: "DEVBI_DB_ORA", from: ["データソース Ora（サーバー erp、種類 ORACLE）"] },
-      { connection: "Odbc", variable: "DEVBI_DB_ODBC", from: ["データソース Odbc（種類 ODBC）"] },
-      { connection: "Cube", variable: "DEVBI_DB_CUBE", from: ["データソース Cube（サーバー olap、種類 SQLAS）"] },
-      { connection: "基幹DB", variable: "DEVBI_DB___DB", from: ["共有データソース /Data Sources/基幹DB"] },
+      { variable: "DEVBI_DB", from: ["データソース DS（サーバー srv、データベース Sales、種類 SQL）"], servers: ["srv/sales"] },
+      { connection: "Ora", variable: "DEVBI_DB_ORA", from: ["データソース Ora（サーバー erp、種類 ORACLE）"], servers: ["erp/"] },
+      { connection: "Odbc", variable: "DEVBI_DB_ODBC", from: ["データソース Odbc（種類 ODBC）"], servers: [] },
+      { connection: "Cube", variable: "DEVBI_DB_CUBE", from: ["データソース Cube（サーバー olap、種類 SQLAS）"], servers: ["olap/"] },
+      { connection: "基幹DB", variable: "DEVBI_DB___DB", from: ["共有データソース /Data Sources/基幹DB"], servers: [] },
     ]);
     // No table in the report: the datasets that are not choices become tables of their columns.
     expect(dash(c).tiles.map((x: { id: string }) => x.id)).toEqual(["Proc", "Consts", "Mine", "OraSet", "OdbcSet", "Mdx", "Base", "SharedSet", "Dynamic"]);
@@ -519,6 +536,93 @@ describe("convertReport", () => {
   it("names files and addresses safely", () => {
     expect(safeName("売上 明細/2024.rdl?")).toBe("売上_明細_2024_rdl");
     expect(safeName("..")).toBe("report");
+  });
+});
+
+describe("reports as they are found in the wild", () => {
+  const sources = `<DataSource Name="Cube"><ConnectionProperties><DataProvider>SQLAS</DataProvider><ConnectString>Data Source=olap</ConnectString></ConnectionProperties></DataSource>
+    <DataSource Name="DS"><ConnectionProperties><DataProvider>SQL</DataProvider><ConnectString>Data Source=srv;Initial Catalog=Sales</ConnectString></ConnectionProperties></DataSource>`;
+
+  it("keeps codes that look like numbers as text, and choice lists on the connection of the queries that read them", () => {
+    const c = convert(
+      report({
+        sources,
+        dataSets: [{ name: "D", source: "DS", sql: "SELECT a FROM t WHERE code = @code AND kind = @kind AND n = @n", params: { "@code": "=Parameters!Code.Value", "@kind": "01", "@n": "=10" }, fields: ["a"] }],
+        params: param(
+          "Code",
+          `<DataType>String</DataType><Prompt>拠点
+コード</Prompt><DefaultValue><Values><Value>001</Value></Values></DefaultValue>
+           <ValidValues><ParameterValues><ParameterValue><Value>001</Value></ParameterValue><ParameterValue><Value>A01</Value><Label>本社</Label></ParameterValue></ParameterValues></ValidValues>`,
+        ),
+      }),
+      { DS: "" },
+    );
+    expect(file(c, "api/r.Code_values.sql")).toBe(
+      ["-- 「r」（SSRS）のパラメーター Code の候補（レポートに書いてあった一覧）。1 列目が値、2 列目が表示名。", "SELECT value, label FROM (", "  SELECT 1 AS n, N'001' AS value, N'001' AS label", "  UNION ALL SELECT 2, N'A01', N'本社'", ") t", "ORDER BY n", ""].join("\n"),
+    );
+    expect(file(c, "api/r.D.sql")).toContain("-- param: Code text label=\"拠点 コード\" default=001 values=r.Code_values\nSELECT a FROM t WHERE code = :Code AND kind = N'01' AND n = 10");
+    expect(c.connections).toEqual([{ variable: "DEVBI_DB", from: ["データソース DS（サーバー srv、データベース Sales、種類 SQL）"], servers: ["srv/sales"] }]);
+    expect(c.connectionKeys).toEqual(["DS"]);
+  });
+
+  it("reads a table with an image in a cell, a list, and totals above the details", () => {
+    const tbx = (v: string) => `<CellContents>${tb(v)}</CellContents>`;
+    const rows = (...cells: string[][]) => cells.map((r) => `<TablixRow><Height>0.25in</Height><TablixCells>${r.map((x) => `<TablixCell>${x}</TablixCell>`).join("")}</TablixCells></TablixRow>`).join("");
+    const shape = (name: string, cols: number, rowsXml: string, rowMembers: string, top: string) => `<Tablix Name="${name}">
+      <TablixBody><TablixColumns>${"<TablixColumn><Width>1in</Width></TablixColumn>".repeat(cols)}</TablixColumns><TablixRows>${rowsXml}</TablixRows></TablixBody>
+      <TablixColumnHierarchy><TablixMembers>${"<TablixMember />".repeat(cols)}</TablixMembers></TablixColumnHierarchy>
+      <TablixRowHierarchy><TablixMembers>${rowMembers}</TablixMembers></TablixRowHierarchy>
+      <DataSetName>D</DataSetName><Top>${top}</Top><Left>0in</Left></Tablix>`;
+    const details = `<TablixMember><Group Name="Details" /></TablixMember>`;
+    const items = [
+      // 地域 | 金額 / 合計 | Sum(金額) / details (an image in the 3rd column)
+      shape(
+        "T1",
+        3,
+        rows([tbx("地域"), tbx("金額"), tbx("")], [tbx("合計"), tbx("=Sum(Fields!金額.Value)"), tbx("")], [tbx("=Fields!地域.Value"), tbx("=Fields!金額.Value"), `<CellContents><Image Name="i"><Source>Embedded</Source><Value>ok</Value></Image></CellContents>`]),
+        `<TablixMember><KeepWithGroup>After</KeepWithGroup></TablixMember><TablixMember><KeepWithGroup>After</KeepWithGroup></TablixMember>${details}`,
+        "0in",
+      ),
+      shape("L1", 1, rows([`<CellContents><Rectangle Name="rc"><ReportItems>${tb("=Fields!地域.Value")}</ReportItems></Rectangle></CellContents>`]), details, "3in"),
+    ].join("");
+    const c = convert(report({ dataSets: [{ name: "D", sql: "SELECT 地域, 金額 FROM t", fields: ["地域", "金額"] }], items }));
+    expect(dash(c).tiles.map((t: { id: string }) => t.id)).toEqual(["T1"]);
+    expect(dash(c).tiles[0].options).toEqual({ columns: ["地域", { field: "金額", agg: "sum" }], totals: true });
+    expect(todos(c)).toEqual(["一覧（リスト） L1 は移していません（中の項目を表の列にするか、自作タイル（JSX）で書きます）。", "表 T1 の 3 列目の列: セルの中の画像は移していません。"]);
+    expect(c.notes.map((n) => n.text)).toContain("表 T1: SSRS では合計の行が明細の上にありました。DevBI の合計の行は、表のいちばん下です。");
+  });
+
+  it("moves defaults written as expressions and empty ones, renames a parameter called User, and drops session SETs", () => {
+    const c = convert(
+      report({
+        dataSets: [
+          {
+            name: "D",
+            sql: "/* 日報 */\nSET NOCOUNT ON;\nSET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;\nSELECT a FROM t WHERE d >= @from AND u = @user AND x = @x",
+            params: { "@from": "=Parameters!From.Value", "@user": "=Parameters!User.Value", "@x": "=Parameters!X.Value" },
+            fields: [{ name: "a", dataField: "a" }],
+          },
+        ],
+        params: [
+          param("From", `<DataType>DateTime</DataType><DefaultValue><Values><Value>="2024/04/01"</Value></Values></DefaultValue>`),
+          param("User", `<DataType>String</DataType><DefaultValue><Values><Value>=Nothing</Value></Values></DefaultValue><Nullable>true</Nullable>`),
+          param("X", `<DataType>String</DataType><DefaultValue><Values><Value>a
+b</Value></Values></DefaultValue>`),
+        ].join(""),
+        items: tablix({ dataSet: "D", header: ["A"], detail: [{ value: "=Fields!a.Value", format: "d" }] }),
+      }),
+    );
+    expect(file(c, "api/r.D.sql")).toBe(
+      ["-- 「r」（SSRS）のデータセット D。", "-- param: From date default=2024-04-01", "-- param: User_ text optional", "-- param: X text", "/* 日報 */", "SELECT a FROM t WHERE d >= :From AND u = :User_ AND x = :X", ""].join("\n"),
+    );
+    expect(Object.keys(dash(c).params)).toEqual(["From", "User_", "X"]);
+    expect(() => defineDashboard(dash(c), "r")).not.toThrow();
+    expect(todos(c)).toEqual(["パラメーター X: 既定値に改行があるので移していません。"]);
+    expect(c.notes.filter((n) => n.level === "info").map((n) => n.text)).toEqual([
+      "パラメーター User: DevBI では user が、ログインした人の値のために取ってあるので、User_ にしました（URL で値を渡していたなら、名前を直してください）。",
+      "データセット D: クエリの前の SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED は外しました。同じ読み方にするなら、表の名前の後ろに WITH (NOLOCK) を書きます。",
+      "表 Tablix1 の「A」の列: 書式 d は、日付のものか数字のものか分からないので移していません。",
+    ]);
   });
 });
 
@@ -563,8 +667,36 @@ describe("importSsrs", () => {
     expect(r.written).toBe(false);
     expect(existsSync(path.join(dir, "dashboards"))).toBe(false);
     expect(formatImport(r, { dryRun: true })).toContain("DEVBI_DB_SALES: データソース DS（サーバー srv、データベース Sales、種類 SQL）");
+    writeFileSync(path.join(dir, "x.sql"), "");
+    mkdirSync(path.join(dir, "api"));
+    writeFileSync(path.join(dir, "api/売上.D.sql"), "SELECT 1 AS a");
+    expect(formatImport(await importSsrs({ dir, inputs: ["reports/売上.rdl"], cwd: dir, dryRun: true }), { dryRun: true })).toContain("  api/売上.D.sql（もうあります: 書くには --force）");
     await expect(importSsrs({ dir, inputs: ["reports"], cwd: dir, name: "x" })).rejects.toThrow(new ImportError("--name は、レポートが 1 つのときだけ使えます（3 個あります）"));
     await expect(importSsrs({ dir, inputs: ["nothing"], cwd: dir })).rejects.toThrow(ImportError);
     await expect(importSsrs({ dir, inputs: ["reports/売上.rdl"], cwd: dir, name: "a/b" })).rejects.toThrow("使えない文字");
+  });
+
+  it("never writes through a link", async () => {
+    const dir = project();
+    mkdirSync(path.join(dir, "api"));
+    symlinkSync(path.join(dir, "outside.sql"), path.join(dir, "api/売上.D.sql"));
+    for (const force of [false, true]) {
+      await expect(importSsrs({ dir, inputs: ["reports/売上.rdl"], cwd: dir, force })).rejects.toThrow("書き出す先がリンクなので、何も書きませんでした（リンクの先のファイルを書き換えないため）: api/売上.D.sql");
+    }
+    expect(existsSync(path.join(dir, "outside.sql"))).toBe(false);
+  });
+
+  it("says which --connection named nothing, and which connection mixes servers", async () => {
+    const dir = project();
+    const other = report({
+      sources: `<DataSource Name="DS"><ConnectionProperties><DataProvider>SQL</DataProvider><ConnectString>Data Source=srv2;Initial Catalog=Sales</ConnectString></ConnectionProperties></DataSource>`,
+      dataSets: [{ name: "D", sql: "SELECT a FROM t", fields: ["a"] }],
+    });
+    writeFileSync(path.join(dir, "reports/sub/在庫.RDL"), other);
+    const r = await importSsrs({ dir, inputs: ["reports/売上.rdl", "reports/sub/在庫.RDL"], cwd: dir, dryRun: true, connections: { ds: "sales", Nowhere: "" } });
+    expect(r.unusedConnections).toEqual(["Nowhere"]);
+    const text = formatImport(r, { dryRun: true });
+    expect(text).toContain("--connection Nowhere= に当たるデータソースは、レポートにありませんでした。");
+    expect(text).toContain("注意: DEVBI_DB_SALES に、違うサーバーかデータベース（srv/sales、srv2/sales）がまとまっています。");
   });
 });

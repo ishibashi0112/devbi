@@ -2,7 +2,7 @@
  * devbi-ssrs without the command line: find the .rdl files, convert each, and write the files into the project
  * (nothing at all when one of them is already there, unless `force`).
  */
-import { existsSync, statSync } from "node:fs";
+import { existsSync, lstatSync, statSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { convertReport, safeName, type ConnectionUse, type Converted, type ConvertedFile } from "./convert.js";
@@ -33,6 +33,8 @@ export interface ImportResult {
   written: boolean;
   /** Reports that could not be read (`<file>: <why>`). */
   errors: string[];
+  /** Keys of `connections` that named no data source of the reports. */
+  unusedConnections: string[];
 }
 
 export class ImportError extends Error {}
@@ -78,19 +80,31 @@ export async function importSsrs(options: ImportOptions): Promise<ImportResult> 
     try {
       converted.push(convertReport(readRdl(await readFile(file)), { name: reportName, source: rel, ...(options.connections ? { connections: options.connections } : {}) }));
     } catch (e) {
-      if (!(e instanceof RdlError)) throw e;
-      errors.push(`${rel}: ${e.message}`);
+      // One report that cannot be read does not stop the others of a folder.
+      errors.push(`${rel}: ${e instanceof RdlError ? e.message : `読めませんでした（${e instanceof Error ? e.message : String(e)}）`}`);
     }
   }
   const out = converted.flatMap((c) => c.files);
-  const existing = out.filter((f) => existsSync(path.join(root, ...f.path.split("/"))));
-  if (options.dryRun || (existing.length && !options.force)) return { converted, existing, written: false, errors };
+  // lstat: a link counts as there (even one to nothing), and is never written through.
+  const there = (f: ConvertedFile) => {
+    try {
+      return lstatSync(path.join(root, ...f.path.split("/")));
+    } catch {
+      return undefined;
+    }
+  };
+  const links = out.filter((f) => there(f)?.isSymbolicLink());
+  if (links.length) throw new ImportError(`書き出す先がリンクなので、何も書きませんでした（リンクの先のファイルを書き換えないため）: ${links.map((f) => f.path).join("、")}`);
+  const existing = out.filter((f) => there(f) !== undefined);
+  const used = new Set(converted.flatMap((c) => c.connectionKeys));
+  const unusedConnections = Object.keys(options.connections ?? {}).filter((k) => !used.has(k));
+  if (options.dryRun || (existing.length && !options.force)) return { converted, existing, written: false, errors, unusedConnections };
   for (const f of out) {
     const target = path.join(root, ...f.path.split("/"));
     await mkdir(path.dirname(target), { recursive: true });
     await writeFile(target, f.text);
   }
-  return { converted, existing, written: true, errors };
+  return { converted, existing, written: true, errors, unusedConnections };
 }
 
 /** What the command prints after an import. */
@@ -99,22 +113,32 @@ export function formatImport(r: ImportResult, options: { force?: boolean; dryRun
   if (r.existing.length && !options.force && !options.dryRun) {
     lines.push(`次のファイルがもうあるので、何も書きませんでした（書き直すなら --force）:`, ...r.existing.map((f) => `  ${f.path}`), "");
   }
+  for (const k of r.unusedConnections) lines.push(`--connection ${k}= に当たるデータソースは、レポートにありませんでした。`);
+  if (r.unusedConnections.length) lines.push("");
   for (const c of r.converted) {
     const todos = c.notes.filter((n) => n.level === "todo").length;
     lines.push(`${c.name}: ${c.files.length} 個のファイル${r.written ? "" : "（書いていません）"}。手で直すこと ${todos} 件（ssrs/${c.name}.md）`);
-    for (const f of c.files) lines.push(`  ${f.path}${r.written && r.existing.includes(f) ? "（書き直し）" : ""}`);
+    for (const f of c.files) lines.push(`  ${f.path}${r.existing.includes(f) ? (r.written ? "（書き直し）" : options.dryRun ? "（もうあります: 書くには --force）" : "") : ""}`);
   }
   const vars = new Map<string, ConnectionUse>();
   for (const c of r.converted) {
     for (const u of c.connections) {
       const v = vars.get(u.variable);
-      if (!v) vars.set(u.variable, { ...u, from: [...u.from] });
-      else for (const f of u.from) if (!v.from.includes(f)) v.from.push(f);
+      if (!v) vars.set(u.variable, { ...u, from: [...u.from], servers: [...u.servers] });
+      else {
+        for (const f of u.from) if (!v.from.includes(f)) v.from.push(f);
+        for (const s of u.servers) if (!v.servers.includes(s)) v.servers.push(s);
+      }
     }
   }
   if (vars.size) {
     lines.push("", "接続先の URL を .env.local（devbi-serve や C# なら、その置き場所の設定）に書きます:");
     for (const v of vars.values()) lines.push(`  ${v.variable}: ${v.from.join("、")}`);
+    for (const v of vars.values()) {
+      if (v.servers.length > 1) {
+        lines.push(`  注意: ${v.variable} に、違うサーバーかデータベース（${v.servers.join("、")}）がまとまっています。別のデータベースなら、--connection <データソースの名前>=<接続名> で分けてください。`);
+      }
+    }
     if ([...vars.values()].some((v) => v.connection)) lines.push("  （1 つのデータベースだけなら、--connection <データソースの名前>= で DEVBI_DB にできます）");
   }
   if (r.written && r.converted.length) lines.push("", "次に: devbi-check で SQL をデータベースに流して確かめ、ssrs/ のメモの「手で直すこと」を片付けます。");

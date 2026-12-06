@@ -40,6 +40,8 @@ export interface ConnectionUse {
   variable: string;
   /** What it stands for in SSRS: `共有データソース /Data Sources/販売DB`, `DataSource1（Data Source=…;Initial Catalog=…）`. */
   from: string[];
+  /** The servers and databases of embedded data sources (`dbserver/Sales`, lower case): more than one is a mix-up. */
+  servers: string[];
 }
 
 export interface Converted {
@@ -47,6 +49,8 @@ export interface Converted {
   files: ConvertedFile[];
   notes: Note[];
   connections: ConnectionUse[];
+  /** The keys of `options.connections` that named a data source of this report. */
+  connectionKeys: string[];
 }
 
 /** A name for a file and an address (`#/<name>`): no path separators, spaces or characters URLs and files dislike. */
@@ -68,6 +72,10 @@ const MDX = /^(SQLAS|OLEDB-MD|ESSBASE|SAPBW|HYPERION|ADOMD|PowerQuery|XML|SHAREP
 
 interface Source {
   connection?: string;
+  /** `server/database` of an embedded data source (lower case). */
+  server?: string;
+  /** The key of the connections option that named it. */
+  key?: string;
   dialect: Dialect;
   marker: Marker;
   /** Not a relational database (Analysis Services, XML…): its queries cannot move. */
@@ -77,10 +85,19 @@ interface Source {
 /** The provider's quoting and parameter marker: `@` (SQL Server), `:` (Oracle), `?` (OLE DB, ODBC). */
 function sourceOf(ds: RdlDataSource | undefined, connections: Record<string, string>): Source & { from: string } {
   const provider = ds?.provider ?? "";
-  const pick = (...keys: (string | undefined)[]): string | undefined => {
-    for (const k of keys) if (k !== undefined && Object.hasOwn(connections, k)) return connections[k];
+  // Data source names are not case-sensitive in SSRS.
+  let key: string | undefined;
+  const pick = (...names: (string | undefined)[]): string | undefined => {
+    for (const n of names) {
+      const k = n === undefined ? undefined : Object.keys(connections).find((c) => c.toLowerCase() === n.toLowerCase());
+      if (k !== undefined) {
+        key = k;
+        return connections[k];
+      }
+    }
     return undefined;
   };
+  let server: string | undefined;
   let connection: string | undefined;
   let from: string;
   if (!ds) {
@@ -92,15 +109,17 @@ function sourceOf(ds: RdlDataSource | undefined, connections: Record<string, str
     from = `共有データソース ${ds.reference}`;
   } else {
     const database = /(?:^|;)\s*(?:Initial Catalog|Database)\s*=\s*([^;]+)/i.exec(ds.connectString ?? "")?.[1]?.trim();
-    const server = /(?:^|;)\s*(?:Data Source|Server|Address|Addr)\s*=\s*([^;]+)/i.exec(ds.connectString ?? "")?.[1]?.trim();
+    const host = /(?:^|;)\s*(?:Data Source|Server|Address|Addr)\s*=\s*([^;]+)/i.exec(ds.connectString ?? "")?.[1]?.trim();
     connection = pick(ds.name, database) ?? database ?? ds.name;
-    from = `データソース ${ds.name}（${[server && `サーバー ${server}`, database && `データベース ${database}`, provider && `種類 ${provider}`].filter(Boolean).join("、") || "接続文字列なし"}）`;
+    if (host || database) server = `${host ?? ""}/${database ?? ""}`.toLowerCase();
+    from = `データソース ${ds.name}（${[host && `サーバー ${host}`, database && `データベース ${database}`, provider && `種類 ${provider}`].filter(Boolean).join("、") || "接続文字列なし"}）`;
   }
   const conn = connection === "" || connection === undefined ? undefined : safeName(connection);
-  if (MDX.test(provider)) return { connection: conn, dialect: "mssql", marker: "@", unsupported: provider, from };
-  if (/^(ORACLE|OracleClient)/i.test(provider)) return { connection: conn, dialect: "oracle", marker: ":", from };
-  if (/^(OLEDB|ODBC|TERADATA)/i.test(provider)) return { connection: conn, dialect: "mssql", marker: "?", from };
-  return { connection: conn, dialect: "mssql", marker: "@", from };
+  const base = { ...(conn !== undefined ? { connection: conn } : {}), ...(server !== undefined ? { server } : {}), ...(key !== undefined ? { key } : {}), from };
+  if (MDX.test(provider)) return { ...base, dialect: "mssql", marker: "@", unsupported: provider };
+  if (/^(ORACLE|OracleClient)/i.test(provider)) return { ...base, dialect: "oracle", marker: ":" };
+  if (/^(OLEDB|ODBC|TERADATA)/i.test(provider)) return { ...base, dialect: "mssql", marker: "?" };
+  return { ...base, dialect: "mssql", marker: "@" };
 }
 
 /** A value in a `-- param:` line: as is, or in "…" when it has spaces or a quote. */
@@ -125,11 +144,24 @@ interface ParamPlan {
 
 const TYPES: Record<string, ParamPlan["type"]> = { String: "text", Integer: "integer", Float: "number", DateTime: "date", Boolean: "boolean" };
 
-/** A literal for the SQL text (a constant query parameter written into the query). */
-function sqlLiteral(v: string, dialect: Dialect): string {
-  if (/^[+-]?[0-9]+(\.[0-9]+)?$/.test(v)) return v;
-  if (v === "true" || v === "false") return v === "true" ? "1" : "0";
+/**
+ * A literal for the SQL text (a constant query parameter written into the query, a choice). Text stays text even
+ * when it looks like a number (`001`, a code): SSRS passes a literal value as a string.
+ */
+function sqlLiteral(v: string, dialect: Dialect, kind: "text" | "number" | "boolean" = "text"): string {
+  if (kind === "number" && /^[+-]?[0-9]+(\.[0-9]+)?$/.test(v.trim())) return v.trim();
+  if (kind === "boolean" && /^(true|false)$/i.test(v.trim())) return /^true$/i.test(v.trim()) ? "1" : "0";
   return `${dialect === "mssql" ? "N" : ""}'${v.replace(/'/g, "''")}'`;
+}
+
+/** A statement before the query that only sets up the session (after comments, which stay): `SET NOCOUNT ON;`. */
+const SESSION_SET =
+  /^((?:\s|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*)SET\s+(?:(?:NOCOUNT|ANSI_WARNINGS|ANSI_NULLS|ANSI_PADDING|ARITHABORT|QUOTED_IDENTIFIER|CONCAT_NULL_YIELDS_NULL)\s+(?:ON|OFF)|TRANSACTION\s+ISOLATION\s+LEVEL\s+(READ\s+UNCOMMITTED|READ\s+COMMITTED|REPEATABLE\s+READ|SNAPSHOT|SERIALIZABLE))\s*;?[ \t]*\r?\n?/i;
+
+/** The kind of a literal in an expression: `=10` is a number, `=True` a Boolean, `="10"` text. */
+function literalKind(expr: string): "text" | "number" | "boolean" {
+  const t = expr.trim().replace(/^=\s*/, "");
+  return /^[+-]?[0-9]+(\.[0-9]+)?$/.test(t) ? "number" : /^(true|false)$/i.test(t) ? "boolean" : "text";
 }
 
 export function convertReport(report: RdlReport, options: ConvertOptions): Converted {
@@ -150,19 +182,23 @@ export function convertReport(report: RdlReport, options: ConvertOptions): Conve
   for (const p of report.parameters) {
     const type = TYPES[p.dataType] ?? "text";
     if (!TYPES[p.dataType]) todo(`パラメーター ${p.name}: 型 ${p.dataType} は分からないので text にしました。`);
+    // `user` is the signed-in user's in DevBI (`:user.id`): another name for SSRS's parameter User.
+    const devbiName = /^user$/i.test(p.name) ? `${p.name}_` : p.name;
+    if (devbiName !== p.name) info(`パラメーター ${p.name}: DevBI では user が、ログインした人の値のために取ってあるので、${devbiName} にしました（URL で値を渡していたなら、名前を直してください）。`);
     const plan: ParamPlan = {
       rdl: p,
-      name: p.name,
+      name: devbiName,
       type,
       multiple: p.multiValue,
       optional: p.nullable || (p.allowBlank && type === "text" && !p.multiValue),
       hidden: p.hidden,
     };
-    if (p.prompt !== undefined && p.prompt.trim() !== "" && p.prompt.trim() !== p.name) {
-      if (isExpression(p.prompt)) info(`パラメーター ${p.name}: 表示名が式（${p.prompt.trim()}）なので、名前のままにしました。`);
-      else plan.label = p.prompt.trim();
+    // One line in `-- param:`: a prompt written on two lines reads as one.
+    const prompt = p.prompt?.replace(/\s+/g, " ").trim();
+    if (prompt !== undefined && prompt !== "" && prompt !== p.name) {
+      if (isExpression(prompt)) info(`パラメーター ${p.name}: 表示名が式（${prompt}）なので、名前のままにしました。`);
+      else plan.label = prompt;
     }
-    if (/^user(\.|$)/i.test(p.name)) todo(`パラメーター ${p.name}: DevBI では user で始まる名前を使えません（ログインした人の値のために取ってあります）。SQL と dash.json で名前を変えてください。`);
     if (p.allowBlank && !p.nullable && type === "text" && !p.multiValue) {
       info(`パラメーター ${p.name}: 「空白を許可」は、空のとき NULL を送る形（optional）にしました。SQL で \`= ''\` と比べていたら \`IS NULL\` に直してください。`);
     }
@@ -181,32 +217,39 @@ export function convertReport(report: RdlReport, options: ConvertOptions): Conve
     } else if (d && d.values.length) {
       const values: string[] = [];
       for (const v of d.values) {
-        if (v === null) continue;
+        // xsi:nil and =Nothing: no value (an empty field).
+        if (v === null || /^=\s*Nothing\s*$/i.test(v)) continue;
         if (isUserId(v)) {
           if (p.hidden && !p.multiValue) plan.userId = true;
           else todo(`パラメーター ${p.name}: 既定値がログインした人（User!UserID）でした。見る人が変えられる欄なので、移していません。人で絞るなら SQL に :user.id と書いてください。`);
           continue;
         }
+        let text = v;
         if (isExpression(v)) {
           const day = type === "date" ? dayWordOf(v) : undefined;
           const lit = literalExpr(v);
           if (day) values.push(day);
-          else if (lit !== undefined) values.push(lit);
-          else todo(`パラメーター ${p.name}: 既定値の式（${v.trim()}）は移していません。dash.json の params の default に、決まった値か日付の言葉（today、month_start、today-7 など）を書いてください。`);
+          else if (lit === undefined) todo(`パラメーター ${p.name}: 既定値の式（${v.trim()}）は移していません。dash.json の params の default に、決まった値か日付の言葉（today、month_start、today-7 など）を書いてください。`);
+          if (day || lit === undefined) continue;
+          // ="2025/04/01", =10: the literal as if written plainly.
+          text = lit;
+        }
+        if (/[\r\n]/.test(text)) {
+          todo(`パラメーター ${p.name}: 既定値に改行があるので移していません。`);
           continue;
         }
         if (type === "date") {
-          const dl = dateLiteral(v);
+          const dl = dateLiteral(text);
           if (!dl) {
-            todo(`パラメーター ${p.name}: 既定値 ${v} を日付として読めませんでした。`);
+            todo(`パラメーター ${p.name}: 既定値 ${text} を日付として読めませんでした。`);
             continue;
           }
           if (dl.time) plan.type = "datetime";
           values.push(dl.time ? `${dl.date}T${dl.time}` : dl.date);
           continue;
         }
-        if (type === "boolean") values.push(/^true$/i.test(v.trim()) ? "true" : "false");
-        else values.push(type === "text" ? v : v.trim());
+        if (type === "boolean") values.push(/^true$/i.test(text.trim()) ? "true" : "false");
+        else values.push(type === "text" ? text : text.trim());
       }
       if (values.length) {
         if (!p.multiValue) plan.default = values[0]!;
@@ -216,7 +259,23 @@ export function convertReport(report: RdlReport, options: ConvertOptions): Conve
     }
     plans.push(plan);
   }
-  const planOf = (n: string) => plans.find((p) => p.name.toLowerCase() === n.toLowerCase());
+  /** By the name SSRS's expressions use (`Parameters!X`). */
+  const planOf = (n: string) => plans.find((p) => p.rdl.name.toLowerCase() === n.toLowerCase());
+  /** By the name in DevBI (`:X`). */
+  const planNamed = (n: string) => plans.find((p) => p.name.toLowerCase() === n.toLowerCase());
+
+  // The connections the files use (for the notes and the command's list of environment variables).
+  const connUses = new Map<string, ConnectionUse>();
+  const connectionKeys = new Set<string>();
+  const useSource = (src: Source & { from: string }) => {
+    const key = src.connection ?? "";
+    if (!connUses.has(key)) connUses.set(key, { ...(src.connection ? { connection: src.connection } : {}), variable: connectionVariable(src.connection), from: [], servers: [] });
+    const use = connUses.get(key)!;
+    if (!use.from.includes(src.from)) use.from.push(src.from);
+    if (src.server !== undefined && !use.servers.includes(src.server)) use.servers.push(src.server);
+    if (src.key !== undefined) connectionKeys.add(src.key);
+  };
+  const sourceOfDataSet = (ds: RdlDataSet) => sourceOf(ds.dataSource ? sourceByName.get(ds.dataSource.toLowerCase()) : report.dataSources[0], connections);
 
   // Choices: a dataset's rows (its first two fields must be the value and the label), or a list written in the report.
   const valuesFiles: ConvertedFile[] = [];
@@ -246,9 +305,16 @@ export function convertReport(report: RdlReport, options: ConvertOptions): Conve
       if (items.length !== v.values.length) todo(`パラメーター ${plan.name}: 候補の一覧にある式や空の値は移していません。`);
       if (!items.length) continue;
       plan.values = `${name}.${safeName(plan.name)}_values`;
-      const src = sourceOf(report.dataSources[0], connections);
+      // The list runs where the queries that read the parameter run (else where the first relational one does).
+      const reader = report.dataSets.find((d) => !d.sharedDataSet && d.queryParameters.some((q) => paramRef(q.value)?.toLowerCase() === plan.rdl.name.toLowerCase()));
+      const readerSource = reader ? sourceOfDataSet(reader) : undefined;
+      const src =
+        readerSource && !readerSource.unsupported
+          ? readerSource
+          : (report.dataSources.map((d) => sourceOf(d, connections)).find((x) => !x.unsupported) ?? sourceOf(undefined, connections));
+      useSource(src);
       const lit = (x: string) => {
-        if (plan.type === "integer" || plan.type === "number") return /^[+-]?[0-9]+(\.[0-9]+)?$/.test(x.trim()) ? x.trim() : sqlLiteral(x, src.dialect);
+        if (plan.type === "integer" || plan.type === "number") return sqlLiteral(x, src.dialect, "number");
         if (plan.type === "date") return `'${dateLiteral(x)?.date ?? x.replace(/'/g, "''")}'`;
         return sqlLiteral(x, src.dialect);
       };
@@ -272,7 +338,6 @@ export function convertReport(report: RdlReport, options: ConvertOptions): Conve
   // ---- Datasets ----------------------------------------------------------------------------------------------
   const used = new Map<string, Set<string>>(); // dataset name → DevBI parameter names (lower case) it reads
   const usesUser = new Set<string>();
-  const connUses = new Map<string, ConnectionUse>();
   const sqlFiles: ConvertedFile[] = [];
   for (const ds of report.dataSets) {
     const dsName = datasetName(ds);
@@ -282,11 +347,8 @@ export function convertReport(report: RdlReport, options: ConvertOptions): Conve
       used.set(dsName, new Set(ds.queryParameters.map((q) => paramRef(q.value)?.toLowerCase()).filter((x): x is string => !!x)));
       continue;
     }
-    const sourceEl = ds.dataSource ? sourceByName.get(ds.dataSource.toLowerCase()) : report.dataSources[0];
-    const src = sourceOf(sourceEl, connections);
-    const key = src.connection ?? "";
-    if (!connUses.has(key)) connUses.set(key, { ...(src.connection ? { connection: src.connection } : {}), variable: connectionVariable(src.connection), from: [] });
-    if (!connUses.get(key)!.from.includes(src.from)) connUses.get(key)!.from.push(src.from);
+    const src = sourceOfDataSet(ds);
+    useSource(src);
     const description = `-- 「${name}」（SSRS）のデータセット ${ds.name}。`;
     const header = (lines: string[]) => [description, ...(src.connection ? [`-- connection: ${src.connection}`] : []), ...lines];
     if (src.unsupported) {
@@ -324,7 +386,7 @@ export function convertReport(report: RdlReport, options: ConvertOptions): Conve
         usesUser.add(dsName);
       } else if (!isExpression(q.value) || literalExpr(q.value) !== undefined) {
         const v = isExpression(q.value) ? literalExpr(q.value)! : q.value;
-        replacement = sqlLiteral(v, src.dialect);
+        replacement = sqlLiteral(v, src.dialect, isExpression(q.value) ? literalKind(q.value) : "text");
         info(`データセット ${ds.name}: クエリのパラメーター ${q.name} はいつも ${v} だったので、SQL に値を直接書きました。`);
       } else {
         replacement = `:${qn}`;
@@ -340,7 +402,7 @@ export function convertReport(report: RdlReport, options: ConvertOptions): Conve
       );
       const lines = [...ds.queryParameters].flatMap((q) => {
         const r = mapping.get(q.name.replace(/^[@:?]/, "").toLowerCase());
-        const plan = r?.startsWith(":") && !r.startsWith(":user.") ? planOf(r.slice(1)) : undefined;
+        const plan = r?.startsWith(":") && !r.startsWith(":user.") ? planNamed(r.slice(1)) : undefined;
         return plan ? [`-- TODO param: ${paramLine(plan, false).slice("-- param: ".length)}`] : [];
       });
       sqlFiles.push({
@@ -369,8 +431,12 @@ export function convertReport(report: RdlReport, options: ConvertOptions): Conve
       if (unknown.size) {
         todo(`データセット ${ds.name}: クエリの ${[...unknown].join("、")} は、クエリのパラメーターにありません（クエリの中の変数なら、1 つの SELECT に書き直してください）。`);
       }
-      // SET NOCOUNT ON before the SELECT only quiets row counts: DevBI reads one SELECT.
-      sql = sql.replace(/^\s*SET\s+NOCOUNT\s+ON\s*;?\s*/i, "");
+      // SET NOCOUNT ON and the like before the SELECT only set up the session: DevBI reads one SELECT.
+      for (let m: RegExpExecArray | null; (m = SESSION_SET.exec(sql)); ) {
+        sql = m[1]! + sql.slice(m[0].length);
+        if (m[2]) info(`データセット ${ds.name}: クエリの前の SET TRANSACTION ISOLATION LEVEL ${m[2].replace(/\s+/g, " ").toUpperCase()} は外しました。${/uncommitted/i.test(m[2]) ? "同じ読み方にするなら、表の名前の後ろに WITH (NOLOCK) を書きます。" : ""}`);
+      }
+      sql = sql.replace(/^(?:[ \t]*\r?\n)+/, "");
     }
     used.set(dsName, readsParams);
     const paramLines = plans.filter((p) => readsParams.has(p.name.toLowerCase())).map((p) => paramLine(p, true));
@@ -450,7 +516,7 @@ export function convertReport(report: RdlReport, options: ConvertOptions): Conve
     for (const p of used.get(dsName) ?? []) {
       if (readBy.has(p)) continue;
       readBy.add(p);
-      const v = planOf(p)?.values;
+      const v = planNamed(p)?.values;
       if (v) addReads(v);
     }
   };
@@ -476,7 +542,7 @@ export function convertReport(report: RdlReport, options: ConvertOptions): Conve
   files.push(...sqlFiles, ...valuesFiles);
   const conns = [...connUses.values()];
   files.push({ path: `ssrs/${name}.md`, text: notesMarkdown(name, options.source, report, plans, files, conns, notes) });
-  return { name, files, notes, connections: conns };
+  return { name, files, notes, connections: conns, connectionKeys: [...connectionKeys] };
 }
 
 function paramLine(p: ParamPlan, withDefault: boolean): string {
@@ -526,11 +592,13 @@ function tableOptions(
   if (table.detailRows > 1) todo(`表 ${tableName}: 明細が ${table.detailRows} 行で 1 件を出していました。DevBI の表は 1 件 1 行なので、1 行目の列だけを移しています。`);
   const aggs = new Map<string, Agg>();
   let totals = false;
+  let totalsAbove = false;
   for (const row of table.others) {
     for (const cell of row.cells) {
       const a = aggregateRef(cellText(cell));
       if (!a) continue;
       if (row.role === "total") totals = true;
+      if (row.role === "total" && row.above) totalsAbove = true;
       const detail = table.detail.find((c) => c.col === cell.col);
       const target = a.field ?? fieldRef(cellText(detail));
       if (target === undefined) continue;
@@ -545,7 +613,8 @@ function tableOptions(
     const label = cellText(table.header?.find((c) => c.col === cell.col));
     const where = `表 ${tableName} の${label ? `「${label}」の` : ` ${cell.col + 1} 列目の`}列`;
     if (cell.other) {
-      todo(`${where}: セルの中の ${cell.other} は移していません。`);
+      const what: Record<string, string> = { Image: "画像", Chart: "グラフ（データバー・スパークライン）", GaugePanel: "ゲージ（インジケーター）", Rectangle: "四角形", Subreport: "サブレポート", Tablix: "入れ子の表" };
+      todo(`${where}: セルの中の${what[cell.other] ?? ` ${cell.other}`}は移していません。${cell.other === "GaugePanel" || cell.other === "Chart" ? "表の options の列の style（\"bar\" や \"scale\"）で近い形にできます。" : ""}`);
       continue;
     }
     if (text === undefined || text === "") continue;
@@ -560,7 +629,10 @@ function tableOptions(
     const spec: Record<string, unknown> = { field: col };
     if (label && !isExpression(label) && label !== col) spec.label = label;
     const f = field(ref);
-    if (cell.format && !/DateTime/i.test(f?.typeName ?? "")) {
+    if (cell.format && f?.typeName === undefined && /^[dDfF]$/.test(cell.format.trim())) {
+      // d and f are a date's (short date, full date and time) or a number's: without the field's type, neither.
+      info(`${where}: 書式 ${cell.format.trim()} は、日付のものか数字のものか分からないので移していません。`);
+    } else if (cell.format && !/DateTime/i.test(f?.typeName ?? "")) {
       const nf = numberFormat(cell.format, currency);
       if (nf.format) spec.format = nf.format;
       if (nf.note) info(`${where}: ${nf.note}。`);
@@ -597,6 +669,7 @@ function tableOptions(
   }
   if (groupBy.length) options.groupBy = groupBy;
   if (totals) options.totals = true;
+  if (totalsAbove) info(`表 ${tableName}: SSRS では合計の行が明細の上にありました。DevBI の合計の行は、表のいちばん下です。`);
   if (table.filters) todo(`表 ${tableName}: 表の絞り込み（フィルター ${table.filters} 個）は移していません。SQL の WHERE に書いてください。`);
   if (table.sorts || table.groups.some((g) => g.sorts)) info(`表 ${tableName}: SSRS の表の並べ替えは移していません。最初の並びは SQL の ORDER BY です（見る人は列の見出しで並べ替えられます）。`);
   return options;

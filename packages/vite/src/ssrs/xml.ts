@@ -34,14 +34,30 @@ function decode(s: string, lineOf: () => number): string {
   });
 }
 
-/** The text of a file's bytes: UTF-8 (with or without a BOM) or UTF-16 with a BOM. */
+/** The text of a file's bytes: UTF-8 (with or without a BOM), UTF-16 with a BOM, or the encoding the XML declaration names. */
 export function xmlText(bytes: Uint8Array): string {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes.subarray(2));
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes.subarray(2));
-  return new TextDecoder("utf-8", { fatal: true }).decode(bytes).replace(/^﻿/, "");
+  // Report Builder and Visual Studio write UTF-8; a file saved again by another tool may say another encoding.
+  const declared = /^(?:\xef\xbb\xbf)?<\?xml[^>]*?\sencoding\s*=\s*["']([A-Za-z0-9._-]+)["']/.exec(new TextDecoder("latin1").decode(bytes.subarray(0, 256)))?.[1];
+  let encoding = "utf-8";
+  // "utf-16" in a file whose declaration reads as single bytes is not UTF-16 (.NET's StringWriter says so whatever it is saved in).
+  if (declared && !/^utf-?(8|16)/i.test(declared)) {
+    try {
+      encoding = new TextDecoder(declared).encoding;
+    } catch {
+      throw new XmlError(`文字コード ${declared} は読めません。UTF-8 で保存し直してください`);
+    }
+  }
+  try {
+    return new TextDecoder(encoding, { fatal: true }).decode(bytes).replace(/^\uFEFF/, "");
+  } catch {
+    throw new XmlError(`${encoding === "utf-8" ? "UTF-8" : declared} として読めない文字があります。UTF-8 で保存し直してください`);
+  }
 }
 
 const NAME = /^[^\s/>=]+/;
+const MAX_DEPTH = 256;
 
 /** Read an XML document: its root element. Throws XmlError when it is not well-formed. */
 export function parseXml(text: string): XmlElement {
@@ -134,7 +150,11 @@ export function parseXml(text: string): XmlElement {
       if (stack.length) stack[stack.length - 1]!.children.push(el);
       else if (root) fail("ルートの要素が 2 つあります");
       else root = el;
-      if (!selfClosing) stack.push(el);
+      if (!selfClosing) {
+        // Report definitions nest a few dozen levels; far more is not one (and would overflow the readers' recursion).
+        if (stack.length >= MAX_DEPTH) fail(`要素の入れ子が深すぎます（${MAX_DEPTH} 段まで）`);
+        stack.push(el);
+      }
       advance(j);
     }
   }

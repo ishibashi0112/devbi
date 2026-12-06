@@ -85,7 +85,7 @@ export interface RdlCell {
 }
 
 export interface RdlTable {
-  /** The labels' row (the last row above the details outside every group), by column. */
+  /** The labels' row (the last row above the details outside every group, without aggregates), by column. */
   header?: RdlCell[];
   /** The first row of the details. */
   detail?: RdlCell[];
@@ -93,8 +93,11 @@ export interface RdlTable {
   detailRows: number;
   /** The groups around the details, outermost first (not the details group itself). */
   groups: { name: string; expressions: string[]; filters: number; sorts: number }[];
-  /** Rows outside the details: `group` in a group (its header or footer), `total` outside every group, below the details. */
-  others: { role: "group" | "total"; cells: RdlCell[] }[];
+  /**
+   * Rows outside the details: `group` in a group (its header or footer); `total` outside every group, below the
+   * details or (`above`) a row of aggregates above them.
+   */
+  others: { role: "group" | "total"; cells: RdlCell[]; above?: boolean }[];
   /** Columns that are groups too (a matrix): one table row per detail cannot show them. */
   matrix: boolean;
   /** Hidden columns: `true`, or the expression that hides them. */
@@ -271,6 +274,10 @@ function readTextbox(tb: XmlElement, col: number, span: number): RdlCell {
   };
 }
 
+/** Whether a row has an aggregate (`=Sum(…)`, `=CountRows()`…): a totals row, not the labels. */
+const AGGREGATE = /^\s*=.*\b(Sum|Avg|Min|Max|Count|CountRows|CountDistinct|StDev|StDevP|Var|VarP|Aggregate)\s*\(/i;
+const hasAggregate = (cells: RdlCell[]) => cells.some((c) => c.runs?.some((r) => AGGREGATE.test(r)));
+
 /** The item in a cell: a text box, or something else (its type). */
 function readCellItem(container: XmlElement | undefined, col: number, span: number): RdlCell | undefined {
   const item = container?.children.find((c) => c.name !== "ColSpan" && c.name !== "RowSpan");
@@ -351,9 +358,9 @@ function readTablix(el: XmlElement): RdlTable {
     const details = path.find(isDetails)!;
     table.filters += details.group!.filters;
     table.sorts += details.sorts;
-    // The labels: the static row (outside every group) closest above the details.
+    // The labels: the static row (outside every group) closest above the details that is not a row of totals.
     for (let i = detailAt - 1; i >= 0; i--) {
-      if (rowLeaves[i]!.every((m) => !m.group)) {
+      if (rowLeaves[i]!.every((m) => !m.group) && !hasAggregate(rows[i] ?? [])) {
         table.header = rows[i] ?? [];
         break;
       }
@@ -364,6 +371,7 @@ function readTablix(el: XmlElement): RdlTable {
     const inGroup = path.some((m) => m.group);
     if (inGroup) table.others.push({ role: "group", cells: rows[i] ?? [] });
     else if (detailAt >= 0 && i > detailAt) table.others.push({ role: "total", cells: rows[i] ?? [] });
+    else if (detailAt >= 0 && hasAggregate(rows[i] ?? [])) table.others.push({ role: "total", cells: rows[i] ?? [], above: true });
   });
   return table;
 }
@@ -386,12 +394,14 @@ function readTable2005(el: XmlElement): RdlTable {
     const h = textAt(c, "Visibility/Hidden");
     if (h !== undefined && h.trim() !== "" && !/^\s*false\s*$/i.test(h)) hidden.set(i, h.trim());
   });
-  const header = rowsOf(child(el, "Header"));
+  const headerRows = rowsOf(child(el, "Header"));
+  const header = headerRows.filter((r) => !hasAggregate(r));
   const details = child(el, "Details");
   const detail = rowsOf(details);
   const groups = children(child(el, "TableGroups"), "TableGroup");
   const others: RdlTable["others"] = [];
   for (const g of groups) for (const s of ["Header", "Footer"]) for (const cells of rowsOf(child(g, s))) others.push({ role: "group", cells });
+  for (const cells of headerRows.filter(hasAggregate)) others.push({ role: "total", cells, above: true });
   for (const cells of rowsOf(child(el, "Footer"))) others.push({ role: "total", cells });
   return {
     ...(header.length ? { header: header[header.length - 1]! } : {}),
@@ -438,10 +448,12 @@ function readItems(reportItems: XmlElement | undefined, top = 0, left = 0, out: 
     };
     if (el.name === "Tablix") {
       const table = readTablix(el);
-      // A list (one cell holding other items) is a Tablix too: only a table of text boxes reads as rows.
-      if (!table.matrix && !(table.detail ?? []).some((c) => c.other)) item.table = table;
-      else if (table.matrix) item.type = "Matrix";
-      else item.type = "List";
+      // A list (its details: a rectangle holding other items) is a Tablix too. An image or an indicator in a cell of
+      // a table leaves the table a table (that cell is left for a person).
+      const detail = table.detail ?? [];
+      if (table.matrix) item.type = "Matrix";
+      else if (detail.length && detail.every((c) => c.other === "Rectangle")) item.type = "List";
+      else item.table = table;
     } else if (el.name === "Table") {
       item.table = readTable2005(el);
     }

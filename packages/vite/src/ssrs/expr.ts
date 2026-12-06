@@ -106,13 +106,13 @@ export function dateLiteral(text: string): { date: string; time?: string } | und
 }
 
 /**
- * A .NET format string of a number (`N0`, `C0`, `P1`, `#,##0.00`) in DevBI's format (Excel's), or undefined when it
- * has none (`G`, an expression, a date format). `currency`: the symbol `C` stands for (from the report's language).
+ * A .NET format string of a number (`N0`, `C0`, `P1`, `#,##0.00`, `#,##0 kg`) in DevBI's format (Excel's), or none
+ * (`G`, an expression, a date format), with a note when it was not moved. `currency`: the symbol `C` stands for (from the report's language).
  */
 export function numberFormat(format: string, currency: string | undefined): { format?: string; note?: string } {
   const f = format.trim();
   if (f === "" || isExpression(f)) return isExpression(f) ? { note: `書式が式です（${f}）` } : {};
-  const std = /^([NnCcPpFfDd])(\d{0,2})$/.exec(f);
+  const std = /^([NnCcPpFfDdEe])(\d{0,2})$/.exec(f);
   if (std) {
     const kind = std[1]!.toUpperCase();
     const digits = std[2] === "" ? undefined : Number(std[2]);
@@ -124,6 +124,8 @@ export function numberFormat(format: string, currency: string | undefined): { fo
         return { format: `0${frac(digits ?? 2)}` };
       case "D":
         return { format: "0".repeat(Math.max(1, digits ?? 1)) };
+      case "E":
+        return { format: `0${frac(digits ?? 6)}E+000` };
       case "P":
         return { format: `0${frac(digits ?? 2)}%` };
       case "C":
@@ -131,27 +133,43 @@ export function numberFormat(format: string, currency: string | undefined): { fo
         return { format: `${currency}#,##0${frac(digits ?? (currency === "¥" ? 0 : 2))}` };
     }
   }
-  // A custom number format (the same placeholders as Excel's); 'text' is "text" in DevBI.
+  // Other standard formats: G and R (as the number is) need none, nor do those of dates (t, M, Y…); X, N100… have no Excel form.
+  if (/^[A-Za-z]\d*$/.test(f)) return /^([GgRr]\d*|[tTMmYysuUoO])$/.test(f) ? {} : { note: `書式 ${f} は移していません` };
+  // A custom format. Without 0 or # outside quotes it is a date or time format (yyyy/MM/dd, HH:mm): DevBI shows dates its own way.
+  if (!/[0#]/.test(f.replace(/'[^']*'?|"[^"]*"?|\\./g, ""))) return {};
+  // A number format: the same placeholders as Excel's. Text ('kg', "件", or letters as is: #,##0 kg) is "text" in DevBI.
   let out = "";
-  let digits = false;
+  let text = "";
+  const flush = () => {
+    if (text) out += `"${text}"`;
+    text = "";
+  };
   for (let i = 0; i < f.length; i++) {
     const c = f[i]!;
     if (c === "'" || c === '"') {
       const close = f.indexOf(c, i + 1);
-      const inner = f.slice(i + 1, close < 0 ? f.length : close);
-      out += `"${inner.replace(/"/g, "")}"`;
+      text += f.slice(i + 1, close < 0 ? f.length : close).replace(/"/g, "");
       i = close < 0 ? f.length : close;
       continue;
     }
     if (c === "\\") {
-      out += f.slice(i, i + 2);
+      text += (f[i + 1] ?? "").replace(/"/g, "");
       i++;
       continue;
     }
-    // Letters of a date or time format (yyyy/MM/dd, HH:mm): DevBI shows dates its own way.
-    if (/[yMdHhmsftgzK]/.test(c)) return {};
-    if (c === "0" || c === "#") digits = true;
-    out += c;
+    // An exponent (0.00E+00) stays as it is.
+    if ((c === "E" || c === "e") && /^[+-]?0/.test(f.slice(i + 1))) {
+      flush();
+      out += c;
+      continue;
+    }
+    if (/[0#.,%‰;()\-+$¥￥€£ ]/.test(c)) {
+      flush();
+      out += c;
+      continue;
+    }
+    text += c === '"' ? "" : c;
   }
-  return digits ? { format: out } : {};
+  flush();
+  return { format: out };
 }
