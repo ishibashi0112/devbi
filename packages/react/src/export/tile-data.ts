@@ -131,10 +131,8 @@ async function rowsData(ctx: DevbiContextValue, tile: TileSpec, maxRows: number)
   return { tile, query, filters, fiscalYearStart: view.time?.fiscalYearStart ?? 1, fields, rows, notes, ...(cut ? { cut } : {}) };
 }
 
-/** A dataset table's rows: what the table on the page shows, else its rows with its options (no options: undefined). */
-function datasetTable(ctx: DevbiContextValue, tile: TileSpec, rows: readonly Row[], fields: FieldInfo[]): TableExport | undefined {
-  const shown = ctx.tables.get(tile.id)?.();
-  if (shown && shown.fields.length) return shown;
+/** A dataset table's rows with its options, when the table is not on the page to say (no options: undefined). */
+function datasetTable(tile: TileSpec, rows: readonly Row[], fields: FieldInfo[]): TableExport | undefined {
   // A table written out as code has its options in its file: its rows as they came.
   if (tile.type !== "table") return undefined;
   const { options, problems } = tableOptions(tile.options);
@@ -156,11 +154,16 @@ export async function tileData(ctx: DevbiContextValue, tile: TileSpec, maxRows =
   const filters = crossFilters(ctx, query, tile.id);
   const view = queryView(ctx, query);
   const fiscalYearStart = view?.time?.fiscalYearStart ?? 1;
-  const result = await runQuery(ctx, query, filters);
-  // (A table written out as code is on the page as a table too.)
-  const table =
-    query.dataset !== undefined && (tile.type === "table" || ctx.tables.has(tile.id)) ? datasetTable(ctx, tile, result.rows, result.fields) : undefined;
-  const out = table ?? result;
+  // A dataset table as the page shows it (filtered, sorted, the columns shown; a server-side table reads every such
+  // row from the server), else its rows with its options. (A table written out as code is on the page as a table too.)
+  const shown = query.dataset !== undefined ? await ctx.tables.get(tile.id)?.() : undefined;
+  const result = shown?.fields.length ? undefined : await runQuery(ctx, query, filters);
+  const table = shown?.fields.length
+    ? shown
+    : query.dataset !== undefined && result && (tile.type === "table" || ctx.tables.has(tile.id))
+      ? datasetTable(tile, result.rows, result.fields)
+      : undefined;
+  const out = table ?? result!;
   const cut = out.rows.length > maxRows;
   const rows = cut ? out.rows.slice(0, maxRows) : out.rows;
 
@@ -174,7 +177,7 @@ export async function tileData(ctx: DevbiContextValue, tile: TileSpec, maxRows =
     notes.push(`パラメーター: ${[fromBar, ...own].filter(Boolean).join("、") || "なし"}`);
     if (table?.filtered) notes.push("表の検索・列のフィルターで絞った行です");
   } else {
-    notes.push(`絞り込み: ${filtersText(view, result.fields, [...(query.filters ?? []), ...filters])}`);
+    notes.push(`絞り込み: ${filtersText(view, out.fields, [...(query.filters ?? []), ...filters])}`);
   }
   return {
     tile,

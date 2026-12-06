@@ -121,7 +121,11 @@ export function promotedTileSource(tile: PromotedTile, options: { name: string; 
       "",
     );
   }
-  if (opts) lines.push(`// ${info.label}の設定（dash.json の "options" に書いていたもの）`, `const options = ${literal(opts, "")};`, "");
+  if (opts) {
+    // A dataset table's: exported, as DevBI reads `rows` ("server": the first block only) before drawing it.
+    const exported = dataset ? "export " : "";
+    lines.push(`// ${info.label}の設定（dash.json の "options" に書いていたもの）`, `${exported}const options = ${literal(opts, "")};`, "");
+  }
   lines.push(
     `// いまは${what}で描いている`,
     `const Builtin = builtinTiles${IDENT.test(tile.type) ? `.${tile.type}` : `[${JSON.stringify(tile.type)}]`}.component;`,

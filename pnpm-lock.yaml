@@ -261,8 +261,8 @@ importers:
         specifier: ^3.8.0
         version: 3.8.0
       '@ishibashi0112/spreadsheet-grid':
-        specifier: ^1.4.0
-        version: 1.4.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: ^1.14.0
+        version: 1.14.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@observablehq/plot':
         specifier: ^0.6.19
         version: 0.6.19
@@ -1179,12 +1179,12 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@ishibashi0112/spreadsheet-grid-core@1.4.0':
-    resolution: {integrity: sha512-Nlhbd3gG2wUODZnMzOGe1+UPeFI6GWa7ODI0kwbD4lc+3qzybh/4ZKCdhTSFnOvwv6UIYrDaC+uqTFlAXslsww==}
+  '@ishibashi0112/spreadsheet-grid-core@1.14.0':
+    resolution: {integrity: sha512-zeOBrkcf2EoiRYBKfCpIBtY+WYsHVa10ZcihuOc9qXNU4JXU6wUjNB2FCzn6ui6Y+bvpG94+/32dPxTCZUao6A==}
     engines: {node: '>=18'}
 
-  '@ishibashi0112/spreadsheet-grid@1.4.0':
-    resolution: {integrity: sha512-JXfZ1y4acSb+jaYMucadK9ckjgOMLJZ1HpV/o9laQKX6eDOP8Z+q5sU8Cf/Cl7ZerfxrpRVjPS7SkjsMbO6PsA==}
+  '@ishibashi0112/spreadsheet-grid@1.14.0':
+    resolution: {integrity: sha512-S1+89LzgkfZyFspiOq/rz6StLZiLvJeRF8KIZyrsJYenbmlJSFYQIK5+BPOkVqh/qua9nIk301QPvbxcD9sVKA==}
     engines: {node: '>=18'}
     peerDependencies:
       react: ^18.3.0 || ^19.0.0
@@ -4218,11 +4218,11 @@ snapshots:
   '@img/sharp-win32-x64@0.35.5':
     optional: true
 
-  '@ishibashi0112/spreadsheet-grid-core@1.4.0': {}
+  '@ishibashi0112/spreadsheet-grid-core@1.14.0': {}
 
-  '@ishibashi0112/spreadsheet-grid@1.4.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@ishibashi0112/spreadsheet-grid@1.14.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@ishibashi0112/spreadsheet-grid-core': 1.4.0
+      '@ishibashi0112/spreadsheet-grid-core': 1.14.0
       '@tanstack/virtual-core': 3.19.11
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)

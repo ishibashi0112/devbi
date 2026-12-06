@@ -41,14 +41,19 @@ export interface TableOptions {
   groupBy: string[];
   /** A totals row at the bottom. */
   totals: boolean;
-  /** The search box above the table. Default on. */
+  /** The search box above the table. Default on (off for `rows: "server"`). */
   search: boolean;
   /** A click on a row puts its columns' values in these dashboard parameters (parameter → column). */
   click?: { params: Record<string, string> };
+  /**
+   * Where the rows are kept: `client` (default), every row in the browser; `server`, the server filters, sorts and
+   * adds up, and the table reads the block in view (for results too large for the browser). No groups then.
+   */
+  rows: "client" | "server";
 }
 
 /** The keys of a dataset table's `options`. */
-export const TABLE_OPTION_KEYS = ["columns", "groupBy", "totals", "search", "click"] as const;
+export const TABLE_OPTION_KEYS = ["columns", "groupBy", "totals", "search", "click", "rows"] as const;
 const COLUMN_KEYS = ["field", "label", "format", "width", "align", "pin", "hidden", "filter", "agg", "style"] as const;
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -60,7 +65,7 @@ const list = (items: readonly string[]) => items.join("・");
  */
 export function tableOptions(raw: unknown): { options: TableOptions; problems: string[] } {
   const problems: string[] = [];
-  const options: TableOptions = { groupBy: [], totals: false, search: true };
+  const options: TableOptions = { groupBy: [], totals: false, search: true, rows: "client" };
   if (raw === undefined) return { options, problems };
   if (!isObject(raw)) return { options, problems: ["options はオブジェクトで書きます"] };
   for (const key of Object.keys(raw)) {
@@ -109,6 +114,17 @@ export function tableOptions(raw: unknown): { options: TableOptions; problems: s
       options.click = { params: params as Record<string, string> };
     }
     for (const k of extra) problems.push(`options.click.${k} はありません（params だけ）`);
+  }
+
+  if (raw.rows !== undefined) {
+    if (raw.rows === "client" || raw.rows === "server") options.rows = raw.rows;
+    else problems.push('options.rows は "client"（行をブラウザで持つ）か "server"（サーバーで絞って見える分だけ読む）です');
+  }
+  // The search box looks through every text column of every row (LIKE): on the server, only when written.
+  if (options.rows === "server" && raw.search === undefined) options.search = false;
+  if (options.rows === "server" && options.groupBy.length) {
+    problems.push('options.groupBy はサーバーで絞る表（"rows": "server"）では使えません（グループはブラウザで持つ表だけ）');
+    options.groupBy = [];
   }
   return { options, problems };
 }

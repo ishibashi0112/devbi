@@ -245,7 +245,12 @@ export const TILE_TYPES = {
         label: "合計の行",
         description: "表の下に合計の行（agg の列。どの列にも agg がなければ数の列の合計）。絞り込むと見えている行の合計",
       },
-      search: { type: "boolean", dataset: true, label: "検索欄", description: "上の検索欄（全部の列から探して絞る）。false で消す。既定は出す" },
+      search: {
+        type: "boolean",
+        dataset: true,
+        label: "検索欄",
+        description: '上の検索欄（全部の列から探して絞る）。false で消す。既定は出す（"rows": "server" の表では出さない）',
+      },
       click: {
         type: "object",
         dataset: true,
@@ -264,6 +269,15 @@ export const TILE_TYPES = {
           required: ["params"],
           additionalProperties: false,
         },
+      },
+      rows: {
+        type: "string",
+        enum: ["client", "server"],
+        enumLabels: ["ブラウザで持つ", "サーバーで絞る"],
+        dataset: true,
+        label: "行の持ち方",
+        description:
+          "client（既定）は結果を全部ブラウザへ。server はサーバーで絞り込み・並べ替え・合計をして、見えている分だけ読む（数十万行の結果に。データセットに -- key: の行が要る。groupBy は使えない）",
       },
     },
   },

@@ -47,14 +47,20 @@ export interface DevbiContextValue {
   selection: DashboardSelection;
   /** The dashboard's parameters (the bar above the tiles) and their values. */
   params: DashboardParams;
-  /** The rows of a dataset (`api/<name>.sql`) with these parameter values: the last few are kept until 更新. */
-  readDataset(name: string, params: Record<string, ParamValue>): Promise<DatasetResult>;
+  /**
+   * The rows of a dataset (`api/<name>.sql`) with these parameter values: the last few are kept until 更新. With
+   * `server`, the first block of a server-side table and how many rows there are in all (never a snapshot).
+   */
+  readDataset(name: string, params: Record<string, ParamValue>, how?: { server?: boolean }): Promise<DatasetResult>;
   /** 更新: read the datasets again from the database (the tiles and the choices; no morning snapshots from then on). */
   refresh(): void;
   /** The metrics view a query uses (its own `metrics`, else the dashboard's, else the only one). */
   view(name?: string): MetricsView;
-  /** The dataset tables on the page, by tile id: what each shows now, for the Excel export. */
-  tables: Map<string, () => TableExport | undefined>;
+  /**
+   * The dataset tables on the page, by tile id: what each shows now, for the Excel export. A server-side table
+   * (`rows: "server"`) reads its rows from the server: a promise.
+   */
+  tables: Map<string, () => TableExport | undefined | Promise<TableExport | undefined>>;
 }
 
 /** What a dataset table shows now: its columns, and its rows as the viewer filtered and sorted them. */
@@ -70,6 +76,24 @@ export interface TableExport {
 
 /** How many dataset results a dashboard keeps (a result may be a million rows). */
 const KEPT_RESULTS = 5;
+
+/** The rows a server-side table (`rows: "server"`) reads at a time: its first block comes with the tile's query. */
+export const SERVER_BLOCK = 100;
+
+/** A server-side table's first block: the dataset and the parameters it was read with, and its rows in all. */
+export interface ServerBlock {
+  name: string;
+  params: Record<string, ParamValue>;
+  total: number;
+}
+
+// By the rows of the first block (the tile's rows): what the table reads its other blocks with.
+const serverBlocks = new WeakMap<readonly Row[], ServerBlock>();
+
+/** The dataset, parameters and row count behind a server-side table's first block (none for any other rows). */
+export function serverBlockOf(rows: readonly Row[]): ServerBlock | undefined {
+  return serverBlocks.get(rows);
+}
 
 const Ctx = createContext<DevbiContextValue | null>(null);
 
@@ -110,7 +134,7 @@ function forDashboard(engine: Engine, project: Project): Engine {
 }
 
 /** The API's folder for a project (`<apiUrl>query`), absolute. */
-function apiFolder(project: Project): { apiUrl: string; baseUrl: string } {
+export function apiFolder(project: Project): { apiUrl: string; baseUrl: string } {
   const base = new URL(project.baseUrl ?? "./", document.baseURI);
   // A folder: "/reports/api" means "/reports/api/".
   return { apiUrl: new URL((project.apiUrl ?? "api/").replace(/([^/])$/, "$1/"), base).href, baseUrl: base.href };
@@ -167,8 +191,8 @@ export function DevbiProvider({
       const file = snapshotFile(name, values as Record<string, Exclude<ParamValue, unknown[]>>);
       return snapshots.has(file) ? file : undefined;
     };
-    const readDataset = (name: string, values: Record<string, ParamValue>): Promise<DatasetResult> => {
-      const k = JSON.stringify([name, values]);
+    const readDataset = (name: string, values: Record<string, ParamValue>, how: { server?: boolean } = {}): Promise<DatasetResult> => {
+      const k = JSON.stringify([name, values, !!how.server]);
       let p = results.get(k);
       if (p) {
         // the most recent last
@@ -177,16 +201,11 @@ export function DevbiProvider({
         return p;
       }
       const info = Object.hasOwn(project.datasets, name) ? project.datasets[name] : undefined;
-      const snapshot = snapshotOf(name, values);
+      const call = { name, params: values, ...apiFolder(project), fetch: project.fetch ?? fetch.bind(globalThis), ...(info?.key ? { key: info.key } : {}) };
+      // A server-side table asks the database (its filters and pages are SQL): no snapshot.
+      const snapshot = how.server ? undefined : snapshotOf(name, values);
       p = loadChunk(() => import("./dataset.js")).then((m) =>
-        m.readDataset({
-          name,
-          params: values,
-          ...apiFolder(project),
-          fetch: project.fetch ?? fetch.bind(globalThis),
-          ...(info?.key ? { key: info.key } : {}),
-          ...(snapshot ? { snapshot } : {}),
-        }),
+        how.server ? m.readBlock({ ...call, start: 0, end: SERVER_BLOCK, count: true }) : m.readDataset({ ...call, ...(snapshot ? { snapshot } : {}) }),
       );
       results.set(k, p);
       p.catch(() => results.delete(k));
@@ -244,14 +263,15 @@ function datasetOf(ctx: DevbiContextValue, name: string) {
 }
 
 /** The rows of a dataset tile, with the dashboard's parameters (and the snapshot they came from, when they did). */
-async function runDataset(ctx: DevbiContextValue, query: Query): Promise<QueryResult> {
+async function runDataset(ctx: DevbiContextValue, query: Query, server: boolean): Promise<QueryResult> {
   const info = datasetOf(ctx, query.dataset!);
   const req = ctx.params.request(query, info);
   if ("missing" in req) throw new ParamsNeeded(req.missing);
   if ("apply" in req) throw new ParamsNeeded([], ctx.params.list.some((p) => !p.hidden) ? "条件を入れて「表示」を押してください" : "「表示」を押してください");
   if ("waiting" in req) throw new ParamsWaiting();
   if ("error" in req) throw new QueryError(req.error);
-  const { rows, fields, snapshot } = await ctx.readDataset(query.dataset!, req.params);
+  const { rows, fields, snapshot, total } = await ctx.readDataset(query.dataset!, req.params, { server });
+  if (server) serverBlocks.set(rows, { name: query.dataset!, params: req.params, total: total ?? rows.length });
   return { rows, fields, ...(snapshot ? { snapshot } : {}) };
 }
 
@@ -323,9 +343,12 @@ export function crossFilters(ctx: DevbiContextValue, query: Query, tileId: strin
   return ctx.selection.filtersFor(tileId).filter((f) => names.has(f.field));
 }
 
-/** Run a query on the dashboard's data with these filters (from {@link crossFilters}) besides its own. */
-export async function runQuery(ctx: DevbiContextValue, query: Query, filters: Filter[]): Promise<QueryResult> {
-  if (query.dataset !== undefined) return runDataset(ctx, query);
+/**
+ * Run a query on the dashboard's data with these filters (from {@link crossFilters}) besides its own. `server`: a
+ * dataset's first block only, for a server-side table (`rows: "server"`; {@link serverBlockOf}).
+ */
+export async function runQuery(ctx: DevbiContextValue, query: Query, filters: Filter[], how: { server?: boolean } = {}): Promise<QueryResult> {
+  if (query.dataset !== undefined) return runDataset(ctx, query, !!how.server);
   if (customQuery(query)) return runCustom(ctx, query, filters);
   const view = ctx.view(query.metrics);
   const engine = await ctx.engine;
@@ -409,10 +432,13 @@ async function runCustom(ctx: DevbiContextValue, query: Query, filters: Filter[]
  * Run a query against the dashboard's data, cross-filtered by every tile except `tileId`.
  * Pass `crossfilter: false` to ignore selections. Promoted tiles can use this for extra queries.
  */
-export function useDevbiQuery(query: Query | null | undefined, options: { tileId?: string; crossfilter?: boolean } = {}): QueryState {
+export function useDevbiQuery(
+  query: Query | null | undefined,
+  options: { tileId?: string; crossfilter?: boolean; /** @internal A server-side table: the first block. */ server?: boolean } = {},
+): QueryState {
   const ctx = useDevbi();
   const version = useSelectionVersion();
-  const { tileId, crossfilter = true } = options;
+  const { tileId, crossfilter = true, server = false } = options;
   const hasQuery = !!query;
   const filters = useMemo(
     () => (hasQuery && crossfilter ? crossFilters(ctx, query, tileId) : []),
@@ -430,7 +456,7 @@ export function useDevbiQuery(query: Query | null | undefined, options: { tileId
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paramsVersion, query?.dataset, query?.params, ctx]);
-  const key = JSON.stringify([query ?? null, filters, request]);
+  const key = JSON.stringify([query ?? null, filters, request, server]);
   const [state, setState] = useState<QueryState>({ rows: [], fields: [], filters: [], loading: !!query, error: null });
   const seq = useRef(0);
   useEffect(() => {
@@ -441,7 +467,7 @@ export function useDevbiQuery(query: Query | null | undefined, options: { tileId
       return;
     }
     setState((s) => ({ ...s, loading: true }));
-    runQuery(ctx, query, filters).then(
+    runQuery(ctx, query, filters, { server }).then(
       ({ rows, fields, snapshot }) => {
         if (seq.current === mine) setState({ rows, fields, filters, loading: false, error: null, ...(snapshot ? { snapshot } : {}) });
       },

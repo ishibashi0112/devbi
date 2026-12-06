@@ -117,6 +117,8 @@ describe("promoted tile files", () => {
     expect(report).toContain("// 列は api/customer_totals.sql の SELECT の列。");
     expect(report).not.toContain("指標と軸の名前で書く");
     expect(report).toContain("return <Builtin {...props} tile={{ ...props.tile, options }} />;");
+    // exported: the tile's frame reads `rows` ("server" reads the first block only)
+    expect(report).toContain(`export const options = { columns: ["顧客", { field: "金額", format: "¥#,##0" }], totals: true };`);
     // A key that is not a name, and one that would set the prototype.
     const options = promotedTileSource({ id: "m", type: "markdown", options: { "a-b": 1, ["__proto__"]: 2 } }, { name: "M" });
     expect(options).toContain(`const options = { "a-b": 1, ["__proto__"]: 2 };`);

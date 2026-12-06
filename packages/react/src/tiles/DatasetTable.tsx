@@ -7,10 +7,12 @@ import {
   filteringFeature,
   findFeature,
   groupingFeature,
+  serverSideFeature,
   toolPanelFeature,
   totalRowFeature,
   type GridColumn,
   type SpreadsheetGridHandle,
+  type TotalRowCellContext,
 } from "@ishibashi0112/spreadsheet-grid/lite";
 import "@ishibashi0112/spreadsheet-grid/style.css";
 import {
@@ -23,17 +25,19 @@ import {
   type FieldInfo,
   type ParamValue,
   type Row,
+  type TableAggregate,
   type TableColumnView,
   type TileProps,
 } from "devbi";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { makeFormatters, useDevbi, useParamsVersion, type TableExport } from "../context.js";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { apiFolder, makeFormatters, serverBlockOf, useDevbi, useParamsVersion, type TableExport } from "../context.js";
 import { popups, useTheme } from "./grid-theme.js";
+import { aggregatesOf, ServerTable } from "./server-table.js";
 import { dateKey, fromDateKey } from "./util.js";
 
 // A report's table (a dataset: api/<name>.sql): more of spreadsheet-grid than the metrics files' table (filters,
-// groups, totals, data bars, search, the column list), so its own grid in its own chunk, loaded only with a dataset
-// table on the page. The metrics files' table (GridTable) stays as small as it was.
+// groups, totals, data bars, search, the column list, the server-side row model), so its own grid in its own chunk,
+// loaded only with a dataset table on the page. The metrics files' table (GridTable) stays as small as it was.
 const Grid = createSpreadsheetGrid({
   features: {
     columnMenu: columnMenuFeature,
@@ -45,6 +49,7 @@ const Grid = createSpreadsheetGrid({
     find: findFeature,
     export: exportFeature,
     toolPanel: toolPanelFeature,
+    serverSide: serverSideFeature,
   },
 });
 
@@ -63,9 +68,14 @@ function valueKind(field: FieldInfo, rows: readonly Row[]): ValueKind | undefine
 }
 
 const FILTERS = { number: "numberSet", date: "dateSet", boolean: "textSet", text: "textSet" } as const;
+// On the server a true / false column is filtered by its values (and blanks) only: "contains" has no SQL there.
+const SERVER_FILTERS = { ...FILTERS, boolean: "set" } as const;
 
-/** A column as the grid shows it: the value it sorts, filters and finds by; the text from the dashboard's formats. */
-function gridColumn(v: TableColumnView, kind: ValueKind, format: TileProps["format"]): GridColumn<Row> {
+/**
+ * A column as the grid shows it: the value it sorts, filters and finds by; the text from the dashboard's formats.
+ * `server`: a server-side table's (the server filters, sorts and adds up; no groups).
+ */
+function gridColumn(v: TableColumnView, kind: ValueKind, format: TileProps["format"], server: boolean): GridColumn<Row> {
   const { field: f, column: c } = v;
   const numeric = kind === "number";
   const style = c.style;
@@ -78,11 +88,11 @@ function gridColumn(v: TableColumnView, kind: ValueKind, format: TileProps["form
     align: c.align ?? (numeric ? "right" : "left"),
     ...(c.pin ? { pinned: c.pin } : {}),
     ...(c.hidden ? { visible: false } : {}),
-    // Every column can group from its menu ("この列でグループ化"); groupBy's group at first.
-    rowGroup: v.group,
-    groupLabel: "formatted",
-    ...(c.filter !== false ? { filterType: FILTERS[kind] } : {}),
-    ...(v.agg ? { aggFunc: v.agg } : {}),
+    // Every column can group from its menu ("この列でグループ化"); groupBy's group at first. Not on the server.
+    ...(server ? {} : { rowGroup: v.group, groupLabel: "formatted" as const }),
+    ...(c.filter !== false ? { filterType: (server ? SERVER_FILTERS : FILTERS)[kind] } : {}),
+    // (on the server, the totals row's values come from the server: TOTAL_CAPTIONS)
+    ...(v.agg && !server ? { aggFunc: v.agg } : {}),
     // A number that is a key (an order number) is not added up when cells are selected.
     ...(numeric && f.kind !== "measure" ? { selectionAggregate: false } : {}),
     ...(style
@@ -101,6 +111,45 @@ function gridColumn(v: TableColumnView, kind: ValueKind, format: TileProps["form
   };
 }
 
+/** What the totals row writes before a value that is not a sum (as the grid writes it in a table in the browser). */
+const TOTAL_CAPTIONS: Partial<Record<TableAggregate, string>> = { avg: "平均", min: "最小", max: "最大", count: "個数" };
+
+/** A number the API answered (a 64-bit integer comes as text). */
+const numberOf = (x: unknown): number | undefined => (typeof x === "number" ? x : typeof x === "string" && x.trim() !== "" && Number.isFinite(Number(x)) ? Number(x) : undefined);
+
+/** A data bar's or a color scale's range: from the server (every filtered row), not from the rows read so far. */
+function withRange(c: GridColumn<Row>, totals: Record<string, Record<string, unknown>>): GridColumn<Row> {
+  const f = c.conditionalFormat;
+  const min = numberOf(totals[c.key]?.min);
+  const max = numberOf(totals[c.key]?.max);
+  if (!f || (!f.dataBar && !f.colorScale) || min === undefined || max === undefined) return c;
+  return {
+    ...c,
+    conditionalFormat: {
+      ...f,
+      ...(f.dataBar ? { dataBar: { ...f.dataBar, min, max } } : {}),
+      ...(f.colorScale ? { colorScale: { ...f.colorScale, min, max } } : {}),
+    },
+  };
+}
+
+/**
+ * Widths for a server-side table's columns (the grid fits none to its values there): the widest of the header and
+ * the first block's text, as the page draws it.
+ */
+function fitWidths(columns: GridColumn<Row>[], first: readonly Row[], format: TileProps["format"], font: string): GridColumn<Row>[] {
+  const ctx = document.createElement("canvas").getContext("2d");
+  if (!ctx) return columns;
+  ctx.font = font;
+  const width = (text: string) => ctx.measureText(text).width;
+  return columns.map((c) => {
+    if (c.suppressAutoSize) return c;
+    let w = width(c.title ?? c.key) + 44; // the menu button and the sort and filter marks
+    for (const r of first.slice(0, 100)) w = Math.max(w, width(format(r[c.key], c.key)) + 20);
+    return { ...c, width: Math.min(400, Math.max(56, Math.ceil(w))) };
+  });
+}
+
 /** A clicked row's value for a parameter (as its type; a list of one for a list). Undefined: none to put. */
 function paramValueOf(p: DashboardParam, raw: unknown): ParamValue | undefined {
   const v = choiceValue(raw, p);
@@ -114,7 +163,8 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
  * The `table` tile of a dataset (a report): the SQL's rows in a read-only spreadsheet-grid, with the columns, groups,
  * totals and styles of its `options`. The viewer sorts, filters (each column's menu, and the search box), groups and
  * shows hidden columns, all in the browser. `options.click` puts a clicked row's values in the dashboard's
- * parameters (a second click puts them back to their default).
+ * parameters (a second click puts them back to their default). With `rows: "server"` the server filters, sorts and
+ * adds up, and the table reads the rows in view (`rows` is then the first block: {@link serverBlockOf}).
  */
 export function DatasetTable({ rows, fields: resultFields, tile, query }: TileProps) {
   const ctx = useDevbi();
@@ -123,6 +173,9 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
   const grid = useRef<SpreadsheetGridHandle<Row>>(null);
   const theme = useTheme(ref);
   const { options, problems } = useMemo(() => tableOptions(tile.options), [tile.options]);
+  // A server-side table: its first block (the tile's query read it so; otherwise every row, as a table in the browser).
+  const block = options.rows === "server" ? serverBlockOf(rows) : undefined;
+  const server = block !== undefined;
   // A result with no rows can say less about its columns (SQLite: an expression's type comes from its values, so
   // 金額 = qty * price is no longer a number): the columns as the last rows had them.
   const last = useRef(new Map<string, FieldInfo>());
@@ -146,18 +199,81 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
     if (kind) known.current.set(v.field.name, kind);
     return kind ?? known.current.get(v.field.name) ?? "text";
   });
-  const signature = JSON.stringify([views, kinds]);
+  const signature = JSON.stringify([views, kinds, server]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const base = useMemo(() => views.map((v, i) => gridColumn(v, kinds[i]!, format)), [signature]);
+  const base = useMemo(() => views.map((v, i) => gridColumn(v, kinds[i]!, format, server)), [signature]);
   const [columns, setColumns] = useState(base);
   const [shown, setShown] = useState(base);
   if (shown !== base) {
     setShown(base);
     setColumns(base);
   }
+  // The grid fits no widths on the server: from the first block, in the table's font, before it is drawn.
+  useLayoutEffect(() => {
+    if (!server || !ref.current) return;
+    const style = getComputedStyle(ref.current);
+    setColumns((cols) => fitWidths(cols, rows, format, `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [base]);
 
   const info = query.dataset !== undefined && Object.hasOwn(ctx.project.datasets, query.dataset) ? ctx.project.datasets[query.dataset] : undefined;
   const key = info?.key?.length && info.key.every((k) => fields.some((f) => f.name === k)) ? info.key : undefined;
+
+  // ── The server-side table: blocks from api/rows, lists from api/values, the totals row and the styles' ranges from
+  // api/aggregate (every filtered row) ──
+  const [totals, setTotals] = useState<Record<string, Record<string, unknown>>>({});
+  const [messages, setMessages] = useState<{ rows?: string; totals?: string }>({});
+  const setMessage = (what: "rows" | "totals", message: string | null) =>
+    setMessages((m) => (m[what] === (message ?? undefined) ? m : { ...m, [what]: message ?? undefined }));
+  const aggs = useMemo(
+    () =>
+      aggregatesOf(
+        views.map((v, i) => ({ name: v.field.name, ...(v.agg ? { agg: v.agg } : {}), range: kinds[i] === "number" && (v.column.style === "bar" || v.column.style === "scale") })),
+        options.totals,
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [signature, options.totals],
+  );
+  const table = useRef<ServerTable | null>(null);
+  if (block && !table.current) {
+    const api = { apiUrl: apiFolder(ctx.project).apiUrl, fetch: ctx.project.fetch ?? fetch.bind(globalThis) };
+    table.current = new ServerTable(rows, block, api, info?.key ?? [], aggs, setTotals, setMessage);
+  }
+  useEffect(() => table.current?.setAggregates(aggs), [aggs]);
+  // Other parameters or 更新: a new first block. The table reads from the top again (counts and totals too).
+  const firstRows = useRef(rows);
+  useEffect(() => {
+    if (!block || !table.current || firstRows.current === rows) return;
+    firstRows.current = rows;
+    setMessages({});
+    table.current.restart(rows, block);
+    grid.current?.scrollToTop();
+    grid.current?.refreshServerSide();
+  }, [rows, block]);
+  const totalRow = useMemo(() => {
+    if (!options.totals) return false;
+    if (!server) return true;
+    const values: Record<string, unknown> = {};
+    const captions = new Map<string, string>();
+    for (const v of views) {
+      const x = v.agg ? totals[v.field.name]?.[v.agg] : undefined;
+      if (x === undefined || x === null) continue;
+      // A count is a number of rows, not of the column's format (¥).
+      values[v.field.name] = v.agg === "count" ? (numberOf(x) ?? 0).toLocaleString("en-US") : (numberOf(x) ?? x);
+      const caption = TOTAL_CAPTIONS[v.agg!];
+      if (caption) captions.set(v.field.name, caption);
+    }
+    return {
+      values,
+      renderCell: ({ column, text }: TotalRowCellContext<Row>) => (
+        <span className="ssg-total-value">
+          {captions.has(column.key) && text !== "" && <span className="ssg-total-caption">{captions.get(column.key)}</span>}
+          {text}
+        </span>
+      ),
+    };
+  }, [options.totals, server, views, totals]);
+  const gridColumns = useMemo(() => (server ? columns.map((c) => withRange(c, totals)) : columns), [server, columns, totals]);
 
   // A click on a row: its columns' values into the dashboard's parameters.
   const click = useMemo(
@@ -194,15 +310,47 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
   const byName = useMemo(() => new Map(fields.map((f) => [f.name, f])), [fields]);
   useEffect(() => {
     const dates = new Set(views.flatMap((v, i) => (kinds[i] === "date" ? [v.field.name] : [])));
+    const shownFieldsOf = (cols: { key: string; title: string }[]) =>
+      cols.flatMap((c) => {
+        const f = byName.get(c.key);
+        return f ? [{ ...f, label: c.title || f.label }] : [];
+      });
+    // A server-side table: every row its filters leave, in its order, and their totals, from the server.
+    const readServer = async (): Promise<TableExport | undefined> => {
+      const t = table.current;
+      if (!grid.current || !t) return undefined;
+      const state = grid.current.getState();
+      const { columns: cols } = grid.current.getExportData({ scope: "view", rows: { start: 0, count: 1 } });
+      const q = { columnFilters: state.filters.columnFilters, sort: state.sort, globalText: state.filters.globalText };
+      const sums: Record<string, TableAggregate[]> = {};
+      if (options.totals) for (const v of views) if (v.agg) sums[v.field.name] = [v.agg];
+      const [{ rows: all }, added] = await Promise.all([t.readAll(q), Object.keys(sums).length ? t.sumsOf(q, sums) : undefined]);
+      const out = all.map((r) => {
+        const row: Row = {};
+        for (const c of cols) {
+          const v = r[c.key];
+          row[c.key] = typeof v === "boolean" ? (v ? "はい" : "いいえ") : (v ?? null);
+        }
+        return row;
+      });
+      let total: Row | undefined;
+      if (options.totals) {
+        total = {};
+        for (const v of views) if (v.agg) total[v.field.name] = numberOf(added?.[v.field.name]?.[v.agg]) ?? null;
+      }
+      return {
+        fields: shownFieldsOf(cols),
+        rows: out,
+        ...(total ? { total } : {}),
+        filtered: state.filters.globalText.trim() !== "" || Object.keys(state.filters.columnFilters).length > 0,
+      };
+    };
     const read = (): TableExport | undefined => {
       // Not drawn (an error in its place): the sheet writes the rows as they came.
       if (!grid.current) return undefined;
       const data = grid.current.getExportData({ scope: "view", includeTotalRow: options.totals });
       const state = grid.current.getState();
-      const shownFields = data.columns.flatMap((c) => {
-        const f = byName.get(c.key);
-        return f ? [{ ...f, label: c.title || f.label }] : [];
-      });
+      const shownFields = shownFieldsOf(data.columns);
       const typed = (cells: { value: unknown }[]): Row => {
         const row: Row = {};
         data.columns.forEach((c, i) => {
@@ -225,12 +373,13 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
         filtered: (state.filters.globalText.trim() !== "" || Object.keys(state.filters.columnFilters).length > 0),
       };
     };
-    ctx.tables.set(tile.id, read);
+    const reader = server ? readServer : read;
+    ctx.tables.set(tile.id, reader);
     return () => {
-      if (ctx.tables.get(tile.id) === read) ctx.tables.delete(tile.id);
+      if (ctx.tables.get(tile.id) === reader) ctx.tables.delete(tile.id);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ctx, tile.id, byName, options.totals, signature]);
+  }, [ctx, tile.id, byName, options.totals, signature, server]);
 
   const problem =
     problems[0] ??
@@ -247,14 +396,28 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
     );
 
   return (
-    <div ref={ref} className={`devbi-grid-wrap${click.length ? " devbi-grid-clickable" : ""}`} onKeyDown={onKeyDown}>
+    <div ref={ref} className={`devbi-grid-wrap${click.length ? " devbi-grid-clickable" : ""}${server ? " devbi-grid-server" : ""}`} onKeyDown={onKeyDown}>
+      {server && (messages.rows || messages.totals) && (
+        <div className="devbi-error devbi-grid-message" role="alert">
+          {messages.rows ?? messages.totals}
+        </div>
+      )}
       <Grid<Row>
+        // (the grid's rows are read once: a table that changes to or from the server is drawn again)
+        key={server ? "server" : "client"}
         ref={grid}
         className="devbi-table-grid devbi-dataset-grid"
         classNames={popups}
-        rows={rows}
+        {...(server && table.current
+          ? {
+              dataSource: table.current.dataSource,
+              getFilterOptions: table.current.filterOptions,
+              serverSideRefetch: "keep" as const,
+              onServerSideLoadError: (e: unknown) => setMessage("rows", e instanceof Error ? e.message : String(e)),
+            }
+          : { rows })}
         rowKeyGetter={key ? (r) => JSON.stringify(key.map((k) => (r[k] instanceof Date ? (r[k] as Date).getTime() : r[k]))) : undefined}
-        columns={columns}
+        columns={gridColumns}
         onColumnsChange={setColumns}
         readOnly
         showTopBar={options.search}
@@ -263,13 +426,14 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
         globalFilterPlaceholder="表の中を検索"
         globalFilterMatch="both"
         showFilterChipBar
-        find
+        // (on the server, Ctrl+F would find only the rows read so far: the search box searches them all)
+        find={!server}
         showBottomBar={false}
-        totalRow={options.totals}
+        totalRow={totalRow}
         theme={theme}
         density="compact"
         height="100%"
-        autoSizeColumns="onMount"
+        autoSizeColumns={server ? false : "onMount"}
         noRowsText="行がありません"
         ariaLabel={tile.title ?? tile.id}
         getRowClassName={(r) => (selected(r) ? "devbi-selected" : undefined)}
