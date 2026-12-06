@@ -391,10 +391,12 @@ export function tokens(sql: string, dialect?: string): Token[] {
         continue;
       }
     }
-    const word = /^[A-Za-z_\u0080-\uffff][A-Za-z0-9_$#@\u0080-\uffff]*/.exec(sql.slice(i, i + 256))?.[0];
-    if (word && !isNameChar(sql[i - 1])) {
-      push("word", i, i + word.length);
-      i += word.length;
+    // a word: letters, digits and _ $ # @, and non-ASCII characters other than spaces (受注番号; not U+3000)
+    if ((/[A-Za-z_]/.test(c) || (c > "\x7f" && !/\s/.test(c))) && !isNameChar(sql[i - 1])) {
+      let end = i + 1;
+      while (end < sql.length && end < i + 256 && isNameChar(sql[end])) end++;
+      push("word", i, end);
+      i = end;
       continue;
     }
     const num = /^\d+(?:\.\d*)?(?:[eE][+-]?\d+)?/.exec(sql.slice(i, i + 64))?.[0];

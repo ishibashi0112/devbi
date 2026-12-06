@@ -430,6 +430,18 @@ post() { local what=$1 body=$2; shift 2; curl -s -D - -X POST -H "Content-Type: 
 | 249 | `post rows '"start":0,"end":10,"columnFilters":{"受注日":{"kind":"dateSet","condition":{"mode":"preset","preset":"today"}}}'`、`post rows '"start":0,"end":1001'`、`post rows '"start":0,"end":10,"sort":[{"columnKey":"顧客名","direction":"asc"}]'` | どれも `400`。「今日・今月などは、ブラウザで日付の範囲にしてから送ってください」、「一度に読めるのは 1,000 行までです（end - start）」、「並べ替えの列 "顧客名" は結果の列にありません（列: 受注日, 受注番号, …）」 |
 | 250 | `curl -s -X POST -H "Content-Type: application/json" -d '{"name":"regions","start":0,"end":10}' http://localhost:8080/api/rows` | `{"error":"api/regions.sql: サーバーで絞る表には -- key: の行が要ります（どの行も同じ順に並べるため）"}` |
 
+C# の見本（[55](#aspnetcの見本net-10-sdk-があるとき) の 4179）でも同じ答えになるかを、`post` の行き先を変えて確かめます。
+
+```sh
+post() { local what=$1 body=$2; shift 2; curl -s -D - -X POST -H "Content-Type: application/json" -d "{$P,$body}" "$@" "http://127.0.0.1:4179/api/$what"; echo; }
+```
+
+| # | すること | 期待する結果 |
+| --- | --- | --- |
+| 251 | 243 から 250 を、もう一度送る（250 の URL も `http://127.0.0.1:4179/api/rows` にする） | ヘッダーの行数、JSON（245 の並びも）、`400` のメッセージが 243–250 と同じ。55 のターミナルに `api/order_lines.sql 0–100: 100 行（全部で 6,044 行）、… ms` など、`devbi-serve` と同じ形のログ |
+| 252 | `DEVBI_TEST_MSSQL=mssql://sa:DevBI_test1@127.0.0.1:1433/master dotnet test dotnet/DevBI.sln --filter "FullyQualifiedName~ServerSideTests"` | `Passed!` と `Failed: 0, Passed: 4`（要求をやめると SQL Server でも SQL が止まる。同じ人の 4 つめは待ってから `503` で、ほかの人は待たない。答えのヘッダーと JSON。BIGINT のいちばん小さい値や同じ名前の列など、変わった要求とデータ）。テストは表を作り直すので、あとで 56 を見るときは `copy-db` をもう一度 |
+| 253 | `mkdir -p /tmp/devbi-cs/dist /tmp/devbi-cs/api` のあと、55 のコマンドの前に `DevBI__Example=/tmp/devbi-cs` を足し、`--urls http://127.0.0.1:4180` で 2 つめを動かす。別のターミナルで `DEVBI_TEST_CSHARP=http://127.0.0.1:4180 DEVBI_TEST_CSHARP_DIR=/tmp/devbi-cs pnpm --filter @devbi/server exec vitest run test/csharp.test.ts` | `Tests  11 passed`（`devbi-serve` と同じ例を C# の見本に流す）。4180 のターミナルに `api/ss_slow.sql 0–100: 止めました（見る人が要求を取り消しました）、… ms` |
+
 #### 表の options（列・グループ・合計・クリック）
 
 <http://localhost:8080/#/sales-report?from=2024-04-01> を開きます（全期間。「顧客別」は 40 顧客、「受注明細」は 6,044 行）。表の書き方は[リファレンス](reference.md#表の-options)にあります。

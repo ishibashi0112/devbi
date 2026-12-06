@@ -1,5 +1,6 @@
 // DevBI's read-only API in C#: GET …/api/schema lists the SQL files, POST …/api/query runs one on SQL Server and
-// answers with Arrow. The same contract as devbi-serve (docs/reference.md, "API の形"): the same paths, status codes,
+// answers with Arrow, and POST …/api/rows, …/api/values and …/api/aggregate read a large result filtered, sorted and
+// paged by SQL Server (the server-side table: DevBIApi.Table.cs). The same contract as devbi-serve (docs/reference.md, "API の形"): the same paths, status codes,
 // headers and Japanese messages, so a dashboard reads either one the same way. Hosts: DevBI.Server.AspNetCore
 // (ASP.NET Core) and DevBI.Server.SystemWeb (ASP.NET on .NET Framework: WebForms, MVC 5, Web API 2). Row-level
 // security (docs/design/row-level-security.md) as packages/server/src/handler.ts has it: the host hands over the
@@ -60,12 +61,18 @@ namespace DevBI.Server
 
         /// <summary>How long what <c>access/user.sql</c> says of a user is kept. Default 60 seconds; <see cref="TimeSpan.Zero"/> reads it each time.</summary>
         public TimeSpan UserCache { get; set; } = TimeSpan.FromSeconds(60);
+
+        /// <summary>
+        /// How long the server-side table's statements wait for their turn (3 at a time per person): then 503. Up to 24
+        /// days. Default 30 seconds.
+        /// </summary>
+        public TimeSpan QueueTimeout { get; set; } = TimeSpan.FromSeconds(30);
     }
 
     /// <summary>What a host passes on from the HTTP request.</summary>
     public sealed class ApiRequest
     {
-        /// <summary><c>schema</c> or <c>query</c>: see <see cref="DevBIApi.ActionOf"/>.</summary>
+        /// <summary><c>schema</c>, <c>query</c>, <c>rows</c>, <c>values</c> or <c>aggregate</c>: see <see cref="DevBIApi.ActionOf"/>.</summary>
         public string Action { get; set; } = "";
         public string Method { get; set; } = "GET";
         public string? ContentType { get; set; }
@@ -77,6 +84,12 @@ namespace DevBI.Server
 
         /// <summary>Added in parentheses to the message of a 401 (nobody signed in): how to sign in.</summary>
         public string? SignInHint { get; set; }
+
+        /// <summary>
+        /// The address the request came from (the server-side table's turns are counted per person: the signed-in user,
+        /// else this). Behind a proxy it is the proxy's: not X-Forwarded-For, which the client writes.
+        /// </summary>
+        public string? Client { get; set; }
     }
 
     /// <summary>What a host sends back: the status, the headers (Content-Type among them) and the body.</summary>
@@ -118,7 +131,7 @@ namespace DevBI.Server
         public int Rows { get; }
     }
 
-    public sealed class DevBIApi
+    public sealed partial class DevBIApi
     {
         public const string ArrowStreamType = "application/vnd.apache.arrow.stream";
         /// <summary>Room for a multiple-value parameter: up to 1,000 values.</summary>
@@ -126,9 +139,10 @@ namespace DevBI.Server
         private const string TimeoutHint = "DevBIOptions.Timeout で延ばせます";
 
         private static readonly JsonWriterOptions JsonOptions = new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
-        private static readonly Regex ApiPath = new Regex("/api/(schema|query)\\z", RegexOptions.CultureInvariant);
+        private static readonly Regex ApiPath = new Regex("/api/(schema|query|rows|values|aggregate)\\z", RegexOptions.CultureInvariant);
         private static readonly Regex Gzip = new Regex("\\bgzip\\b", RegexOptions.CultureInvariant);
         private static readonly Regex Json = new Regex("^application/json\\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        private static readonly string[] Actions = { "schema", "query", "rows", "values", "aggregate" };
 
         private const string NotSignedInMessage = "ログインしていません";
         private const string UserFile = "access/user.sql";
@@ -204,12 +218,14 @@ namespace DevBI.Server
             if (options.MaxRows < 1) throw new ArgumentOutOfRangeException(nameof(options), "DevBIOptions.MaxRows は 1 以上にしてください");
             if (options.UserCache < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(options), "DevBIOptions.UserCache は 0 以上にしてください");
             SqlServerQuery.CheckTimeout(options.Timeout);
+            if (options.QueueTimeout < TimeSpan.Zero || options.QueueTimeout > SqlServerQuery.MaxTimeout) throw new ArgumentOutOfRangeException(nameof(options), "DevBIOptions.QueueTimeout は 0 から 24 日までにしてください");
             this.options = options;
         }
 
         /// <summary>
-        /// <c>schema</c> or <c>query</c> when the path ends in <c>/api/schema</c> or <c>/api/query</c> (whatever comes
-        /// before, so the API sits next to the dashboards under any path), otherwise null.
+        /// <c>schema</c>, <c>query</c>, <c>rows</c>, <c>values</c> or <c>aggregate</c> when the path ends in
+        /// <c>/api/schema</c>, <c>/api/query</c>, … (whatever comes before, so the API sits next to the dashboards under
+        /// any path), otherwise null.
         /// </summary>
         public static string? ActionOf(string path)
         {
@@ -429,7 +445,7 @@ namespace DevBI.Server
             try
             {
                 var method = request.Method.ToUpperInvariant();
-                if (request.Action != "schema" && request.Action != "query") throw new ApiException(404, "ありません");
+                if (Array.IndexOf(Actions, request.Action) < 0) throw new ApiException(404, "ありません");
                 var asker = AskerOf(request.User, request.SignInHint);
                 var mode = ModeFor(asker);
                 if (request.Action == "schema")
@@ -438,11 +454,23 @@ namespace DevBI.Server
                     return JsonResponse(200, await SchemaJsonAsync(asker, mode).ConfigureAwait(false));
                 }
                 if (method != "POST") throw new ApiException(405, "POST で呼んでください");
-                return await QueryAsync(request, asker, mode, cancellationToken).ConfigureAwait(false);
+                switch (request.Action)
+                {
+                    case "rows":
+                        return await RowsAsync(request, asker, mode, cancellationToken).ConfigureAwait(false);
+                    case "values":
+                        return await ValuesAsync(request, asker, mode, cancellationToken).ConfigureAwait(false);
+                    case "aggregate":
+                        return await AggregateAsync(request, asker, mode, cancellationToken).ConfigureAwait(false);
+                    default:
+                        return await QueryAsync(request, asker, mode, cancellationToken).ConfigureAwait(false);
+                }
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            catch (Exception) when (cancellationToken.IsCancellationRequested)
             {
-                throw;
+                // The browser went away (another block, other filters): nobody reads an answer. The driver may say so
+                // in its own words (SQL Server's "Operation cancelled by user").
+                throw new OperationCanceledException(cancellationToken);
             }
             catch (Exception e)
             {
@@ -609,20 +637,7 @@ namespace DevBI.Server
             var connection = await OpenAsync(Dataset.ConnectionVariable(Dataset.ConnectionOf(text)), cancellationToken).ConfigureAwait(false);
             try
             {
-                var dataset = Dataset.Parse(name, text);
-                CheckRowLevel(dataset, mode);
-                Viewer? viewer = null;
-                if (asker.Viewer == null)
-                {
-                    if (dataset.Roles != null) throw NotSignedIn(asker);
-                }
-                else
-                {
-                    // access/user.sql only when a check needs more than the id
-                    var needsMore = dataset.Roles != null || (dataset.User ?? new string[0]).Any(a => a != "id");
-                    viewer = needsMore ? await asker.Resolved().ConfigureAwait(false) : asker.Viewer;
-                    if (dataset.Roles != null && !dataset.Roles.Any(viewer.HasRole)) throw new ApiException(403, $"api/{name}.sql を読む役割がありません（利用者 {viewer.Id}）");
-                }
+                var (dataset, viewer) = await AuthorizeAsync(name, text, asker, mode).ConfigureAwait(false);
                 var bound = dataset.BindAs(parameters.Select(p => new KeyValuePair<string, object?>(p.Key, Normalize(p.Value))), viewer, mode.On);
                 ResultSet result;
                 try
@@ -631,7 +646,7 @@ namespace DevBI.Server
                     var read = options.MaxRows < int.MaxValue ? options.MaxRows + 1 : (int?)null;
                     result = await SqlServerQuery.RunAsync(connection, bound.Sql, bound.Values, read, options.Timeout, TimeoutHint, cancellationToken).ConfigureAwait(false);
                 }
-                catch (Exception e) when (!(e is OperationCanceledException && cancellationToken.IsCancellationRequested))
+                catch (Exception e) when (!cancellationToken.IsCancellationRequested)
                 {
                     Log($"api/{name}.sql: {e.Message}");
                     throw new ApiException(500, options.ExposeErrors ? $"api/{name}.sql: {e.Message}" : $"api/{name}.sql を実行できませんでした（くわしくはサーバーのログにあります）");
@@ -646,6 +661,26 @@ namespace DevBI.Server
             {
                 connection.Dispose();
             }
+        }
+
+        /// <summary>
+        /// The file's rules, its roles, and the user with the attributes the SQL uses, for this asker (signed in was
+        /// checked before the file was read). Throws <see cref="ApiException"/> or <see cref="DatasetException"/>.
+        /// </summary>
+        private async Task<(Dataset dataset, Viewer? viewer)> AuthorizeAsync(string name, string text, Asker asker, RowLevelMode mode)
+        {
+            var dataset = Dataset.Parse(name, text);
+            CheckRowLevel(dataset, mode);
+            if (asker.Viewer == null)
+            {
+                if (dataset.Roles != null) throw NotSignedIn(asker);
+                return (dataset, null);
+            }
+            // access/user.sql only when a check needs more than the id
+            var needsMore = dataset.Roles != null || (dataset.User ?? new string[0]).Any(a => a != "id");
+            var viewer = needsMore ? await asker.Resolved().ConfigureAwait(false) : asker.Viewer;
+            if (dataset.Roles != null && !dataset.Roles.Any(viewer.HasRole)) throw new ApiException(403, $"api/{name}.sql を読む役割がありません（利用者 {viewer.Id}）");
+            return (dataset, viewer);
         }
 
         /// <summary>Numbers as JSON gives them (<see cref="long"/> when whole, otherwise <see cref="double"/>); others as they are.</summary>
@@ -678,38 +713,105 @@ namespace DevBI.Server
         {
             // Signed in before anything else is read (the body, the file's name).
             if (mode.On && asker.Viewer == null) throw NotSignedIn(asker);
+            using (var doc = await JsonBodyAsync(request, cancellationToken).ConfigureAwait(false))
+            {
+                var root = doc.RootElement;
+                var parameters = ReadRequest(root, out var name);
+                // The server-side table's Excel: every row its filters, search box and sort leave, in its order.
+                if (root.ValueKind == JsonValueKind.Object && new[] { "columnFilters", "sort", "globalText" }.Any(k => Given(JsJson.Get(root, k))))
+                {
+                    return await FilteredQueryAsync(request, asker, mode, name!, parameters, root, cancellationToken).ConfigureAwait(false);
+                }
+                var started = Stopwatch.StartNew();
+                var result = await RunAsAsync(name!, parameters, asker, mode, cancellationToken).ConfigureAwait(false);
+                // `CORP\yamada ` before the line, when someone signed in asked
+                Log($"{By(asker)}api/{name}.sql: {result.Rows.ToString("N0", CultureInfo.InvariantCulture)} 行、{started.ElapsedMilliseconds} ms");
+                return ArrowResponse(result.Bytes, result.Rows, request.AcceptEncoding);
+            }
+        }
+
+        /// <summary><c>CORP\yamada </c> before a log line, when someone signed in asked.</summary>
+        private static string By(Asker asker) => asker.Viewer != null ? asker.Viewer.Id + " " : "";
+
+        /// <summary>A part of the table's request that is there and not empty (<c>{}</c>, <c>[]</c>, <c>""</c> and null are none).</summary>
+        private static bool Given(JsonElement? x)
+        {
+            if (!x.HasValue) return false;
+            switch (x.Value.ValueKind)
+            {
+                case JsonValueKind.String:
+                    return SqlText.Trim(x.Value.GetString()!).Length > 0;
+                case JsonValueKind.Array:
+                    return x.Value.GetArrayLength() > 0;
+                case JsonValueKind.Object:
+                    return x.Value.EnumerateObject().Any();
+                case JsonValueKind.Null:
+                    return false;
+                default:
+                    return true;
+            }
+        }
+
+        /// <summary>The request's JSON (only <c>Content-Type: application/json</c>). Throws <see cref="ApiException"/> (415, 413, 400).</summary>
+        private static async Task<JsonDocument> JsonBodyAsync(ApiRequest request, CancellationToken cancellationToken)
+        {
             if (!Json.IsMatch(request.ContentType ?? ""))
             {
                 // JSON only: a page on another site cannot send it without the browser asking this server first (CORS).
                 throw new ApiException(415, "Content-Type: application/json で送ってください");
             }
             var body = await ReadBody(request.Body, cancellationToken).ConfigureAwait(false);
-            string? name = null;
-            List<KeyValuePair<string, object?>> parameters;
+            JsonDocument? doc = null;
             try
             {
-                using (var doc = JsonDocument.Parse(body))
-                {
-                    parameters = ReadRequest(doc.RootElement, out name);
-                }
+                doc = JsonDocument.Parse(body);
+                // Text that is not UTF-16 (a lone surrogate, "\ud800") fails when it is read: read it all once here.
+                // (devbi-serve takes it; the browser never sends one: JSON.stringify writes the string it was given.)
+                Walk(doc.RootElement);
+                return doc;
             }
             // InvalidOperationException: text that is not UTF-16 (a lone surrogate, "\ud800")
             catch (Exception e) when (e is JsonException || e is InvalidOperationException)
             {
+                doc?.Dispose();
                 throw new ApiException(400, "リクエストの JSON を読めません");
             }
-            var started = Stopwatch.StartNew();
-            var result = await RunAsAsync(name!, parameters, asker, mode, cancellationToken).ConfigureAwait(false);
-            var bytes = result.Bytes;
+        }
+
+        /// <summary>Every string and name of a JSON value read once.</summary>
+        private static void Walk(JsonElement e)
+        {
+            switch (e.ValueKind)
+            {
+                case JsonValueKind.String:
+                    e.GetString();
+                    break;
+                case JsonValueKind.Array:
+                    foreach (var x in e.EnumerateArray()) Walk(x);
+                    break;
+                case JsonValueKind.Object:
+                    foreach (var p in e.EnumerateObject())
+                    {
+                        _ = p.Name;
+                        Walk(p.Value);
+                    }
+                    break;
+            }
+        }
+
+        /// <summary>Arrow, gzipped on the way when it is large and the browser takes gzip.</summary>
+        private static ApiResponse ArrowResponse(byte[] bytes, int rows, string? acceptEncoding, IDictionary<string, string>? extra = null)
+        {
             var headers = new Dictionary<string, string>
             {
                 ["Content-Type"] = ArrowStreamType,
                 ["Cache-Control"] = "no-store",
-                ["X-DevBI-Rows"] = result.Rows.ToString(CultureInfo.InvariantCulture),
-                ["Vary"] = "Accept-Encoding",
+                ["X-DevBI-Rows"] = rows.ToString(CultureInfo.InvariantCulture),
             };
+            if (extra != null) foreach (var pair in extra) headers[pair.Key] = pair.Value;
+            headers["Vary"] = "Accept-Encoding";
             // Arrow keeps text as it is: gzip makes it several times smaller on the way.
-            if (bytes.Length > 8192 && Gzip.IsMatch(request.AcceptEncoding ?? ""))
+            if (bytes.Length > 8192 && Gzip.IsMatch(acceptEncoding ?? ""))
             {
                 using (var zipped = new MemoryStream())
                 {
@@ -718,9 +820,6 @@ namespace DevBI.Server
                 }
                 headers["Content-Encoding"] = "gzip";
             }
-            // `CORP\yamada ` before the line, when someone signed in asked
-            var by = asker.Viewer != null ? asker.Viewer.Id + " " : "";
-            Log($"{by}api/{name}.sql: {result.Rows.ToString("N0", CultureInfo.InvariantCulture)} 行、{started.ElapsedMilliseconds} ms");
             return new ApiResponse(200, headers, bytes);
         }
 
@@ -754,6 +853,12 @@ namespace DevBI.Server
                 }
             }
             if (string.IsNullOrEmpty(name)) throw new ApiException(400, "name（api/ の SQL ファイルの名前）がありません");
+            return ReadParams(parameters);
+        }
+
+        /// <summary>The parameters in order (none when there is no <c>params</c>). Throws <see cref="ApiException"/> (400) when it is not an object.</summary>
+        private static List<KeyValuePair<string, object?>> ReadParams(JsonElement? parameters)
+        {
             var output = new List<KeyValuePair<string, object?>>();
             if (parameters == null) return output;
             if (parameters.Value.ValueKind != JsonValueKind.Object) throw new ApiException(400, "params はオブジェクトで送ってください");

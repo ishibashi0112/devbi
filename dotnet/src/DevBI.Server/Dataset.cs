@@ -87,6 +87,30 @@ namespace DevBI.Server
         /// <summary>The <c>-- access: all</c> line (<c>"all"</c>): on purpose, every signed-in user gets every row. Null: none.</summary>
         public string? Access { get; }
 
+        /// <summary>The same file with another statement (the server-side table's wrapped one): bound the same way.</summary>
+        internal Dataset WithSql(string sql) => new Dataset(Name, Description, Connection, Snapshot, sql, Params, Parameters, Key, User, Roles, Access);
+
+        /// <summary>The values to describe the result with (no rows are read): each typed parameter a value of its type, the others null.</summary>
+        internal List<KeyValuePair<string, object?>> DescribeValues()
+        {
+            object? Sample(string type) =>
+                type switch
+                {
+                    "text" => "1",
+                    "integer" => 1L,
+                    "number" => 1L,
+                    "date" => "2000-01-01",
+                    "datetime" => "2000-01-01 00:00:00",
+                    _ => false,
+                };
+            return Params.Select(p =>
+            {
+                var def = Parameters.FirstOrDefault(d => d.Name.ToLowerInvariant() == p.ToLowerInvariant());
+                object? v = def?.Type == null ? null : def.Multiple ? new List<object?> { Sample(def.Type) } : Sample(def.Type);
+                return new KeyValuePair<string, object?>(p, v);
+            }).ToList();
+        }
+
         /// <summary>The name a connection goes by: DEVBI_DB, or DEVBI_DB_&lt;NAME&gt; for a named one (<c>-- connection: erp</c>).</summary>
         public static string ConnectionVariable(string? connection) =>
             string.IsNullOrEmpty(connection) ? "DEVBI_DB" : "DEVBI_DB_" + Regex.Replace(connection!.ToUpperInvariant(), "[^A-Z0-9]", "_");

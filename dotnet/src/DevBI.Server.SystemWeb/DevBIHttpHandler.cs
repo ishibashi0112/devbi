@@ -55,6 +55,7 @@ namespace DevBI.Server.SystemWeb
                         AcceptEncoding = request.Headers["Accept-Encoding"],
                         Body = request.GetBufferlessInputStream(),
                         User = UserOf(context),
+                        Client = request.UserHostAddress,
                     },
                     cancel);
             }

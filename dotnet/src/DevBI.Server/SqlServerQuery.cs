@@ -52,6 +52,38 @@ namespace DevBI.Server
         public IReadOnlyList<object?[]> Rows { get; }
     }
 
+    /// <summary>A result column as SQL Server describes it without returning rows.</summary>
+    public sealed class DescribedColumn
+    {
+        public DescribedColumn(string name, ColumnType? type, string? dbType)
+        {
+            Name = name;
+            Type = type;
+            DbType = dbType;
+        }
+
+        /// <summary>The column's name ("" for a column without one).</summary>
+        public string Name { get; }
+
+        /// <summary>DevBI's type for its values; null: only its values tell (sql_variant).</summary>
+        public ColumnType? Type { get; }
+
+        /// <summary>The database's name for its type (<c>nvarchar(20)</c>).</summary>
+        public string? DbType { get; }
+    }
+
+    /// <summary>A result with two columns of the same name ("" for those without one): the result's names are in <see cref="Names"/>.</summary>
+    public sealed class DuplicateColumnsException : InvalidOperationException
+    {
+        public DuplicateColumnsException(string name, IReadOnlyList<string> names)
+            : base($"列名が重なっています: {name}（AS で別の名前を付けてください）")
+        {
+            Names = names;
+        }
+
+        public IReadOnlyList<string> Names { get; }
+    }
+
     public static class SqlServerQuery
     {
         private static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Unspecified);
@@ -113,6 +145,94 @@ namespace DevBI.Server
                 {
                 }
                 transaction.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// The result's columns of <paramref name="sql"/> without running it (<c>sp_describe_first_result_set</c>): the
+        /// placeholders declared as <see cref="RunAsync"/> sends their values. Stopped after <paramref name="timeout"/>
+        /// (reading the statement can wait for a lock) with a <see cref="TimeoutException"/>.
+        /// </summary>
+        public static async Task<IReadOnlyList<DescribedColumn>> DescribeAsync(DbConnection connection, string sql, IReadOnlyList<object?> values, TimeSpan timeout, string timeoutHint, CancellationToken cancellationToken)
+        {
+            CheckTimeout(timeout);
+            string Declared(object? v) => v is bool ? "bit" : v is long ? "bigint" : v is double d ? (Math.Floor(d) == d ? "bigint" : "float") : "nvarchar(4000)";
+            using (var command = connection.CreateCommand())
+            using (var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                command.CommandText = "EXEC sp_describe_first_result_set @tsql = @tsql, @params = @params, @browse_information_mode = 0";
+                command.CommandTimeout = timeout > TimeSpan.Zero ? (int)Math.Ceiling(timeout.TotalSeconds) + 10 : 0;
+                var tsql = command.CreateParameter();
+                tsql.ParameterName = "@tsql";
+                tsql.DbType = DbType.String;
+                tsql.Size = -1;
+                tsql.Value = sql;
+                command.Parameters.Add(tsql);
+                var declared = string.Join(", ", values.Select((v, i) => $"@p{i + 1} {Declared(v)}"));
+                var parameters = command.CreateParameter();
+                parameters.ParameterName = "@params";
+                parameters.DbType = DbType.String;
+                parameters.Size = -1;
+                parameters.Value = declared.Length > 0 ? (object)declared : DBNull.Value;
+                command.Parameters.Add(parameters);
+                if (timeout > TimeSpan.Zero) limit.CancelAfter(timeout);
+                var columns = new List<DescribedColumn>();
+                try
+                {
+                    using (var reader = await command.ExecuteReaderAsync(limit.Token).ConfigureAwait(false))
+                    {
+                        int Ordinal(string name) => reader.GetOrdinal(name);
+                        int hidden = Ordinal("is_hidden"), nameAt = Ordinal("name"), typeAt = Ordinal("system_type_name");
+                        while (await reader.ReadAsync(limit.Token).ConfigureAwait(false))
+                        {
+                            if (!reader.IsDBNull(hidden) && reader.GetBoolean(hidden)) continue;
+                            var name = reader.IsDBNull(nameAt) ? "" : reader.GetString(nameAt);
+                            var dbType = reader.IsDBNull(typeAt) ? null : reader.GetString(typeAt);
+                            columns.Add(new DescribedColumn(name, dbType == null ? null : DescribedType(dbType), dbType));
+                        }
+                    }
+                }
+                catch (Exception) when (limit.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                {
+                    throw new TimeoutException(TimeoutMessage(timeout, timeoutHint));
+                }
+                CheckColumnNames(columns.Select(c => c.Name).ToList());
+                return columns;
+            }
+        }
+
+        /// <summary>A type as sp_describe_first_result_set names it (<c>int</c>, <c>nvarchar(100)</c>) → what <see cref="RunAsync"/> makes of its values. sql_variant: only its values tell.</summary>
+        internal static ColumnType? DescribedType(string name)
+        {
+            var at = name.IndexOf('(');
+            var b = SqlText.Trim((at < 0 ? name : name.Substring(0, at)).ToLowerInvariant());
+            switch (b)
+            {
+                case "int":
+                case "smallint":
+                case "tinyint":
+                case "bigint":
+                    return ColumnType.Int;
+                case "bit":
+                    return ColumnType.Bool;
+                case "float":
+                case "real":
+                case "decimal":
+                case "numeric":
+                case "money":
+                case "smallmoney":
+                    return ColumnType.Float;
+                case "date":
+                    return ColumnType.Date;
+                case "datetime":
+                case "datetime2":
+                case "smalldatetime":
+                case "datetimeoffset":
+                    return ColumnType.Timestamp;
+                case "sql_variant":
+                    return null;
+                default:
+                    return ColumnType.String;
             }
         }
 
@@ -233,7 +353,7 @@ namespace DevBI.Server
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var n in names)
             {
-                if (!seen.Add(n)) throw new InvalidOperationException($"列名が重なっています: {n}（AS で別の名前を付けてください）");
+                if (!seen.Add(n)) throw new DuplicateColumnsException(n, names);
             }
         }
 

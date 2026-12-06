@@ -110,7 +110,17 @@ export function typeOfValues(values: unknown[]): ColumnType | undefined {
 /** Arrow and DuckDB need one name per column. */
 export function checkColumnNames(names: string[]): void {
   const dup = names.find((n, i) => names.indexOf(n) !== i);
-  if (dup !== undefined) throw new Error(`列名が重なっています: ${dup}（AS で別の名前を付けてください）`);
+  if (dup !== undefined) throw new DuplicateColumns(dup, names);
+}
+
+/** A result with two columns of the same name ("" for those without one): the result's names are in `names`. */
+export class DuplicateColumns extends Error {
+  constructor(
+    name: string,
+    readonly names: string[],
+  ) {
+    super(`列名が重なっています: ${name}（AS で別の名前を付けてください）`);
+  }
 }
 
 /** A whole number as text (BIGINT, NUMBER(19)): a number when exact, a bigint otherwise. */

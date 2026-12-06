@@ -63,6 +63,7 @@ SELECT o.order_date AS 受注日, ${AT[dialect]} AS 受注日時, o.order_no AS 
  ORDER BY 受注日 DESC, 受注番号 -- the newest first
 `,
     ss_nokey: `SELECT c.id AS id, c.name AS name FROM ${s}customers c`,
+    ss_twice: `-- key: id\nSELECT c.id AS id, c.name AS name, c.region AS name FROM ${s}customers c`,
     // the 10 largest lines: the ORDER BY decides which rows are there, and stays (SQL Server's OPTION goes last)
     ss_top: `-- key: 受注番号, 行番号
 SELECT ${dialect === "mssql" ? "TOP 10 " : ""}l.order_no AS 受注番号, l.line_no AS 行番号, l.qty * l.unit_price AS 金額
@@ -119,12 +120,13 @@ const sorted = (col: keyof Row, desc: boolean) => (a: Row, b: Row) => {
   return (desc ? -cmp(x!, y!) : cmp(x!, y!)) || own(a, b);
 };
 
-/** The tests, on the API `open(dir)` makes for a folder (it is closed after them). */
-export function serverSideTests(open: (dir: string) => ApiHandler, dialect: Dialect, options: { schema?: string; slow?: string } = {}): void {
+/** The tests, on the API `open(dir)` makes for a folder (it is closed after them). `dir`: the folder to write the datasets to. */
+export function serverSideTests(open: (dir: string) => ApiHandler, dialect: Dialect, options: { schema?: string; slow?: string; dir?: string } = {}): void {
   let api: ApiHandler | undefined;
   const get = () => {
     if (!api) {
-      const dir = mkdtempSync(path.join(tmpdir(), "devbi-ss-"));
+      // (`dir`: a folder a server elsewhere reads, the C# reference)
+      const dir = options.dir ?? mkdtempSync(path.join(tmpdir(), "devbi-ss-"));
       writeDatasets(dir, dialect, options.schema ?? "", options.slow);
       api = open(dir);
     }
@@ -334,6 +336,7 @@ export function serverSideTests(open: (dir: string) => ApiHandler, dialect: Dial
     expect(await error("rows", { start: 0, end: 10, columnFilters: { 数量: text({ mode: "contains", value: "1" }) } })).toMatchObject({ status: 400, error: expect.stringMatching(/textSet では絞れません/) });
     expect(await error("rows", { start: 0, end: 10, columnFilters: { 数量: num({ mode: "comparison", operator: "LIKE", value: 1 }) } })).toMatchObject({ status: 400 });
     expect(await error("rows", { start: 0, end: 10, columnFilters: { 数量: num({ mode: "comparison", operator: ">", value: "1; DROP" }) } })).toMatchObject({ status: 400, error: expect.stringMatching(/数ではありません/) });
+    expect(await error("rows", { start: 0, end: 10, columnFilters: { 数量: num({ mode: "comparison", operator: ">", value: "1e999" }) } })).toMatchObject({ status: 400, error: expect.stringMatching(/"1e999" は数ではありません/) });
     expect(await error("rows", { start: 0, end: 10, columnFilters: { 受注日: date({ mode: "preset", preset: "today" }) } })).toMatchObject({ status: 400, error: expect.stringMatching(/ブラウザで日付の範囲/) });
     expect(await error("rows", { start: 0, end: 10, columnFilters: { 受注日: date({ mode: "equals", value: "2024-02-30" }) } })).toMatchObject({ status: 400 });
     expect(await error("rows", { start: 0, end: 1001 })).toMatchObject({ status: 400, error: expect.stringMatching(/1,000 行まで/) });
@@ -341,11 +344,16 @@ export function serverSideTests(open: (dir: string) => ApiHandler, dialect: Dial
     expect(await error("rows", { start: 0, end: 10, sort: [{ columnKey: "金額", direction: "up" }] })).toMatchObject({ status: 400 });
     expect(await error("rows", { start: 0, end: 10, params: { from: "2024-04-01" } })).toMatchObject({ status: 400, error: expect.stringMatching(/regions/) });
     expect(await error("rows", { name: "ss_nokey", params: {}, start: 0, end: 10 })).toMatchObject({ status: 400, error: expect.stringMatching(/-- key:/) });
+    // (the drivers that check the names themselves too; Oracle 23 refuses the SQL itself, ORA-00918)
+    expect(await error("rows", { name: "ss_twice", params: {}, start: 0, end: 10 })).toEqual(
+      dialect === "oracle" ? { status: 500, error: expect.stringMatching(/ORA-00918/) } : { status: 400, error: expect.stringMatching(/^api\/ss_twice\.sql: 列 name が 2 つあります/i) },
+    );
     expect(await error("values", { column: "nope" })).toMatchObject({ status: 400 });
     expect(await error("values", { column: "地域", limit: 1001 })).toMatchObject({ status: 400 });
     expect(await error("aggregate", { aggs: { 商品: ["sum"] } })).toMatchObject({ status: 400, error: expect.stringMatching(/数ではないので sum/) });
     expect(await error("aggregate", { aggs: { 金額: ["median"] } })).toMatchObject({ status: 400 });
     // a value is a value, whatever it holds
+    if (dialect === "mssql") expect(await count({ 数量: num({ mode: "comparison", operator: "<", value: 1e20 }) })).toBe(all.length);
     expect(await count({ 地域: set("textSet", ["関東' OR '1'='1"]) })).toBe(0);
     expect(await count({ 商品: text({ mode: "contains", value: "') OR 1=1 --" }) })).toBe(0);
   }, 30_000);

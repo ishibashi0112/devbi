@@ -183,5 +183,21 @@ jobs:
       - run: pnpm --filter devbi-example-sales exec playwright test --trace off --grep-invert "the API lists its SQL files|reads the saved file, not the database|somewhere else \(in the host app\)"
         env:
           E2E_BASE_URL: http://127.0.0.1:4179
+      # The server-side table's cases (packages/server/test/server-side-cases.ts) on the C# reference, over HTTP:
+      # a second sample whose folder takes the cases' datasets.
+      - name: Start a second sample on port 4180 for the server-side table's cases
+        env:
+          ConnectionStrings__DEVBI_DB: Server=tcp:localhost,1433;Database=master;User Id=sa;Password=DevBI_test1;TrustServerCertificate=true;Encrypt=false
+          DevBI__Example: ${{ runner.temp }}/devbi-cs
+        run: |
+          mkdir -p "$DevBI__Example/dist" "$DevBI__Example/api"
+          dotnet run --no-build --project dotnet/samples/DevBI.Sample -- --urls http://127.0.0.1:4180 > "$RUNNER_TEMP/sample-cs.log" 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:4180/api/schema > /dev/null && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/sample-cs.log"
+          exit 1
+      - run: pnpm --filter @devbi/server exec vitest run test/csharp.test.ts
+        env:
+          DEVBI_TEST_CSHARP: http://127.0.0.1:4180
+          DEVBI_TEST_CSHARP_DIR: ${{ runner.temp }}/devbi-cs
       - if: failure()
-        run: cat "$RUNNER_TEMP/sample.log"
+        run: cat "$RUNNER_TEMP/sample.log" "$RUNNER_TEMP/sample-cs.log" 2>/dev/null || true

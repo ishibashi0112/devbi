@@ -3,10 +3,11 @@
  * search box, checked against a fixed shape and the dataset's result columns, made into WHERE and ORDER BY with every
  * value a placeholder. Nothing from the browser is written into the SQL but a result column's name, in quotes.
  */
-import { DatasetError, driverValue, placeholderOf, typedPlace } from "./datasets.js";
+import { randomUUID } from "node:crypto";
+import { bindParameters, DatasetError, driverValue, placeholderOf, typedPlace, type BindOptions, type Dataset } from "./datasets.js";
 import type { ColumnType, Dialect } from "./result.js";
-import type { ParamType } from "./params.js";
-import { quoteName, type OrderItem } from "./wrap.js";
+import { MAX_PLACEHOLDERS, type ParamType } from "./params.js";
+import { quoteName, wrapStatement, type OrderItem, type WrapParts } from "./wrap.js";
 
 /** A result column, as the database describes it (`type` undefined: only its values tell, as SQLite's expressions). */
 export interface ColumnInfo {
@@ -34,6 +35,9 @@ const bad = (message: string) => new DatasetError(message, 400);
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const DATE_KEY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
+/** A value as a message shows it: as JSON, cut at `n` characters ("（なし）" when it was not sent). */
+const shown = (v: unknown, n: number) => (v === undefined ? "（なし）" : JSON.stringify(v).slice(0, n));
+
 /** The day after a `YYYY-MM-DD` (the end of a day range is the next day's 0:00, not included). */
 function nextDay(key: string): string {
   const [, y, m, d] = DATE_KEY.exec(key)!;
@@ -45,7 +49,7 @@ function dateKey(v: unknown, what: string): string {
   if (typeof v !== "string") throw bad(`${what}: 日付は "2026-04-01" の形の文字で送ってください`);
   const m = DATE_KEY.exec(v);
   const ok = m && new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).toISOString().slice(0, 10) === v;
-  if (!ok) throw bad(`${what}: ${JSON.stringify(v).slice(0, 40)} は日付（2026-04-01 の形）ではありません`);
+  if (!ok) throw bad(`${what}: ${shown(v, 40)} は日付（2026-04-01 の形）ではありません`);
   return v;
 }
 
@@ -55,9 +59,9 @@ function numberOf(v: unknown, what: string): number | string {
     const t = v.trim();
     // A whole number past 2^53 stays text, exact (the database reads it as a number).
     if (/^[+-]?\d+$/.test(t) && !Number.isSafeInteger(Number(t))) return t;
-    return Number(t);
+    if (Number.isFinite(Number(t))) return Number(t);
   }
-  throw bad(`${what}: ${JSON.stringify(v).slice(0, 40)} は数ではありません`);
+  throw bad(`${what}: ${shown(v, 40)} は数ではありません`);
 }
 
 function textOf(v: unknown, what: string): string {
@@ -141,7 +145,7 @@ export class ServerSideSql {
   /** A result column by its exact name (what the grid's column key is). 400 for any other. */
   column(name: unknown, what = "列"): ColumnInfo {
     if (typeof name !== "string" || !this.byName.has(name)) {
-      throw bad(`${this.rel}: ${what} ${JSON.stringify(name).slice(0, 80)} は結果の列にありません（列: ${this.columns.map((c) => c.name).join(", ")}）`);
+      throw bad(`${this.rel}: ${what} ${shown(name, 80)} は結果の列にありません（列: ${this.columns.map((c) => c.name).join(", ")}）`);
     }
     return this.byName.get(name)!;
   }
@@ -218,7 +222,7 @@ export class ServerSideSql {
         return this.num(col, numberOf(v, what), b);
       case "bool": {
         const t = v.toLowerCase();
-        if (!["true", "false", "1", "0", "はい", "いいえ"].includes(t)) throw bad(`${what}: ${JSON.stringify(v).slice(0, 40)} は真偽ではありません`);
+        if (!["true", "false", "1", "0", "はい", "いいえ"].includes(t)) throw bad(`${what}: ${shown(v, 40)} は真偽ではありません`);
         return b.add(t === "true" || t === "1" || t === "はい", "boolean");
       }
       default:
@@ -233,7 +237,7 @@ export class ServerSideSql {
     if (set === null || set === undefined) return undefined;
     if (!isObject(set)) throw bad(`${this.rel}: 列 ${col.name} の set はオブジェクトで送ってください`);
     const mode = set.mode ?? "include";
-    if (mode !== "include" && mode !== "exclude") throw bad(`${this.rel}: 列 ${col.name} の set.mode ${JSON.stringify(mode).slice(0, 40)} は使えません（include か exclude）`);
+    if (mode !== "include" && mode !== "exclude") throw bad(`${this.rel}: 列 ${col.name} の set.mode ${shown(mode, 40)} は使えません（include か exclude）`);
     if (!Array.isArray(set.values)) throw bad(`${this.rel}: 列 ${col.name} の set.values は配列で送ってください`);
     if (set.values.length > MAX_FILTER_VALUES) throw bad(`${this.rel}: 列 ${col.name} の絞り込みの値が多すぎます（${MAX_FILTER_VALUES.toLocaleString("en-US")} 個まで）`);
     const values = set.values.map((v) => textOf(v, `${this.rel}: 列 ${col.name} の絞り込みの値`));
@@ -281,11 +285,11 @@ export class ServerSideSql {
       case "comparison": {
         const ops: Record<string, string> = { ">": ">", ">=": ">=", "<": "<", "<=": "<=", "=": "=", "!=": "<>" };
         const op = typeof c.operator === "string" && Object.hasOwn(ops, c.operator) ? ops[c.operator] : undefined;
-        if (!op) throw bad(`${what}: operator ${JSON.stringify(c.operator).slice(0, 20)} は使えません`);
+        if (!op) throw bad(`${what}: operator ${shown(c.operator, 20)} は使えません`);
         return `${x} ${op} ${this.num(col, numberOf(c.value, what), b)}`;
       }
       default:
-        throw bad(`${what}: mode ${JSON.stringify(c.mode).slice(0, 20)} は使えません`);
+        throw bad(`${what}: mode ${shown(c.mode, 20)} は使えません`);
     }
   }
 
@@ -306,7 +310,7 @@ export class ServerSideSql {
       case "equals":
         return this.like(col, e, b);
       default:
-        throw bad(`${what}: mode ${JSON.stringify(c.mode).slice(0, 20)} は使えません`);
+        throw bad(`${what}: mode ${shown(c.mode, 20)} は使えません`);
     }
   }
 
@@ -339,7 +343,7 @@ export class ServerSideSql {
       case "preset":
         throw bad(`${what}: 今日・今月などは、ブラウザで日付の範囲にしてから送ってください`);
       default:
-        throw bad(`${what}: mode ${JSON.stringify(c.mode).slice(0, 20)} は使えません`);
+        throw bad(`${what}: mode ${shown(c.mode, 20)} は使えません`);
     }
   }
 
@@ -349,7 +353,7 @@ export class ServerSideSql {
     if (!isObject(value)) throw bad(`${this.rel}: 列 ${name} の絞り込みはオブジェクトで送ってください`);
     const fallback: Record<string, Kind> = { numberSet: "number", textSet: "text", dateSet: "date" };
     if (typeof value.kind !== "string" || !Object.hasOwn(fallback, value.kind)) {
-      throw bad(`${this.rel}: 列 ${name} の絞り込みの kind ${JSON.stringify(value.kind).slice(0, 20)} は使えません（numberSet・textSet・dateSet）`);
+      throw bad(`${this.rel}: 列 ${name} の絞り込みの kind ${shown(value.kind, 20)} は使えません（numberSet・textSet・dateSet）`);
     }
     const kind = kindOf(col, fallback[value.kind]!);
     const want = value.kind === "numberSet" ? ["number"] : value.kind === "dateSet" ? ["date"] : ["text", "bool"];
@@ -424,7 +428,7 @@ export class ServerSideSql {
       for (const s of sort) {
         if (!isObject(s)) throw bad(`${this.rel}: sort の要素は { columnKey, direction } で送ってください`);
         const col = this.column(s.columnKey, "並べ替えの列");
-        if (s.direction !== "asc" && s.direction !== "desc") throw bad(`${this.rel}: 並べ替えの向き ${JSON.stringify(s.direction).slice(0, 20)} は使えません（asc か desc）`);
+        if (s.direction !== "asc" && s.direction !== "desc") throw bad(`${this.rel}: 並べ替えの向き ${shown(s.direction, 20)} は使えません（asc か desc）`);
         if (used.has(col.name)) continue;
         used.add(col.name);
         out.push(...this.sortBy(col, s.direction === "desc"));
@@ -522,7 +526,7 @@ export class ServerSideSql {
       if (!Array.isArray(fns)) throw bad(`${this.rel}: aggs の ${name} は ["sum", …] の配列で送ってください`);
       for (const fn of new Set(fns)) {
         if (typeof fn !== "string" || !(AGGREGATES as readonly string[]).includes(fn)) {
-          throw bad(`${this.rel}: 集計 ${JSON.stringify(fn).slice(0, 20)} は使えません（${AGGREGATES.join("・")}）`);
+          throw bad(`${this.rel}: 集計 ${shown(fn, 20)} は使えません（${AGGREGATES.join("・")}）`);
         }
         out.push({ col, fn: fn as Aggregate });
       }
@@ -539,4 +543,31 @@ export class ServerSideSql {
     if (kindOf(col, "text") !== "text") throw bad(`${this.rel}: search で探せるのは文字の列だけです（${col.name}）`);
     return this.like(col, `%${this.escapeLike(t)}%`, b);
   }
+}
+
+/**
+ * One statement of a server-side table's request: `SELECT <select> FROM (<the dataset>) devbi_d <tail>`, with the
+ * dataset's own parameters bound first (its `:name` read from its text; the mark where the tail goes is a comment),
+ * then DevBI's values after them ({@link Binder}). Throws DatasetError (400) for too many values.
+ */
+export function wrappedStatement(
+  dataset: Dataset,
+  dialect: Dialect,
+  parts: WrapParts,
+  params: Record<string, unknown>,
+  bind: BindOptions,
+  select: string,
+  tail: (b: Binder) => string,
+): { sql: string; params: unknown[] } {
+  const rel = bind.rel ?? `api/${dataset.name}.sql`;
+  const mark = `/*devbi:${randomUUID()}*/`;
+  const bound = bindParameters({ ...dataset, sql: wrapStatement(parts, select, mark) }, dialect, params, bind);
+  const b = new Binder(dialect, bound.params);
+  const at = bound.sql.indexOf(mark);
+  if (at < 0) throw new DatasetError(`${rel}: 包んだ SQL を作れませんでした`, 500);
+  const sql = bound.sql.slice(0, at) + tail(b) + bound.sql.slice(at + mark.length);
+  if (b.params.length > MAX_PLACEHOLDERS) {
+    throw bad(`${rel}: 値が多すぎます（パラメーターと表の絞り込みを合わせて ${MAX_PLACEHOLDERS.toLocaleString("en-US")} 個まで。値の一覧で選ぶ数を減らしてください）`);
+  }
+  return { sql, params: b.params };
 }

@@ -135,5 +135,39 @@ namespace DevBI.Server.Tests
             Assert.Equal((HttpStatusCode.InternalServerError, "{\"error\":\"接続先がありません。DEVBI_DB の接続を DevBIOptions.Connect で返してください\"}"), (r.StatusCode, await r.Content.ReadAsStringAsync()));
             Assert.Equal("接続先がありません。DEVBI_DB の接続を DevBIOptions.Connect で返してください", log.Single());
         }
+
+        [Fact]
+        public async Task MapsTheServerSideTablesPaths()
+        {
+            var log = new List<string>();
+            var (app, client) = await Start("/", log);
+            await using var _ = app;
+            async Task<(HttpStatusCode, string)> Post(string path, string body)
+            {
+                var r = await client.PostAsync(path, new StringContent(body, Encoding.UTF8, "application/json"));
+                return (r.StatusCode, await r.Content.ReadAsStringAsync());
+            }
+            // the request is read and checked before the database is asked anything
+            Assert.Equal((HttpStatusCode.BadRequest, "{\"error\":\"start と end は 0 以上の整数で送ってください（end の行は含みません）\"}"), await Post("/api/rows", "{\"name\":\"order_lines\",\"start\":-1,\"end\":10}"));
+            Assert.Equal((HttpStatusCode.BadRequest, "{\"error\":\"一度に読めるのは 1,000 行までです（end - start）\"}"), await Post("/api/rows", "{\"name\":\"order_lines\",\"start\":0,\"end\":1001}"));
+            Assert.Equal((HttpStatusCode.BadRequest, "{\"error\":\"count は true か false で送ってください\"}"), await Post("/api/rows", "{\"name\":\"order_lines\",\"start\":0,\"end\":10,\"count\":1}"));
+            Assert.Equal((HttpStatusCode.BadRequest, "{\"error\":\"limit は 1 から 1,000 までの整数で送ってください\"}"), await Post("/api/values", "{\"name\":\"order_lines\",\"column\":\"地域\",\"limit\":1001}"));
+            Assert.Equal((HttpStatusCode.BadRequest, "{\"error\":\"name（api/ の SQL ファイルの名前）がありません\"}"), await Post("/api/aggregate", "null"));
+            Assert.Equal((HttpStatusCode.BadRequest, "{\"error\":\"リクエストの JSON はオブジェクトで送ってください\"}"), await Post("/api/aggregate", "[1]"));
+            Assert.Equal((HttpStatusCode.BadRequest, "{\"error\":\"params はオブジェクトで送ってください\"}"), await Post("/api/values", "{\"name\":\"order_lines\",\"params\":null}"));
+            Assert.Equal(HttpStatusCode.NotFound, (await Post("/api/rows", "{\"name\":\"nope\",\"start\":0,\"end\":1}")).Item1);
+            Assert.Equal(HttpStatusCode.MethodNotAllowed, (await client.GetAsync("/api/values")).StatusCode);
+            // then the database (none here): the same 500 as api/query
+            Assert.Equal(
+                (HttpStatusCode.InternalServerError, "{\"error\":\"接続先がありません。DEVBI_DB の接続を DevBIOptions.Connect で返してください\"}"),
+                await Post("/api/rows", "{\"name\":\"order_lines\",\"params\":{\"from\":\"2024-04-01\",\"to\":null,\"regions\":[\"関東\"],\"customer\":null},\"start\":0,\"end\":100}"));
+            // the database before the file's rules, as devbi-serve: api/query with the table's filters too
+            Assert.Equal(
+                (HttpStatusCode.InternalServerError, "{\"error\":\"接続先がありません。DEVBI_DB の接続を DevBIOptions.Connect で返してください\"}"),
+                await Post("/api/values", "{\"name\":\"order_lines\",\"params\":{\"from\":\"2024-04-01\"},\"column\":\"地域\"}"));
+            Assert.Equal(
+                (HttpStatusCode.InternalServerError, "{\"error\":\"接続先がありません。DEVBI_DB の接続を DevBIOptions.Connect で返してください\"}"),
+                await Post("/api/query", "{\"name\":\"order_lines\",\"params\":{\"from\":\"2024-04-01\",\"to\":null,\"customer\":null},\"globalText\":\"a\"}"));
+        }
     }
 }

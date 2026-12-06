@@ -1,7 +1,8 @@
 // DevBI's read-only API in an ASP.NET Core app (minimal APIs, MVC or Razor Pages):
 //
 //   var api = new DevBIApi(new DevBIOptions { Directory = ..., Connect = name => ... });
-//   app.MapDevBIApi("/reports", api);   // GET /reports/api/schema, POST /reports/api/query
+//   app.MapDevBIApi("/reports", api);   // GET /reports/api/schema, POST /reports/api/query (and api/rows, api/values,
+//                                       // api/aggregate: the server-side table)
 //
 // The dashboards (the built site) go in the same folder (/reports/...): the browser posts to api/query next to them.
 // The signed-in user (HttpContext.User) goes to the API as it is, for row-level security (api/*.sql with :user.region).
@@ -18,7 +19,8 @@ namespace DevBI.Server.AspNetCore
     public static class DevBIEndpoints
     {
         /// <summary>
-        /// Map <c>{prefix}/api/schema</c> and <c>{prefix}/api/query</c> to the API. Every method goes to it, so a wrong
+        /// Map <c>{prefix}/api/schema</c>, <c>{prefix}/api/query</c> and the server-side table's <c>api/rows</c>,
+        /// <c>api/values</c> and <c>api/aggregate</c> to the API. Every method goes to it, so a wrong
         /// one gets the API's 405 in Japanese. The result takes the usual conventions (<c>.RequireAuthorization()</c>).
         /// <paramref name="user"/>: the signed-in user for row-level security; without it, <see cref="UserOf"/>
         /// (<c>HttpContext.User</c>'s name and roles).
@@ -29,6 +31,9 @@ namespace DevBI.Server.AspNetCore
             var group = endpoints.MapGroup(prefix.TrimEnd('/'));
             group.Map("api/schema", context => HandleAsync(context, api, "schema", user));
             group.Map("api/query", context => HandleAsync(context, api, "query", user));
+            group.Map("api/rows", context => HandleAsync(context, api, "rows", user));
+            group.Map("api/values", context => HandleAsync(context, api, "values", user));
+            group.Map("api/aggregate", context => HandleAsync(context, api, "aggregate", user));
             return group;
         }
 
@@ -61,12 +66,13 @@ namespace DevBI.Server.AspNetCore
                         AcceptEncoding = request.Headers.AcceptEncoding.ToString(),
                         Body = request.Body,
                         User = (user ?? UserOf)(context),
+                        Client = context.Connection.RemoteIpAddress?.ToString(),
                     },
                     context.RequestAborted);
             }
             catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
             {
-                // The browser went away (another filter was picked): nobody to answer.
+                // The browser went away (another filter was picked, the table scrolled on): nobody to answer.
                 return;
             }
             var response = context.Response;
