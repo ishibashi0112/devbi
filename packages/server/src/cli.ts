@@ -7,9 +7,11 @@ import { closeSync, createWriteStream, openSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { listActions, writeVariable } from "./actions.js";
+import { dialectOf } from "./connect.js";
 import { connectionOf } from "./datasets.js";
 import { loadEnv } from "./env.js";
 import { serve } from "./serve.js";
+import { writeDialectProblem } from "./write.js";
 
 const usage = (message?: string): never => {
   if (message) console.error(message);
@@ -91,6 +93,7 @@ if (values!["action-log"] !== undefined && values!["no-actions"]) usage("--actio
 const allowedOrigins = values!["allowed-origin"]?.split(",").map((o) => o.trim()).filter(Boolean);
 if (allowedOrigins && !allowedOrigins.length) usage("--allowed-origin のあとにオリジンを書いてください（https://portal.example.local）");
 let actionLog: ((entry: unknown) => void) | undefined;
+let closeActionLog = async () => {};
 if (values!["action-log"] !== undefined) {
   const file = path.resolve(values!["action-log"]);
   try {
@@ -102,6 +105,8 @@ if (values!["action-log"] !== undefined) {
   const out = createWriteStream(file, { flags: "a" });
   out.on("error", (e) => console.error(`${new Date().toISOString()} --action-log の ${file} に書けません: ${e.message}`));
   actionLog = (entry) => out.write(`${JSON.stringify(entry)}\n`);
+  // the last lines reach the file before the process ends
+  closeActionLog = () => new Promise<void>((resolve) => out.end(resolve));
 }
 const env = loadEnv(dir);
 try {
@@ -139,13 +144,20 @@ try {
     const variables = new Set<string>();
     for (const name of actions) variables.add(writeVariable(connectionOf(await readFile(path.join(dir, "actions", `${name}.sql`), "utf8").catch(() => ""))));
     const missing = [...variables].filter((v) => !env[v]?.trim());
+    const notYet = [...variables].flatMap((v) => {
+      const problem = env[v]?.trim() ? writeDialectProblem(dialectOf(env[v]!.trim())) : undefined;
+      return problem ? [`${v}: ${problem}`] : [];
+    });
     console.log(
-      `書き戻し: actions/ の ${actions.length} 個の操作（書き込み用の接続先 ${[...variables].join("・")}${missing.length ? `。${missing.join("・")} がないので、その接続先の操作は使えません` : ""}）。記録は${values!["action-log"] !== undefined ? ` ${path.resolve(values!["action-log"])}` : "このログ"}`,
+      `書き戻し: actions/ の ${actions.length} 個の操作（書き込み用の接続先 ${[...variables].join("・")}${missing.length ? `。${missing.join("・")} がないので、その接続先の操作は使えません` : ""}${notYet.length ? `。${notYet.join("。")}` : ""}）。記録は${values!["action-log"] !== undefined ? ` ${path.resolve(values!["action-log"])}` : "このログ"}`,
     );
     if (!userHeader) console.log("書き戻しには、ログインした人が要ります（--user-header）。今はだれも書き込めません（401）");
   }
   const stop = () => {
-    void running.close().then(() => process.exit(0));
+    void running
+      .close()
+      .then(closeActionLog)
+      .then(() => process.exit(0));
   };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);

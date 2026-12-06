@@ -167,7 +167,11 @@ function limitText(def: DatasetParameter & { type: ParamType }, key: "max" | "mi
 /** Whether `a` comes before `b` (`-1`), with it (`0`) or after it (`1`), as the type orders them. */
 function compareAs(type: ParamType, a: string | number, b: string | number): number {
   if (type === "text" || type === "integer" || type === "number") return Math.sign(Number(a) - Number(b));
-  return a < b ? -1 : a > b ? 1 : 0;
+  // datetimeText's form, with all six places of the fraction (…:00 and …:00.000 are the same time)
+  const full = (t: string | number) => (type === "datetime" ? String(t).padEnd(20, ".").padEnd(26, "0") : String(t));
+  const x = full(a);
+  const y = full(b);
+  return x < y ? -1 : x > y ? 1 : 0;
 }
 
 /** One `-- param:` line's text after `param:` (`action`: an action's, which may say `max` and `min`). Throws ParamLineError. */

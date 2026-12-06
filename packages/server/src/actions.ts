@@ -251,9 +251,22 @@ export function parseAction(name: string, text: string, dialect?: Dialect, rel =
 export type ActionValue = string | number | boolean | null | (string | number | boolean)[];
 
 /**
+ * A value sent for one parameter is not one it takes (400). Its message may quote the value: `param` names the parameter
+ * for a record that keeps no values (`-- log: no-values`).
+ */
+export class ActionValueError extends DatasetError {
+  constructor(
+    message: string,
+    readonly param: string,
+  ) {
+    super(message, 400);
+  }
+}
+
+/**
  * The values sent for an action, checked (docs/design/write-back.md 5.3): only its parameters, each once (names
  * without regard to case), none of the user's (`user.…`), every one that is not `optional` (an `optional` one left
- * out is null, and so is empty text in one), of its type, within its `max` and `min`, and not empty text unless
+ * out is null, and so is empty text in one, whatever its type), of its type, within its `max` and `min`, and not empty text unless
  * `optional`. `values`: the values to bind (with those nulls); `checked`: each value as `checkValue` gives it.
  * Throws DatasetError (400).
  */
@@ -276,7 +289,12 @@ export function actionValues(action: Action, sent: Record<string, unknown>, rel 
     const lower = def.name.toLowerCase();
     let v = given.get(lower);
     if (v === undefined) {
-      if (!def.optional) throw bad(`${rel}: パラメーター ${def.name} の値がありません`);
+      if (!def.optional) throw new ActionValueError(`${rel}: パラメーター ${def.name} の値がありません`, def.name);
+      v = null;
+    }
+    // a form's empty field for a number, a date or a yes/no: nothing entered, as for text
+    if (def.type !== "text" && !def.multiple && typeof v === "string" && v.trim() === "") {
+      if (!def.optional) throw new ActionValueError(`${rel}: パラメーター ${def.name} に値を入れてください（空にできるのは -- param: に optional を付けたパラメーターだけです）`, def.name);
       v = null;
     }
     let value: ActionValue;
@@ -284,7 +302,7 @@ export function actionValues(action: Action, sent: Record<string, unknown>, rel 
       value = checkValue(rel, def, v);
       checkActionValue(rel, def, value);
     } catch (e) {
-      throw bad((e as Error).message);
+      throw new ActionValueError((e as Error).message, def.name);
     }
     // nothing entered (empty text, or only spaces) in an optional one: NULL, as for a value left out
     if (def.optional && typeof value === "string" && value.trim() === "") value = v = null;

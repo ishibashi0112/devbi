@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { actionValues, createApiHandler, crossSiteProblem, parseAction, writeStatement } from "../src/index.js";
+import { actionValues, connectWrite, createApiHandler, crossSiteProblem, parseAction, writeStatement, WriteBusy } from "../src/index.js";
 import { insertsOneRow } from "../src/sqltext.js";
 import { writeBackTests, type WriteDatabase } from "./write-cases.js";
 
@@ -64,6 +64,26 @@ describe("writeStatement: what an action may hold", () => {
     expect(ok("UPDATE t SET a = E'x\\'; DROP TABLE t; --' WHERE id = 1", "postgres").problem?.code).toBeDefined();
   });
 
+  it("reads quotes and comments as PostgreSQL does: nested comments, $tag$ after an operator, a number or a full-width space", () => {
+    // PostgreSQL's comments nest: the ' is inside the comment, and the ; and DROP after it are not
+    expect(ok("CALL p() /* /* */ ' */ ; DROP TABLE v; -- '", "postgres").problem).toEqual({ code: "several" });
+    expect(ok("UPDATE t SET a = 9 /* old /* note */ WHERE id = 0 */", "postgres").problem).toEqual({ code: "no-where", word: "UPDATE" });
+    expect(ok("UPDATE t SET a = 9 /* old /* note */ */ WHERE id = 0", "postgres")).toEqual({ kind: "update" });
+    // # and @ are operators: $q$ after them starts a quote
+    expect(ok("CALL p(1#$q$ 5 $q$); DROP TABLE v; --$q$)", "postgres").problem).toEqual({ code: "several" });
+    // after a number, and after a name that holds a full-width space (PostgreSQL reads it as a letter)
+    expect(ok("UPDATE t SET a = 1$q$ 'x $q$ ; DROP TABLE t; -- ' WHERE id = 1", "postgres").problem).toEqual({ code: "several" });
+    expect(ok("UPDATE t SET a = 1 WHERE b = x\u3000$q$; DROP TABLE t; --$q$", "postgres").problem).toEqual({ code: "several" });
+    // still a name: a$q$ is one name, and $q$ inside a name is not a quote
+    expect(ok("UPDATE t SET a$q$ = 1 WHERE id = 1", "postgres")).toEqual({ kind: "update" });
+  });
+
+  it("a lock on the rows a subquery reads is not a second statement; EXECUTE AS is refused", () => {
+    expect(ok("UPDATE t SET a = 1 WHERE id IN (SELECT id FROM t WHERE a = 0 LIMIT 5 FOR UPDATE SKIP LOCKED)", "postgres")).toEqual({ kind: "update" });
+    expect(ok("DELETE FROM t WHERE id IN (SELECT id FROM t FOR NO KEY UPDATE)", "postgres")).toEqual({ kind: "delete" });
+    expect(ok("EXECUTE AS USER = 'dbo'", "mssql").problem).toEqual({ code: "refused", word: "EXECUTE AS" });
+  });
+
   it("refuses SELECT … INTO and RETURNING … INTO; UPDATE and DELETE need a WHERE of their own", () => {
     expect(ok("INSERT INTO t SELECT * INTO u FROM v").problem).toEqual({ code: "into", word: "INTO" });
     expect(ok("INSERT INTO t (a) VALUES (1) RETURNING id INTO :x", "oracle").problem?.code).toBe("into");
@@ -79,6 +99,7 @@ describe("insertsOneRow: when an INSERT's -- expect: is 1 without saying", () =>
     expect(insertsOneRow("INSERT INTO t (a, b) VALUES (:a, (SELECT MAX(x) FROM u))")).toBe(true);
     expect(insertsOneRow("INSERT INTO t DEFAULT VALUES")).toBe(true);
     expect(insertsOneRow("INSERT INTO t SET a = 1, b = 2", "mysql")).toBe(true);
+    expect(insertsOneRow("INSERT INTO t (a, b) VALUES (1, 2) RETURNING a, b", "postgres")).toBe(true);
   });
   it("not several rows, a SELECT, ON CONFLICT, ON DUPLICATE KEY, OR IGNORE, IGNORE", () => {
     expect(insertsOneRow("INSERT INTO t (a) VALUES (1), (2)")).toBe(false);
@@ -202,6 +223,22 @@ describe("actionValues", () => {
     expect(() => actionValues(b, { n: 1, N: 2 })).toThrow(/N が 2 回あります/);
     expect(() => actionValues(b, { n: 1, "user.id": "x" })).toThrow(/user\.id は渡せません/);
   });
+
+  it("an empty field of a number, a date or a yes/no: null when optional, asked for otherwise", () => {
+    const b = parseAction("x", "-- param: n integer\n-- param: on date optional\n-- param: ok boolean optional\n-- roles: *\nINSERT INTO t VALUES (:n, :on, :ok)");
+    expect(actionValues(b, { n: 1, on: "", ok: " " }).values).toEqual({ n: 1, on: null, ok: null });
+    expect(() => actionValues(b, { n: "" })).toThrow(/n に値を入れてください/);
+    // the parameter is named, apart from the message that quotes the value (a record without values)
+    expect(() => actionValues(b, { n: 1, on: "12/7" })).toThrow(expect.objectContaining({ param: "on", status: 400 }));
+  });
+
+  it("datetime max and min: the same time written with or without a fraction", () => {
+    const b = parseAction("x", "-- param: at datetime min=2026-01-01T09:00 max=2026-12-31T23:59\n-- roles: *\nINSERT INTO t VALUES (:at)");
+    expect(actionValues(b, { at: "2026-12-31T23:59:00.000" }).values.at).toBe("2026-12-31T23:59:00.000");
+    expect(actionValues(b, { at: "2026-01-01 09:00:00.000000" }).values.at).toBeDefined();
+    expect(() => actionValues(b, { at: "2026-12-31T23:59:00.001" })).toThrow(/2026-12-31 23:59:00 以前/);
+    expect(() => actionValues(b, { at: "2026-01-01T08:59:59.999" })).toThrow(/以降/);
+  });
 });
 
 describe("crossSiteProblem", () => {
@@ -259,6 +296,38 @@ function sqliteDatabase(): WriteDatabase {
 
 writeBackTests("write-back on SQLite", async () => sqliteDatabase());
 
+describe("SQLite: another connection's lock", () => {
+  it("is waited for between other requests (the server does not stop), then the write is kept; too long: WriteBusy (503)", async () => {
+    const file = path.join(mkdtempSync(path.join(tmpdir(), "devbi-lock-")), "work.sqlite");
+    const holder = new DatabaseSync(file);
+    holder.exec("CREATE TABLE t (a INTEGER); INSERT INTO t VALUES (1)");
+    const conn = await connectWrite(`sqlite:${file}`, undefined, { lockWaitMs: 1000 });
+    try {
+      holder.exec("BEGIN IMMEDIATE");
+      setTimeout(() => holder.exec("COMMIT"), 600);
+      const ticks: number[] = [Date.now()];
+      const timer = setInterval(() => ticks.push(Date.now()), 5);
+      const done = await conn.write("UPDATE t SET a = 2 WHERE 1 = 1", []);
+      clearInterval(timer);
+      expect(done).toEqual({ rows: 1, committed: true });
+      expect(ticks.length).toBeGreaterThan(20);
+      expect(Math.max(...ticks.slice(1).map((t, i) => t - ticks[i]!))).toBeLessThan(300);
+      // held past the wait: nothing written
+      holder.exec("BEGIN IMMEDIATE");
+      await expect(conn.write("UPDATE t SET a = 3 WHERE 1 = 1", [])).rejects.toBeInstanceOf(WriteBusy);
+      holder.exec("ROLLBACK");
+      expect(holder.prepare("SELECT a FROM t").get()).toEqual({ a: 2 });
+      // one at a time on the connection, in order
+      const both = await Promise.all([conn.write("UPDATE t SET a = a * 10 WHERE 1 = 1", []), conn.write("UPDATE t SET a = a + 1 WHERE 1 = 1", [])]);
+      expect(both.map((r) => r.committed)).toEqual([true, true]);
+      expect(holder.prepare("SELECT a FROM t").get()).toEqual({ a: 21 });
+    } finally {
+      await conn.close();
+      holder.close();
+    }
+  });
+});
+
 // A PostgreSQL to write test tables into, e.g. postgres://postgres@127.0.0.1:5432/postgres (CI's service container).
 const pgUrl = process.env.DEVBI_TEST_PG;
 describe.skipIf(!pgUrl)("PostgreSQL", () => {
@@ -295,6 +364,24 @@ describe.skipIf(!pgUrl)("PostgreSQL", () => {
         await client.end();
       },
     };
+  });
+
+  it("sends one statement only, whatever DevBI's checks read: PostgreSQL refuses a second one", async () => {
+    const { Client } = (await import("pg")).default;
+    const client = new Client({ connectionString: pgUrl });
+    await client.connect();
+    const conn = await connectWrite(pgUrl!);
+    try {
+      await client.query("DROP TABLE IF EXISTS wb_victim; CREATE TABLE wb_victim (a integer); INSERT INTO wb_victim VALUES (1)");
+      // no parameters: pg would send it the simple way, where PostgreSQL runs several statements
+      await expect(conn.write("UPDATE wb_victim SET a = 2 WHERE 1 = 1; DROP TABLE wb_victim", [])).rejects.toThrow(/multiple commands/);
+      expect((await client.query("SELECT a FROM wb_victim")).rows).toEqual([{ a: 1 }]);
+      expect(await conn.write("UPDATE wb_victim SET a = 3 WHERE 1 = 1", [])).toEqual({ rows: 1, committed: true });
+    } finally {
+      await client.query("DROP TABLE IF EXISTS wb_victim");
+      await client.end();
+      await conn.close();
+    }
   });
 });
 

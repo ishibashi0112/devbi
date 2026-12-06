@@ -4,8 +4,8 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { AccessLineError, accessLines, isBareUser, logSafe, mergeViewer, tableUserOf, viewerOf, type DevBIUser, type TableUser, type Viewer } from "./access.js";
-import { actionValues, listActions, parseAction, readActionText, writeVariable, type Action, type ActionValue } from "./actions.js";
-import { ActionRefused, connectWrite, type WriteConnection, type WriteResult } from "./write.js";
+import { ActionValueError, actionValues, listActions, parseAction, readActionText, writeVariable, type Action, type ActionValue } from "./actions.js";
+import { ActionRefused, WriteBusy, connectWrite, writeDialectProblem, type WriteConnection, type WriteResult } from "./write.js";
 import { toArrowStream } from "./arrow.js";
 import { connect, dialectOf, type Connection, type DescribedColumn } from "./connect.js";
 import {
@@ -23,7 +23,7 @@ import {
 } from "./datasets.js";
 import { folderSource, rowLevelModeOf, type RowLevelMode } from "./project.js";
 import { DuplicateColumns, errorText, QueryAborted, type QueryOptions, type ResultSet } from "./result.js";
-import { datetimeText, shown, type ParamType } from "./params.js";
+import { MAX_VALUES, datetimeText, shown, type ParamType } from "./params.js";
 import { BLANK_TEXT, Binder, MAX_BLOCK, MAX_LIST, ServerSideSql, wrappedStatement, type ColumnInfo } from "./server-side.js";
 import { tailOf, wrapParts, WrapError, type WrapParts } from "./wrap.js";
 import { createSnapshots, type Snapshots } from "./snapshot.js";
@@ -338,6 +338,7 @@ const busy503 = (e: unknown): never => {
   throw e instanceof TurnTimeout ? new HttpError(503, e.message) : e;
 };
 const BUSY_DB = "データベースが混んでいます。少し待ってから、もう一度読んでください";
+const BUSY_WRITE = "データベースが混んでいます。少し待ってから、もう一度してください";
 const BUSY_PERSON = "表の読み込みが重なっています。少し待ってから、もう一度読んでください";
 
 /** Whose turn a statement waits for: a person's (a server-side table), or a job's (no time limit to wait). */
@@ -394,10 +395,10 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
   // At most POOL_SIZE statements per connection at once: a request waits for a free one at most queueTimeoutMs (the
   // time limit of a query counts from when it has one).
   const turns = new WeakMap<Connection | WriteConnection, Turns>();
-  const turnOn = (conn: Connection | WriteConnection, signal: AbortSignal | undefined, waitMs = queueTimeoutMs) => {
+  const turnOn = (conn: Connection | WriteConnection, signal: AbortSignal | undefined, waitMs = queueTimeoutMs, busy = BUSY_DB) => {
     let t = turns.get(conn);
     if (!t) turns.set(conn, (t = new Turns(POOL_SIZE)));
-    return t.take(signal, waitMs, BUSY_DB).catch(busy503);
+    return t.take(signal, waitMs, busy).catch(busy503);
   };
   /**
    * `conn.query` in its turn: the person's first (a server-side table's statement), then the connection's. A snapshot
@@ -970,6 +971,15 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
     const v = await asker.resolved();
     return roles.some((r) => v.roles.has(r));
   };
+  /** An action file's `-- roles:` (undefined without the line: parseAction says what is wrong). The file is the server's: 500. */
+  const actionRoles = (text: string, rel: string): string[] | undefined => {
+    try {
+      return accessLines(text, rel).roles;
+    } catch (e) {
+      if (e instanceof AccessLineError) throw new DatasetError(e.message, 500);
+      throw e;
+    }
+  };
   /** The actions this user may run, for api/schema; undefined when write-back is closed. */
   const actionList = async (asker: Asker): Promise<unknown[] | undefined> => {
     if (!(await actionsOpen())) return undefined;
@@ -979,19 +989,17 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
       const rel = `actions/${name}.sql`;
       try {
         const text = await readActionText(options.dir, name);
-        let roles: string[] | undefined;
-        try {
-          roles = accessLines(text, rel).roles;
-        } catch (e) {
-          if (e instanceof AccessLineError) throw new DatasetError(e.message, 500);
-          throw e;
-        }
+        const roles = actionRoles(text, rel);
         // Only those the user may run: the others are not even named.
         if (roles && !(await mayAct(roles, asker))) continue;
         const variable = writeVariable(connectionOf(text));
         const url = writeUrlOf(variable, rel);
         if (!url) continue;
-        const a = parseAction(name, text, dialectOf(url));
+        const dialect = dialectOf(url);
+        // listed, with why it cannot run: the one who wrote it sees it in the editor
+        const notYet = writeDialectProblem(dialect);
+        if (notYet) throw new DatasetError(notYet, 400);
+        const a = parseAction(name, text, dialect);
         out.push({ name, description: a.description, parameters: a.parameters, connection: variable });
       } catch (e) {
         if (e instanceof HttpError && e.status >= 500) throw e;
@@ -1027,7 +1035,7 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
       if (list === undefined) lists.set(def.values, (list = await candidates(def.values, asker, mode, rel)));
       if (list === null) continue;
       for (const x of Array.isArray(v) ? v : [v]) {
-        if (!list.some((c) => sameValue(def.type, x, c))) throw new HttpError(400, `${rel}: パラメーター ${def.name} の ${shown(x)} は候補（api/${def.values}.sql）にありません`);
+        if (!list.some((c) => sameValue(def.type, x, c))) throw new ActionValueError(`${rel}: パラメーター ${def.name} の ${shown(x)} は候補（api/${def.values}.sql）にありません`, def.name);
       }
     }
   };
@@ -1048,23 +1056,26 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
     const rel = `actions/${name}.sql`;
     if (!asker.viewer) throw notSignedIn(asker);
     const text = await readActionText(options.dir, name);
+    // The roles first: someone who may not run it learns nothing more of it (its connection, its mistakes).
+    const roles = actionRoles(text, rel);
+    if (roles && !(await mayAct(roles, asker))) throw new HttpError(403, `${rel} をする役割がありません（利用者 ${asker.viewer.id}）`);
     const variable = writeVariable(connectionOf(text));
     const url = writeUrlOf(variable, rel);
     if (!url) throw new HttpError(404, `${rel} は使えません。書き込み用の接続先がありません（環境変数 ${variable}）`);
+    const notYet = writeDialectProblem(dialectOf(url));
+    if (notYet) throw new HttpError(500, `${rel}: ${notYet}（環境変数 ${variable}）`);
     const conn = await writeConnectionFor(variable, url);
     const action = parseAction(name, text, conn.dialect);
     seen(action);
-    const everyone = action.roles.includes("*");
-    // access/user.sql only when a check needs more than the id
-    const needsMore = !everyone || (action.user ?? []).some((a) => a !== "id");
+    // access/user.sql only when a check needs more than the id (the roles were checked above)
+    const needsMore = !action.roles.includes("*") || (action.user ?? []).some((a) => a !== "id");
     const viewer = needsMore ? await asker.resolved() : asker.viewer;
-    if (!everyone && !action.roles.some((r) => viewer.roles.has(r))) throw new HttpError(403, `${rel} をする役割がありません（利用者 ${viewer.id}）`);
     const { values, checked } = actionValues(action, sent, rel);
     await checkCandidates(action, checked, asker, mode, rel);
     const bound = bindParameters(action, conn.dialect, values, { user: viewer, rel });
     const expect = action.expect;
     // Not stopped when the browser goes away: a write that runs to its end is kept (or rolled back) as a whole.
-    const done = await turnOn(conn, undefined);
+    const done = await turnOn(conn, undefined, queueTimeoutMs, BUSY_WRITE);
     let result: WriteResult;
     try {
       result = await conn.write(bound.sql, bound.params, {
@@ -1076,6 +1087,7 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
         if (e.detail && e.detail !== e.message) log(`${rel}: ${e.detail}`);
         throw new HttpError(422, e.message);
       }
+      if (e instanceof WriteBusy) throw new HttpError(503, e.message);
       const detail = errorText(e);
       log(`${rel}: ${detail}`);
       throw new HttpError(500, options.exposeErrors ? `${rel}: ${detail}` : `${rel} を実行できませんでした（くわしくはサーバーのログにあります）`);
@@ -1106,14 +1118,14 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
       return done;
     } catch (e) {
       status = e instanceof QueryAborted ? 499 : e instanceof HttpError || e instanceof DatasetError ? e.status : 500;
-      error = (e as Error).message;
+      error = recordedError(e, status, action);
       if (e instanceof ActionConflict) rows = e.rows;
       throw e;
     } finally {
       record({
         at: localTime(new Date(started)),
         ...(asker.viewer ? { user: asker.viewer.id } : {}),
-        ...(name !== undefined ? { action: name } : {}),
+        ...(name !== undefined ? { action: cutText(name) } : {}),
         ...(sent ? loggedValues(sent, action) : {}),
         ...(rows !== undefined ? { rows } : {}),
         status,
@@ -1372,19 +1384,39 @@ function sameTime(a: string, b: string): boolean {
   return x !== undefined && x === norm(b);
 }
 
+/** Text as the record keeps it: 200 characters at most. */
+const cutText = (t: string) => (t.length > 200 ? `${t.slice(0, 200)}…` : t);
+/** Most parameters one record keeps: a request may send many more than an action has. */
+const MAX_LOGGED = 100;
+
 /** A value as the record keeps it: text cut at 200 characters, lists item by item, anything else as its JSON, cut. */
 function loggedValue(v: unknown): unknown {
-  const cut = (t: string) => (t.length > 200 ? `${t.slice(0, 200)}…` : t);
   if (v === null || typeof v === "number" || typeof v === "boolean") return v;
-  if (typeof v === "string") return cut(v);
-  if (Array.isArray(v)) return v.map(loggedValue);
-  return cut(JSON.stringify(v) ?? String(v));
+  if (typeof v === "string") return cutText(v);
+  // every value a parameter takes (MAX_VALUES), not more
+  if (Array.isArray(v)) return v.slice(0, MAX_VALUES).map(loggedValue);
+  return cutText(JSON.stringify(v) ?? String(v));
+}
+
+/**
+ * An action's error as the record keeps it. With `-- log: no-values`, none that may hold a value: a value that was
+ * refused (its message quotes it) names only its parameter, and the database's own words (a 422's, a 500's) are left out.
+ */
+function recordedError(e: unknown, status: number, action: Action | undefined): string {
+  const message = (e as Error).message;
+  if (!action || action.logValues) return message;
+  const rel = `actions/${action.name}.sql`;
+  if (e instanceof ActionValueError) return `${rel}: パラメーター ${e.param} の値が合いません（-- log: no-values なので、値は記録しません）`;
+  if (status === 422) return `${rel}: データベースが値を断りました（-- log: no-values なので、データベースの文は記録しません）`;
+  if (status === 500) return `${rel} を実行できませんでした（-- log: no-values なので、くわしくはサーバーのログだけにあります）`;
+  return message;
 }
 
 /** The values as sent, or only their names (`-- log: no-values`, or an action that could not be read). */
 function loggedValues(sent: Record<string, unknown>, action: Action | undefined): Pick<ActionLogEntry, "params" | "names"> {
-  if (action?.logValues) return { params: Object.fromEntries(Object.entries(sent).map(([k, v]) => [k, loggedValue(v)])) };
-  return { names: Object.keys(sent) };
+  const entries = Object.entries(sent).slice(0, MAX_LOGGED);
+  if (action?.logValues) return { params: Object.fromEntries(entries.map(([k, v]) => [cutText(k), loggedValue(v)])) };
+  return { names: entries.map(([k]) => cutText(k)) };
 }
 
 /** `2026-12-05T10:15:03+09:00`: the time in the server's time zone, with its offset. */

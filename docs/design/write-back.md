@@ -241,7 +241,7 @@ EXEC dbo.reserve_stock @order_no = :order_no, @user = :user.id
 ログインが Cookie や Windows 認証のとき、ほかのサイトのページが、見ている人のブラウザから DevBI に書かせようとすることがあります。次の 3 つで止めます。
 
 1. `Content-Type: application/json` だけを受け付ける（今の `api/query` と同じ。ほかのサイトのフォームからは送れず、スクリプトから送るとブラウザが先に確かめる）。
-2. `Origin`（なければ `Sec-Fetch-Site`）が同じオリジンでなければ `403`。埋め込みでほかのオリジンから呼ぶときは、`allowedOrigins` に書いたものだけを通す。
+2. ブラウザの `Sec-Fetch-Site`（なければ `Origin` と宛先の `Host`）が同じオリジンでなければ `403`。埋め込みでほかのオリジンから呼ぶときは、`allowedOrigins` に書いたものだけを通す。（作ったときに順を入れ替えました。`Sec-Fetch-Site` はブラウザが決めて、ページからは変えられず、プロキシの後ろで `Host` が変わっても正しいため）
 3. ホストの CSRF のトークンは、今の `mount` の `fetch` でヘッダーに足せる（ASP.NET の偽造防止トークンなど）。C# の見本は、トークンを確かめる形にする。
 
 ### 6.5 記録
@@ -253,7 +253,7 @@ EXEC dbo.reserve_stock @order_no = :order_no, @user = :user.id
 ```
 
 - 書く先: `devbi-serve --action-log <ファイル>`、Node の `actionLog(entry)`、C# の `DevBIOptions.ActionLog`（`ILogger` に渡す見本つき）。既定は、サーバーのログ（`log`）に 1 行。
-- 断ったもの（`400`・`403`・`409`・`422`）も書きます。値は 1 つにつき 200 文字まで、`-- log: no-values` なら名前だけ。
+- 断ったもの（`400`・`403`・`409`・`422`）も書きます。値は 1 つにつき 200 文字まで、`-- log: no-values` なら名前だけ（エラーの文にも値を書かない）。
 - 記録はブラウザには返しません。管理画面（devbi-catalog）の閲覧数と同じく、数えて出すのはあとで考えます。
 - データベースの中にも残したいときは、SQL に `updated_by = :user.id` を書く（5.6 の例）か、データベースのトリガーで履歴の表に書きます。
 
@@ -416,6 +416,7 @@ await run({ id: r.id, version: r.version, result: "受注見込み" }); // → {
    - ブラウザが途中でやめても、書き込みは止めない（最後まで行って、確定か取り消し）。
    - `CALL`・`EXEC` の答えは `{}`（`rows` なし）。Node の既定の記録は、サーバーのログに `書き戻し {…}` の 1 行。`createApiHandler` に `action(name, params, { user })` を足した（`run` と同じく、エラーに `status`）。
    - `devbi-serve --user-header` は、今までどおり読み取りを行レベルのモードにする（書き戻しのためだけにモードを外す形は作らなかった。要るとわかってから）。
+   - 別の目でのレビューのあとに足したもの: PostgreSQL には、パラメーターのない文も拡張問い合わせで送る（`pg` 8.12 以降。PostgreSQL が 2 つ目の文を断るので、DevBI の読み違いがあっても 2 つ目は動かない）。PostgreSQL の `/* */` は入れ子で読み、`#`・`@`・数のあとの `$tag$` は引用符として読む（SQL Server の入れ子のコメントは、C# と一緒に 3 で）。SQLite のロック待ちは、サーバーを止めないように、少しずつ待ち直して 5 秒まで（だめなら `503`）、同じサーバーの書き込みは 1 つずつ。役割は、ファイルを読んですぐ確かめる（役割のない人に、接続先や書き間違いを見せない）。`-- log: no-values` では、記録の `error` にも値を書かない。数・日付・真偽の `optional` も、空の文字は NULL。`datetime` の範囲は、`…:00` と `…:00.000` を同じ時刻として比べる。文字の数は JavaScript の数え方のまま（SQL Server の `nvarchar` と同じで、列の長さを超えない）。
 3. **SQL Server・Oracle・MySQL** の書き込み（9 章）。CI のデータベースで、同じ操作が同じ結果になることを確かめる。
 4. **画面**: 表の行のボタン、入力のタイル、実行のあとの読み直し、`useDevbiAction`、`onAction`、開発サーバー（書き込み先の表示、`devUsers`）、`examples/sales` の見本と e2e。
 5. **表の中で直す**（spreadsheet-grid の編集、行ごとの実行、貼り付け）。

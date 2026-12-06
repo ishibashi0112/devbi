@@ -71,8 +71,11 @@ function writeProject(dir: string, db: WriteDatabase): void {
       "-- expect: 0-1",
       "UPDATE wb_visits SET status = :user.section WHERE id = :id",
     ].join("\n"),
+    // meant for one row, but the WHERE finds every row not yet entered
+    visit_mark: ["-- param: status text", "-- roles: 管理", "-- expect: 1", "UPDATE wb_visits SET status = :status, version = version + 1 WHERE status = '未入力'"].join("\n"),
     broken: "-- roles: *\nUPDATE wb_visits SET status = 'x'",
     elsewhere: "-- connection: other\n-- roles: *\n-- expect: any\nDELETE FROM wb_visits WHERE 1 = 1",
+    elsewhere_admin: "-- connection: other\n-- roles: 管理\n-- expect: any\nDELETE FROM wb_visits WHERE 1 = 1",
   };
   if (db.procedure) actions.visit_close = `-- param: id integer\n-- roles: 営業\n${db.procedure.call}`;
   for (const [name, text] of Object.entries(api)) writeFileSync(path.join(dir, "api", `${name}.sql`), text);
@@ -145,9 +148,21 @@ export function writeBackTests(label: string, connect: () => Promise<WriteDataba
         [409, 0],
         [409, 0],
       ]);
-      // too many rows: rolled back too (visit_section allows 0-1; DELETE … any)
+      // DELETE … -- expect: any: as many rows as there are
       await db.exec("INSERT INTO wb_visits (id, owner, status, version) VALUES (3, 'sato', '未入力', 0)");
       expect(await ask({ name: "visit_delete", params: { ids: [2, 3] } }, "admin")).toEqual({ status: 200, body: { rows: 2 } });
+    });
+
+    it("rolls back rows the statement did change when they are more than -- expect: says", async () => {
+      await db.exec("INSERT INTO wb_visits (id, owner, status, version) VALUES (3, 'sato', '未入力', 0)");
+      const before = await visits();
+      const many = await ask({ name: "visit_mark", params: { status: "確認" } }, "admin");
+      expect(many).toEqual({ status: 409, body: { error: expect.stringContaining("変わる行が 3 行で、actions/visit_mark.sql の -- expect: 1 に合わないので取り消しました"), rows: 3 } });
+      expect(await visits()).toEqual(before);
+      // and the connection is not left in a transaction: the next write is kept
+      await db.exec("UPDATE wb_visits SET status = '済' WHERE id IN (2, 3)");
+      expect(await ask({ name: "visit_mark", params: { status: "確認" } }, "admin")).toEqual({ status: 200, body: { rows: 1 } });
+      expect((await visits()).map((r) => r[4])).toEqual(["確認", "済", "済"]);
     });
 
     it("INSERT: one row expected without -- expect:, optional values left out are NULL, dates checked against min and max", async () => {
@@ -240,14 +255,21 @@ export function writeBackTests(label: string, connect: () => Promise<WriteDataba
       expect(broken).toEqual({ status: 500, body: { error: "actions/broken.sql: UPDATE には WHERE が要ります（全部の行を変えるときも、WHERE 1 = 1 とわざと書きます）" } });
       // DEVBI_WRITE_DB_OTHER is not there: never DEVBI_DB_OTHER or DEVBI_DB instead
       expect(await ask({ name: "elsewhere" }, "sato")).toEqual({ status: 404, body: { error: "actions/elsewhere.sql は使えません。書き込み用の接続先がありません（環境変数 DEVBI_WRITE_DB_OTHER）" } });
+      // the roles come first: someone who may not run it learns nothing of its connection
+      expect(await ask({ name: "elsewhere_admin" }, "sato")).toEqual({ status: 403, body: { error: "actions/elsewhere_admin.sql をする役割がありません（利用者 sato）" } });
       expect(lines.filter((l) => l.includes("DEVBI_WRITE_DB_OTHER"))).toHaveLength(1);
       expect((await visits()).length).toBe(2);
     });
 
-    it("-- log: no-values records the names only", async () => {
+    it("-- log: no-values records the names only, and no error that quotes a value", async () => {
       expect(await ask({ name: "visit_delete", params: { ids: [1] } }, "admin")).toEqual({ status: 200, body: { rows: 1 } });
       expect(records[0]).toMatchObject({ user: "admin", action: "visit_delete", names: ["ids"], rows: 1, status: 200 });
       expect(records[0]).not.toHaveProperty("params");
+      // the person who sent it sees the value; the record does not keep it
+      const wrong = await ask({ name: "visit_delete", params: { ids: ["secret-4321"] } }, "admin");
+      expect(wrong.body.error).toMatch(/"secret-4321" が来ました/);
+      expect(records[1]).toEqual(expect.objectContaining({ status: 400, names: ["ids"], error: "actions/visit_delete.sql: パラメーター ids の値が合いません（-- log: no-values なので、値は記録しません）" }));
+      expect(JSON.stringify(records)).not.toMatch(/secret-4321/);
     });
 
     it("api/schema lists the actions each user may run, with their parameters; none for nobody", async () => {
@@ -269,7 +291,7 @@ export function writeBackTests(label: string, connect: () => Promise<WriteDataba
         ],
         connection: "DEVBI_WRITE_DB",
       });
-      expect((await schema("admin")).actions!.map((a) => a.name)).toEqual(["broken", "visit_delete", "visit_new"]);
+      expect((await schema("admin")).actions!.map((a) => a.name)).toEqual(["broken", "visit_delete", "visit_mark", "visit_new"]);
       expect((await schema()).actions).toEqual([]);
     });
 
