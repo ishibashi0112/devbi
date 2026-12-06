@@ -35,6 +35,20 @@ export const MAX_CHOICES = 10_000;
 /** The most values the API takes for one parameter (as @devbi/server's MAX_VALUES). */
 export const MAX_VALUES = 1000;
 
+/** A choices dataset's rows as choices: the first column the value (as the parameter's type), the second the label. */
+export function choicesFrom(result: DatasetResult, p: { type?: DashboardParam["type"] }): { items: Choice[]; truncated: boolean } {
+  const [first, second] = result.fields;
+  const items: Choice[] = [];
+  for (const row of result.rows.slice(0, MAX_CHOICES)) {
+    const raw = first ? row[first.name] : undefined;
+    const value = choiceValue(raw, p);
+    if (value === undefined) continue;
+    const label = second ? formatValue(row[second.name], second) : typeof raw === "string" ? raw : formatValue(raw, first);
+    items.push({ value, label });
+  }
+  return { items, truncated: result.rows.length > MAX_CHOICES };
+}
+
 const lower = (s: string) => s.toLowerCase();
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const key = (v: unknown) => String(v);
@@ -382,17 +396,9 @@ export class DashboardParams {
       this.read(p.values, req.params).then(
         (result) => {
           if (this.choicesKey.get(p.name) !== k) return;
-          const [first, second] = result.fields;
-          const items: Choice[] = [];
-          for (const row of result.rows.slice(0, MAX_CHOICES)) {
-            const raw = first ? row[first.name] : undefined;
-            const value = choiceValue(raw, p);
-            if (value === undefined) continue;
-            const label = second ? formatValue(row[second.name], second) : typeof raw === "string" ? raw : formatValue(raw, first);
-            items.push({ value, label });
-          }
-          this.setChoices(p.name, { loading: false, items, truncated: result.rows.length > MAX_CHOICES, error: null });
-          this.fit(p, items, result.rows.length > MAX_CHOICES);
+          const { items, truncated } = choicesFrom(result, p);
+          this.setChoices(p.name, { loading: false, items, truncated, error: null });
+          this.fit(p, items, truncated);
         },
         (e: unknown) => {
           if (this.choicesKey.get(p.name) !== k) return;

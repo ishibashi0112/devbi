@@ -309,7 +309,8 @@ function TilePanel({ metrics, datasets, api, name, spec, tile, live, onSelect, o
                 onTile((t) => changeType(spec, t, e.target.value as BuiltinTileType, metrics, Object.keys(datasets).sort()));
               }}
             >
-              {TILE_TYPE_NAMES.map((t) => (
+              {/* (an input tile stays one: its action is written in dash.json for now) */}
+              {TILE_TYPE_NAMES.filter((t) => (t === "form") === (type === "form")).map((t) => (
                 <option key={t} value={t}>
                   {TILE_TYPES[t].label}
                 </option>
@@ -348,7 +349,7 @@ function TilePanel({ metrics, datasets, api, name, spec, tile, live, onSelect, o
       {builtin && shownOptions(builtin, tile).length > 0 && (
         <OptionsEditor metrics={metrics} spec={spec} tile={tile} type={builtin} onTile={onTile} clearSelection={clearSelection} registerFlush={registerFlush} />
       )}
-      {builtin && <Promote folder={`dashboards/${name}/`} dirty={dirty} onPromote={() => onPromote(tile.id)} />}
+      {builtin && builtin !== "form" && <Promote folder={`dashboards/${name}/`} dirty={dirty} onPromote={() => onPromote(tile.id)} />}
       <button type="button" className="devbi-button devbi-ed-danger" onClick={() => onRemove(tile.id)}>
         このタイルを消す
       </button>

@@ -98,8 +98,20 @@ export function dashboardSchemas(names?: SchemaNames) {
         .record(z.string().min(1), binding)
         .optional()
         .describe('データセットのパラメーターに入れるもの。{ "param": "ダッシュボードのパラメーター" } か値。書かなければ同じ名前のダッシュボードのパラメーター'),
+      action: z
+        .string()
+        .min(1)
+        .optional()
+        .describe("入力のタイル（type: \"form\"）が実行する操作（サーバーの actions/<名前>.sql）の名前。query にはこれだけを書く"),
     })
     .superRefine((q, ctx) => {
+      if (q.action !== undefined) {
+        for (const k of Object.keys(q) as (keyof typeof q)[]) {
+          if (k !== "action" && q[k] !== undefined)
+            ctx.addIssue({ code: "custom", message: `action のクエリには ${k} を書けません（入力のタイルの query は action だけ）`, path: [k] });
+        }
+        return;
+      }
       if (q.dataset !== undefined) {
         for (const k of ["metrics", "measures", "dimensions", "time", "filters", "sort", "limit", "period", "malloy", "sql"] as const) {
           if (q[k] !== undefined)
@@ -147,6 +159,14 @@ export function dashboardSchemas(names?: SchemaNames) {
     })
     .refine((t) => t.type !== "schedule" || t.query?.dataset !== undefined, {
       message: "予定表（schedule）は、データセットの行を並べます。query に dataset を書いてください（{ \"dataset\": \"schedules\" }）",
+      path: ["query"],
+    })
+    .refine((t) => t.query?.action === undefined || t.type === "form", {
+      message: "操作（query.action）を書けるのは入力のタイル（type: \"form\"）です。表の行のボタンは options.actions に書きます",
+      path: ["query", "action"],
+    })
+    .refine((t) => t.type !== "form" || t.query?.action !== undefined, {
+      message: "入力のタイル（form）は、query に実行する操作を書きます（{ \"action\": \"schedule_add\" }。actions/<名前>.sql の名前）",
       path: ["query"],
     });
   const dashboard = z
@@ -281,6 +301,11 @@ export function parseDashboardJson(jsonText: string, name: string, source = `${n
 
 /** Validate a tile query given in code (the `query` export of a JSX tile). */
 export function checkQuery(data: unknown, source: string) {
+  if (typeof data === "object" && data !== null && "action" in data) {
+    throw new DashboardError(source, [
+      { path: "action", message: "action は入力のタイル（dash.json の type: \"form\"）の query に書きます。自作タイルからは useDevbiAction で実行します" },
+    ]);
+  }
   const parsed = queryInput.safeParse(data, { error: z.locales.ja().localeError });
   if (!parsed.success) {
     throw new DashboardError(

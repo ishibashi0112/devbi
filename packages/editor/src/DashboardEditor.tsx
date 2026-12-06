@@ -358,7 +358,8 @@ export function DashboardEditor({ project: given, name, dev, theme, onSaved, onC
               }}
             >
               <option value="">＋ タイルを追加</option>
-              {TILE_TYPE_NAMES.map((t) => (
+              {/* (the input tile is written in dash.json for now: its action is not chosen here yet) */}
+              {TILE_TYPE_NAMES.filter((t) => t !== "form").map((t) => (
                 <option key={t} value={t}>
                   {TILE_TYPES[t].label}
                 </option>

@@ -225,6 +225,8 @@ describe("defaults", () => {
     expect(choiceValue(new Date(Date.UTC(2026, 3, 1, 9, 0, 30)), { type: "datetime" })).toBe("2026-04-01T09:00:30");
     expect(choiceValue("2026-04-01 09:00:00", { type: "datetime" })).toBe("2026-04-01T09:00");
     expect([choiceValue(12n), choiceValue(2n ** 60n)]).toEqual([12, "1152921504606846976"]);
+    // a text parameter takes text: a number's digits (the server refuses a number for it)
+    expect([choiceValue(12, { type: "text" }), choiceValue(12n, { type: "text" }), choiceValue(true, { type: "text" })]).toEqual(["12", "12", "true"]);
   });
 });
 

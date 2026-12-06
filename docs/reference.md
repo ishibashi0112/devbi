@@ -302,6 +302,7 @@ revenue_fytd: { of: revenue, running: fiscal_year }   # 年度の始まりで戻
 | `barlist` | 横棒のランキング | 最初の軸を最初の指標で | | 行でその値を選ぶ |
 | `table` | 表（[spreadsheet-grid](https://github.com/ishibashi0112/datasheet-grid)、読み取り専用） | すべての列（数値の列は見出しも右寄せ）。列の見出しの ⋮（キーボードではセルで Alt+↓、Mac は Option+↓）で並べ替えと列幅の調整。セルを選んで Ctrl+C（Mac は ⌘+C）で、表示どおりの文字でコピーし、Excel に貼れる | | 行のクリック（またはセルで Enter かスペース）で、その行の軸と時間の値を選ぶ。もう一度で解除。Shift・⌘・Ctrl を押したままのクリックは、コピーする範囲を広げるだけ |
 | `schedule` | 予定表（担当者 × 日の表。狭い画面では日ごとの一覧） | データセット（`query.dataset`）の 1 行が 1 つの予定（[下記](#予定表schedule)） | `lane`・`start`・`end`・`text`・`color`・`colors`・`details`・`period`・`view` | 予定のクリックで、その行の列を出す |
+| `form` | 入力欄とボタン（[書き戻し](#画面から書き込む表の行のボタンと入力のタイル)の操作を 1 つ実行する） | `query` は `{ "action": "<名前>" }` だけ（`actions/<名前>.sql`）。入力欄はその `-- param:` から | `submit`・`values`・`after` | なし |
 | `pivot` | クロス集計 | 1 つの項目を列に、残りの軸を行に、最初の指標をセルに。合計の行と列つき | `columns`: 列にする項目（既定は最後の軸か時間）。`totals: false` で合計を消す | 列見出し・行で選ぶ |
 | `explore` | 明細を自由に集計する表とグラフ（[Perspective](https://perspective.finos.org/)） | 指標ファイルの `model` の行をそのまま（集計しない）。`query` は `metrics`・`filters`・`limit`・`period` だけ（[下記](#探索explore)） | `layout`: 開いたときの並べ方 | なし（ほかのタイルの選択と期間で絞られる） |
 | `select` | 値の一覧から選ぶ | 最初の軸の値（指標があれば値も表示）。9 件以上で検索欄が出る | `multiple: false` で 1 つだけ選ぶ | チェックで選ぶ |
@@ -475,6 +476,7 @@ export default function TopCustomers({ rows, format, select, selection }: TilePr
 - `RowOf<typeof query>` で `rows` の列に型が付きます（指標は `number | null`、軸は値、`time` を書いたときの時間の列は `Date | null`）。`r.` と打つと列の名前が補完されます。
 - データセットを読むクエリ（`defineQuery({ dataset: "order_lines" })`）では、`RowOf<typeof query>` はデータベースが答えた列の型です（[データセットの行の型](#データセットの行の型)）。データセットの名前と `params` の名前も `api/` の SQL と照らし合わせます。
 - `import type { Query } from "devbi"` で `export const query: Query = {...}` と書いてもかまいません。その場合、名前は読み込み時にだけ検証されます。
+- データベースに書くときは、`@devbi/react` の `useDevbiAction("<名前>")` で `actions/<名前>.sql` を実行します（`const { run, running, error } = useDevbiAction("visit_result")`、`await run({ id: r.id, version: r.version, result: "受注見込み" })`。[画面から書き込む](#画面から書き込む表の行のボタンと入力のタイル)）。`query` に `action` は書けません。
 
 ### `TileProps`
 
@@ -1356,7 +1358,7 @@ SELECT u.region AS region, u.dept AS dept, u.roles AS roles
 
 画面から自社のデータベースに書き込むときは、サーバーに置いた `actions/<名前>.sql` に、書き込む文を 1 つ書きます（1 つのファイルが 1 つの操作）。ブラウザが送るのは、操作の名前とパラメーターの値だけです。読み取りの `api/*.sql` とは、フォルダ（`actions/`）、口（`POST …/api/action`）、データベースのユーザー（`DEVBI_WRITE_DB`）を分けます。`actions/` がなければ、今までと同じ読み取りだけのサーバーです。設計の考え方は [設計書](design/write-back.md) にあります。
 
-今は、Node のサーバー（`createApiHandler`、`devbi-serve`、開発サーバー）の API と、SQLite・PostgreSQL・SQL Server・Oracle・MySQL への書き込みまでです。画面の部品（表の行のボタン、入力のタイル）と C# は、このあと足します（[設計書の作る順番](design/write-back.md#13-作る順番pr-の分け方)）。
+今は、Node のサーバー（`createApiHandler`、`devbi-serve`、開発サーバー）の API と、SQLite・PostgreSQL・SQL Server・Oracle・MySQL への書き込み、画面の部品（[表の行のボタンと入力のタイル](#画面から書き込む表の行のボタンと入力のタイル)）までです。C# のサーバーは、このあと足します（[設計書の作る順番](design/write-back.md#13-作る順番pr-の分け方)。それまでは、入力のタイルに「このサーバーは入力に対応していません」と出ます）。
 
 ```sql
 -- 訪問の結果を入れる。担当の本人だけ。
@@ -1520,6 +1522,86 @@ POST …/api/action
 - `-- log: no-values` の操作では、`error` にも値を書きません。値が合わない `400` は「パラメーター ids の値が合いません」とだけ書き（送った人への答えには値が入ります）、`422` と `500` はデータベースの文を書きません。ただし、`500` のときのサーバーのログには、データベースのエラーの文がそのまま出ます（値が入ることがあります）。
 - 書く先は、`devbi-serve --action-log <ファイル>`（1 行ずつ足していく）、Node の `actionLog(entry)` です。どちらもなければ、サーバーのログに `書き戻し {…}` の 1 行で書きます。
 - 記録はブラウザには返しません。データベースの中にも残したいときは、SQL に `updated_by = :user.id` を書くか、データベースのトリガーで履歴の表に書きます。
+
+#### 画面から書き込む（表の行のボタンと入力のタイル）
+
+`actions/*.sql` は、ダッシュボードの 2 つの部品から実行します。書いたあとは、ダッシュボードのデータを（スナップショットではなく）データベースから読み直します。見本は `examples/sales` の「担当者の予定」（`dashboards/schedule.dash.json` と `actions/schedule_*.sql`）です。
+
+```json
+{
+  "id": "add", "x": 0, "y": 10, "w": 4, "h": 9, "type": "form", "title": "予定を足す",
+  "query": { "action": "schedule_add" },
+  "options": { "submit": "足す" }
+},
+{
+  "id": "entries", "x": 4, "y": 10, "w": 8, "h": 9, "type": "table", "title": "この期間の予定",
+  "query": { "dataset": "schedule_entries" },
+  "options": {
+    "columns": ["担当者", "種類", "行き先", "開始", "終了", "メモ"],
+    "actions": [
+      { "label": "直す", "action": "schedule_edit",
+        "params": { "id": "予定ID", "version": "版", "staff": "担当者ID", "kind": "種類", "title": "行き先", "starts_at": "開始", "ends_at": "終了", "note": "メモ" } },
+      { "label": "消す", "action": "schedule_delete", "params": { "id": "予定ID", "version": "版" },
+        "confirm": "この予定を消します。", "kind": "danger" },
+      { "label": "まとめて消す", "action": "schedule_delete_many", "params": { "ids": "予定ID" },
+        "confirm": "選んだ予定を消します。", "kind": "danger", "multiple": true }
+    ]
+  }
+}
+```
+
+**表の行のボタン**（データセットの表の `options.actions`）:
+
+| キー | 中身 |
+| --- | --- |
+| `label` | ボタンの文字（要る） |
+| `action` | 実行する `actions/<名前>.sql` の名前（要る） |
+| `params` | パラメーターの名前 → その値を取る列: `{ "id": "予定ID" }`。書かないパラメーターは、同じ名前の列（大文字と小文字は区別しない） |
+| `when` | ボタンを出す行: `{ "状態": ["未対応", "対応中"] }`（その列がどれかの値の行だけ。`null` は空の行。`true`・`false` は 1・0 の列にも合う）。画面の決まりで、書いてよいかはサーバーが決めます |
+| `confirm` | 実行する前に聞く文。「キャンセル」で何もしません |
+| `kind` | `"primary"`（既定）か `"danger"`（赤いボタン。聞くときは「キャンセル」が先に選ばれている） |
+| `multiple` | `true` で、行の左のチェックで選んだ行をまとめて実行するボタンを、表の上に 1 つ出す（「まとめて消す（2 行）」） |
+
+- `hidden` のパラメーター（行の ID と版）は、押した行の列から送ります。列のない `hidden` のパラメーターは、`optional` なら送らず（NULL）、そうでなければエラーです。表の SQL に ID と版の列も出し、見せないなら `columns` に書きません。
+- `hidden` でないパラメーターは、押すと開く入力欄で聞きます。その行の列の値（`params` の列か、同じ名前の列）が最初から入っています（その列が空なら欄も空。パラメーターの `default` は使いません）。入力欄がなく `confirm` もないボタンは、押すとすぐに実行します。
+- `multiple` のボタンは、`integer[]` のような複数の値のパラメーターに、選んだ行のその列の値を（同じ値は 1 つにして）入れます。列から入れられるのは複数の値のパラメーターだけです（1 つの値の `hidden` のパラメーターを列から入れるとエラー。`hidden` でない 1 つの値のパラメーターは、入力欄で 1 度だけ聞きます）。選んだ行のどれかが `when` に合わなければ押せません。検索や絞り込みを変えると、チェックは外れます（見えない行まで実行しないため）。[サーバーで絞る表](#サーバーで絞る表rows-server)では使えません。
+- ボタンは、見る人が実行してよい操作（`api/schema` の `actions`）のものだけです。役割のない人や、ログインしていない人には出ません。操作のファイルに誤りがあるときや、`params` の名前がパラメーターにないときは、表の上にその文が出ます。
+- ボタンの列（「操作」）は右に固定され、Excel・CSV・印刷には出ません（ほかの列も右に固定したときは、印刷に空の列が残ります）。キーボードでは、その列のセルで Enter を押すと、ボタンが 1 つならそれを押し、いくつかなら最初のボタンに移ります。
+- 結果は表の上に「保存しました」（2 行以上なら「保存しました（2 行）」）と出ます。
+
+**入力のタイル**（`"type": "form"`）: `query` に `{ "action": "<名前>" }` だけを書きます。入力欄は、その操作の `hidden` でないパラメーターを、`-- param:` の順に並べます。
+
+| パラメーター | 入力欄 |
+| --- | --- |
+| `values=` のあるもの | 候補から選ぶ（`[]` は複数選ぶ）。候補のデータセットにパラメーターがあれば、同じ名前の入力欄、なければダッシュボードの欄の値で読む |
+| `boolean` | チェックボックス（`optional` なら「はい」「いいえ」を選ぶ） |
+| `date`・`datetime` | 日付・日時の欄 |
+| `text` で `max` が 100 より大きいもの | 何行も書ける欄 |
+| ほか | 1 行の欄（`[]` は `,` で区切って書く） |
+
+| `options` のキー | 中身 |
+| --- | --- |
+| `submit` | ボタンの文字。既定は「保存」 |
+| `values` | 最初の値: `{ "kind": "訪問" }`、ダッシュボードのパラメーターの値なら `"$<名前>"`（`{ "staff": "$staff" }`。欄の値が変わると入れ直す。`$` で始まる文字そのものは `"$$…"`）。`hidden` のパラメーターは、ここに書いた値を送ります（書かなければエラー。`"$<名前>"` の欄が空なら「先に…を選んでください」） |
+| `after` | 保存したあと: `"clear"`（既定。最初の値に戻す）か `"keep"`（入れたまま） |
+
+- `optional` でない欄が空なら、送らずに「担当者、種類を入れてください」と出ます。`*` の付いた欄が要る欄です。
+- 見る人が実行してよくない操作のタイルは出しません（開発サーバーでは、わけをタイルに出します）。書き戻しを知らないサーバー（今の C# のサーバー、`api/` のない静的なサイト）では「このサーバーは入力に対応していません」と出します。
+- `options.values` の `"$<名前>"` は、ダッシュボードの欄にあるパラメーターです（ほかのデータセットのタイルが使うものか、dash.json の `params` に `type` を書いたもの）。
+
+**書いたあと、うまくいかなかったとき**:
+
+- 保存できたら、ダッシュボードのデータセットと候補をすべてデータベースから読み直します（「更新」と同じ）。
+- サーバーの答えの文を、入力欄の下にそのまま出します（`400` の値の誤り、`403`、`422` の SQL がわざと出した文など）。
+- `409`（ほかの人が先に直した）のときも読み直して、「画面のデータは、今のものに読み直しました。」と足します。表の行のボタンの入力欄は閉じて、この文を表の上に出します（読み直した行から、もう一度ボタンを押します）。入力のタイルは入れた値のまま、この文を出します。
+- サーバーにつながらなかったときは、保存できたかどうかがわからないので、そう出します（読み直して確かめます）。
+- 開発サーバーでは、入力のタイルの下に書き込み先の変数（`書き込み先: DEVBI_WRITE_DB`）を出します。ログインしていなければ、「表示する利用者」で選ぶように出します（`vite.config.ts` の `devbi({ devUsers })` に、`-- roles:` の役割を持つ人を書きます）。
+
+**自作タイルとホストのページから**:
+
+- 自作タイル（JSX）からは `useDevbiAction("<名前>")` で実行します。`run(values)` は `{ rows }` を返し（ダッシュボードは読み直す）、うまくいかなければ `ActionError`（`status` と、`409` なら `rows`）を投げます。ほかに `running`・`error`・`info`（`api/schema` のその操作。実行してよくなければ `undefined`）・`available` を返します。見る人が実行してよい操作の一覧は `useDevbiActions()` です。
+- `<Dashboard onAction={(done) => …}>`（`mountDashboard` と埋め込みの `mount` では `onAction` のオプション）で、保存できた操作の名前と行の数（`{ name, rows? }`）を受け取れます。ホストのページのほかの部分を読み直すときに使います。
+- [GUI エディタ](#gui-エディタdevbieditor)では、入力のタイルを足したり「コードにする」したりはできません（dash.json に書きます。`options.actions` は「表示」の JSON で書けます）。
 
 #### 書き戻しを閉じる
 
@@ -1795,6 +1877,7 @@ SSRS のレポートのように、`api/<名前>.sql`（データセット）の
 | `search` | 上の検索欄（どの列の文字でも探して、合う行だけにする）。既定は出す。`false` で出さない |
 | `click` | 行をクリックすると、その行の列の値をダッシュボードのパラメーターに入れる: `{ "params": { "パラメーターの名前": "列の名前" } }`。同じ行をもう一度クリックすると、そのパラメーターを既定値に戻す |
 | `rows` | 行の持ち方。`"client"`（既定）は結果を全部ブラウザへ。`"server"` はサーバーで絞り込み・並べ替え・合計をして、見えている分だけ読む（[下](#サーバーで絞る表rows-server)） |
+| `actions` | 行のボタン（「直す」「消す」）。押すと `actions/<名前>.sql` をその行の値で実行し、表を読み直す（[画面から書き込む](#画面から書き込む表の行のボタンと入力のタイル)） |
 
 `columns` の 1 つの列:
 
@@ -1812,7 +1895,7 @@ SSRS のレポートのように、`api/<名前>.sql`（データセット）の
 | `style` | `"bar"`（値の大きさの横棒）、`"scale"`（値の大きさで色の濃さ）、`{ "chips": { "遅れ": "critical", "完了": "good" } }`（値ごとの色の札。色は `neutral`・`info`・`good`・`warning`・`critical`） |
 | `open` | この列のセルをリンクにして、クリックで別のダッシュボードをその行の値で開く: `{ "dashboard": "受注明細", "params": { "受注番号": "受注番号" } }`（[下](#セルのクリックで別のダッシュボードを開くopen)） |
 
-- `columns`・`groupBy`・`click`（と列の `open`）に書いた列が結果にないと、表の代わりに「options.columns の「顧客名」は結果の列にありません（列: …）」と出ます。書き方の誤り（`agg` の値など）は `pnpm check` でも出ます。
+- `columns`・`groupBy`・`click`・`actions`（と列の `open`）に書いた列が結果にないと、表の代わりに「options.columns の「顧客名」は結果の列にありません（列: …）」と出ます。書き方の誤り（`agg` の値など）は `pnpm check` でも出ます。
 - `click` のパラメーターは、そのダッシュボードの欄にあるものです（ほかのデータセットの表が使うパラメーターか、dash.json の `params` に `type` を書いたもの）。値はパラメーターの型に直して入れます（`顧客ID` の `5` を `integer` のパラメーターに。複数の値のパラメーターには、その 1 つだけの値）。クリックした行は色が付きます。Enter か Space でも同じです。Shift・Ctrl（⌘）を押しながらのクリックは、コピーのためのセルの選択だけで、値は入れません。
 - 見る人は、列の見出しのメニュー（⋮）で、並べ替え、値の一覧や条件での絞り込み（日付は年・月・日の一覧と範囲も）、この列でのグループ、列の固定、幅、隠した列の表示ができます。絞り込んだ列は、検索欄の下に札で出ます（× で外す）。表の中で Ctrl+F（⌘F）を押すと、行を減らさずに文字を探します。セルを選んで Ctrl+C（⌘C）でコピーすると、Excel に表示のとおり（`¥1,200`、`2026/4/1`）貼れます。これらはブラウザの中だけの操作で、データベースへは行きません（[サーバーで絞る表](#サーバーで絞る表rows-server)では、並べ替えと絞り込みはサーバーで）。パラメーターの値を変えても、列の並びや固定などはそのままです。
 - 日付は、データベースの日付のまま絞り込みます（見る人の PC の時間帯で日がずれません）。
@@ -2634,16 +2717,19 @@ C:\inetpub\catalog\index.html: プロジェクト 3、ダッシュボード 8、
 | 名前 | 中身 |
 | --- | --- |
 | `<DevbiApp project={…} theme? exports? />` | アプリ全体。`#/<名前>` でダッシュボード、複数あれば一覧を出す。開発サーバーで `@devbi/editor` が入っていると、「編集」と「＋ 新しいダッシュボード」を出す（[GUI エディタ](#gui-エディタdevbieditor)）。`exports={false}` で「ファイル出力」のメニューを出さない（`exports={["xlsx", "pdf"]}` でそれだけ） |
-| `<Dashboard project={…} name="sales" back?="#/" theme? isolate? exports? actions? params? onParamsChange? paramsInUrl? onOpenDashboard? readAtOnce? via? />` | ダッシュボード 1 つ。`params` と `onParamsChange` は[パラメーターの値](#url埋め込みreact-から値を渡す)を渡す口と聞く口。`paramsInUrl` で値を URL（`#/<名前>?from=…`）に読み書きする（`<DevbiApp>` が付ける。表のセルの `open` は `#/<名前>?…` に移る）。`onOpenDashboard(name, params)` は表のセルの [`open`](#セルのクリックで別のダッシュボードを開くopen) で別のダッシュボードを開く関数（`paramsInUrl` がなく、これもなければ、セルはリンクにならない）。`readAtOnce` で、`"onOpen": "wait"` でも「表示」を待たずに読む（そうして開いた `<Dashboard>` に付ける。開いたときに決まるので、同じダッシュボードを開き直すときは `key` を変える）。見出しの右に「ファイル出力」のメニュー（[ファイル出力](#ファイル出力)。`exports={false}` で出さない、`exports={["xlsx", "pdf"]}` でそれだけ）。`actions` はその右に置くボタンなど。`project` は `loadProject()` の戻り値で、毎回同じものを渡す（別のものだと最初から）。`theme` は `"auto"`（既定。OS の設定）、`"light"`、`"dark"`。`isolate` で、ページの CSS の要素の名前だけの指定を打ち消す（[埋め込み](#2-画面に-2-行を足す)と同じ）。幅が 720px より狭いとタイルを 1 列に並べる。`via` は[閲覧数](#閲覧数views)の「開かれた場所」（`"react"` が既定。`<DevbiApp>` は `"app"`、`mountDashboard` は `"embed"` を付ける） |
-| `mountDashboard(要素, project, { dashboard?, theme?, apiUrl?, fetch?, isolate?, exports?, params?, onParamsChange?, onOpenDashboard?, readAtOnce? })` / `unmountDashboard(要素)` | React を使っていないページの要素に、ダッシュボードを出す / 消す。`devbi-embed.js` の `mount` の中身 |
+| `<Dashboard project={…} name="sales" back?="#/" theme? isolate? exports? actions? params? onParamsChange? paramsInUrl? onOpenDashboard? readAtOnce? via? onAction? />` | ダッシュボード 1 つ。`params` と `onParamsChange` は[パラメーターの値](#url埋め込みreact-から値を渡す)を渡す口と聞く口。`paramsInUrl` で値を URL（`#/<名前>?from=…`）に読み書きする（`<DevbiApp>` が付ける。表のセルの `open` は `#/<名前>?…` に移る）。`onOpenDashboard(name, params)` は表のセルの [`open`](#セルのクリックで別のダッシュボードを開くopen) で別のダッシュボードを開く関数（`paramsInUrl` がなく、これもなければ、セルはリンクにならない）。`readAtOnce` で、`"onOpen": "wait"` でも「表示」を待たずに読む（そうして開いた `<Dashboard>` に付ける。開いたときに決まるので、同じダッシュボードを開き直すときは `key` を変える）。見出しの右に「ファイル出力」のメニュー（[ファイル出力](#ファイル出力)。`exports={false}` で出さない、`exports={["xlsx", "pdf"]}` でそれだけ）。`actions` はその右に置くボタンなど。`project` は `loadProject()` の戻り値で、毎回同じものを渡す（別のものだと最初から）。`theme` は `"auto"`（既定。OS の設定）、`"light"`、`"dark"`。`isolate` で、ページの CSS の要素の名前だけの指定を打ち消す（[埋め込み](#2-画面に-2-行を足す)と同じ）。幅が 720px より狭いとタイルを 1 列に並べる。`via` は[閲覧数](#閲覧数views)の「開かれた場所」（`"react"` が既定。`<DevbiApp>` は `"app"`、`mountDashboard` は `"embed"` を付ける）。`onAction({ name, rows? })` は、[画面から書き込んだ](#画面から書き込む表の行のボタンと入力のタイル)操作が保存できたときに呼ぶ |
+| `mountDashboard(要素, project, { dashboard?, theme?, apiUrl?, fetch?, isolate?, exports?, params?, onParamsChange?, onOpenDashboard?, readAtOnce?, onAction? })` / `unmountDashboard(要素)` | React を使っていないページの要素に、ダッシュボードを出す / 消す。`devbi-embed.js` の `mount` の中身 |
 | `startEmbed(input, { auto?, global? })` | `devbi-embed.js` の中身。`data-devbi` の要素に出し（`auto: false` で出さない）、`window.DevBI` を作って `devbi:ready` を出す（`global: false` でしない）。ふつうは `@devbi/vite` の `embed` が使う |
 | `loadProject(input)` | `virtual:devbi` の中身（`ProjectInput`）を検証して `Project` にする。`<DevbiApp>` は中でこれを呼ぶ。`ProjectInput.snapshots` は、`-- snapshot:` の行がある SQL の名前と時刻（`@devbi/vite` が入れる）。`ProjectInput.datasets` は、`api/*.sql` ごとのパラメーターと `-- key:`（`{ parameters, key? }`。`@devbi/vite` が入れる）。`ProjectInput.perspective` は Perspective の WebAssembly の URL（`{ server, client }`。`explore` が使う。`@devbi/vite` が入れる）。`ProjectInput.views` は閲覧数のためのプロジェクトの場所（`{ project }`。`views: true` のビルドで `@devbi/vite` が入れる。[閲覧数](#閲覧数views)）。`ProjectInput.dev` は開発サーバーでだけ `@devbi/vite` が入れる（GUI エディタ、ファイルの変更の知らせ、ページを開いたあとに書き出した自作タイルを読む `importTile(path)`、`devUsers` の一覧 `users`（`{ name, note? }[]`。`<DevbiApp>` の「表示する利用者」）。型は `DevServer`） |
 | `EXPORT_KINDS` / `ExportKind` | 「ファイル出力」の種類（`"xlsx"`・`"pdf"`・`"csv"`）。`exports` に並べる |
 | `themeAttribute(theme)` / `injectStyles()` | `.devbi-root` に付ける `data-theme` / DevBI の CSS をページに入れる（`<Dashboard>` は自分で入れる）。GUI エディタが使う |
 | `snapshotTimesOf(project, dashboard)` | そのダッシュボードが読むスナップショットの時刻（`["06:00"]` など。なければ空）。一覧の「毎日 6:00 の時点のデータ」に使っている |
 | `useDevbiQuery`、`useTileSize`、`useTimeExtent` | [自作タイル](#自作タイルjsx)を参照 |
+| `useDevbiAction(name)` / `useDevbiActions()` | [書き戻し](#画面から書き込む表の行のボタンと入力のタイル)の操作を自作タイルから実行する（`{ run, running, error, info, available }`。`run(values)` は `{ rows }` を返し、ダッシュボードを読み直す）/ 見る人が実行してよい操作の一覧（`{ list, error }`。`list` は `{ supported, signedIn, actions }`） |
+| `ActionError` | 操作がうまくいかなかったときのエラー（`status`。`409` なら `rows`） |
+| `forgetActions()` | 読んだ操作の一覧（`api/schema`。ページごとに 1 回読む）を忘れる。ページを読み込み直さずにログインする人が変わるホストのページで、次のダッシュボードが読み直すように呼ぶ |
 | `useDevbiRows(query, { tileId? })` | `model` の行をそのまま読む（`explore` のタイルが使う）。期間とほかのタイルの選択（`tileId` のタイルのもの以外）で絞る。戻り値は `{ table, limit, truncated, newest, filters, loading, error }`（`table` は Apache Arrow の表で、新しいほうから `limit` 行まで。`truncated` は、それより多かったか） |
-| `useDevbi()` | ダッシュボードの文脈（`project`、`dashboard`、`engine`、`selection`、`view(name?)`、`params`（パラメーターの欄の値）、`readDataset(name, values)`、`refresh()`（「更新」）、`openDashboard`（表のセルの `open` で別のダッシュボードを開く関数。開けないところでは `undefined`））。`engine` は、はじめて読んだときに DuckDB-wasm を立ち上げる（データセットだけのダッシュボードは立ち上げない） |
+| `useDevbi()` | ダッシュボードの文脈（`project`、`dashboard`、`engine`、`selection`、`view(name?)`、`params`（パラメーターの欄の値）、`readDataset(name, values)`、`refresh()`（「更新」）、`actions()`（実行してよい操作の一覧）、`runAction(name, values)`（操作を実行して読み直す）、`openDashboard`（表のセルの `open` で別のダッシュボードを開く関数。開けないところでは `undefined`））。`engine` は、はじめて読んだときに DuckDB-wasm を立ち上げる（データセットだけのダッシュボードは立ち上げない） |
 | `DevbiProvider` | `<Dashboard>` の中で使っている文脈。自分でタイルを並べるとき用。`waitForApply` を付けると、データセットのタイルは `applyDraft()`（パラメーターの欄の「表示」）が呼ばれるまで読まない（`<Dashboard>` は `"onOpen": "wait"` のときに付ける）。`onOpenDashboard` は表のセルの `open` で呼ぶ関数 |
 | `createEngine({ bundle, baseUrl?, apiUrl?, fetch?, snapshots?, extensionRepository?, debug? })` | DuckDB-wasm を立ち上げる。`apiUrl` は `read_api` の API の場所（既定は `baseUrl` の下の `api/`。最後の `/` はなくてもよい）、`fetch` は API を呼ぶときに使う関数（ヘッダーを足すときなど）。`query(sql)`（結果はキャッシュする）、`table(sql)`（Arrow の表だけ。キャッシュしない。多い行用）と `loadView(view, { apiUrl?, fetch? })` を持つ（`loadView` に渡すと、そのビューだけほかの API から読む。同じエンジンで、API ごとに別の表になる。`useDevbi().engine` の `loadView(view)` は、そのダッシュボードの API と `fetch` で読む）。`snapshots` は[スナップショット](#毎朝のスナップショット)から読む SQL の名前と時刻で、`snapshotsOf(view)` はそのビューが読んだスナップショットと、作られた時刻を返す。ふつうは `<DevbiApp>` が自動で作る。エンジンのコード（DuckDB-wasm の JS と Apache Arrow）は最初の呼び出しで別のファイルとして読む |
 | `DashboardSelection` | クロスフィルタの状態（`set`、`clear`、`own`、`filtersFor`、`entries`、`subscribe`） |
@@ -2745,7 +2831,7 @@ DuckDB-wasm のエンジンはページに 1 つで、ダッシュボードを�
 | `pnpm e2e` | パッケージとサンプルをビルドして `devbi-serve` で開き、ブラウザで操作を確かめる。GUI エディタは、サンプルを `examples/sales/e2e-work/` に写して Vite の開発サーバー（ポート 5179）で確かめる（git に入らない） |
 | `pnpm e2e:nextjs` | Next.js の見本をビルドして `next start` で開き、ブラウザで確かめる |
 | `pnpm --filter devbi-example-sales gen:db` | `data/sales.xlsx` から、サンプルの SQLite（`db/sales.sqlite`）を作り直す |
-| `pnpm --filter devbi-example-sales copy-db <URL>` | サンプルの 4 つの表を、SQL Server・Oracle・MySQL に写す（先に同じ名前の表を消す）。`DEVBI_DB` をその URL にすると、「DB から」のダッシュボードがそのデータベースから読む |
+| `pnpm --filter devbi-example-sales copy-db <URL>` | サンプルの表（受注の 4 つと、担当者と予定）を、SQL Server・Oracle・MySQL に写す（先に同じ名前の表を消す）。`DEVBI_DB` をその URL にすると、「DB から」のダッシュボードがそのデータベースから読む。`DEVBI_WRITE_DB` もその URL にすると、予定の入力がそこに書く（予定の番号はデータベースが振る） |
 | `pnpm typecheck` / `pnpm build` | 型チェック（サンプルは `.devbi/` を作ってから） / パッケージのビルド |
 | `pnpm check:packed` | （Mac・Linux）パッケージを npm に出す形（`pnpm pack`）に固め、`create-devbi` で作ったプロジェクトに npm と pnpm で入れて、型チェック・`check`・ビルド・開発サーバーと GUI エディタ（「コードにする」でページが読み込み直されないこと）を確かめる。作ったプロジェクトは一時フォルダに残る（場所が最後に出る）。`DEVBI_PACKED_DIR` で場所を決められる |
 | `node scripts/version.mjs <版>` | 公開する 7 つのパッケージの版をそろえて変える。公開のしかたは [releasing.md](releasing.md) |

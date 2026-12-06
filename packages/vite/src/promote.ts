@@ -3,7 +3,8 @@ import { TILE_TYPES, type BuiltinTileType, type Grain, type MetricsView, type Ti
 /** A built-in tile as dash.json has it, to be written out as a promoted tile (`dashboards/<name>/<Name>.tsx`). */
 export interface PromotedTile {
   id: string;
-  type: BuiltinTileType;
+  /** (not the input tile: it has no code of its own to start from) */
+  type: Exclude<BuiltinTileType, "form">;
   title?: string;
   query?: Record<string, unknown>;
   options?: Record<string, unknown>;

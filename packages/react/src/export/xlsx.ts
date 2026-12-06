@@ -185,7 +185,7 @@ export async function dashboardWorkbook(ctx: DevbiContextValue, now = new Date()
   info("書き出した日時", localTime(now));
   if (snapshots) info("データ", snapshots);
   if (ctx.params.list.length) info("パラメーター", paramsText(ctx));
-  if (dashboard.tiles.some((t) => t.query?.dataset === undefined && t.type !== "markdown"))
+  if (dashboard.tiles.some((t) => t.query?.dataset === undefined && t.type !== "markdown" && t.type !== "form"))
     info("絞り込み", filtersText(view, [], ctx.selection.entries().flatMap((e) => e.filters)));
   summary.skip();
   const header = summary.add({ v: "タイル", s: S.header }, { v: "行数", s: S.header }, { v: "メモ", s: S.header });

@@ -4,15 +4,11 @@
  * parameters, and the columns whose cells open another dashboard. Shared by the browser (the table and its Excel
  * sheet) and devbi-check.
  */
+import { actionColumns, tableActions, type TableAction } from "./actions.js";
+import { CHIP_TONES, TABLE_AGGREGATES, type ChipTone, type TableAggregate } from "./table-names.js";
 import type { FieldInfo, Row } from "./types.js";
 
-/** The colors of a status chip (`style: { chips: … }`), as spreadsheet-grid names them. */
-export const CHIP_TONES = ["neutral", "info", "good", "warning", "critical"] as const;
-export type ChipTone = (typeof CHIP_TONES)[number];
-
-/** What a group's row and the totals row show in a column. `count` is the number of rows. */
-export const TABLE_AGGREGATES = ["sum", "avg", "min", "max", "count"] as const;
-export type TableAggregate = (typeof TABLE_AGGREGATES)[number];
+export { CHIP_TONES, TABLE_AGGREGATES, type ChipTone, type TableAggregate };
 
 /**
  * Where a value given to another dashboard's parameter comes from: a column of the clicked row (its name), this
@@ -67,10 +63,12 @@ export interface TableOptions {
    * adds up, and the table reads the block in view (for results too large for the browser). No groups then.
    */
   rows: "client" | "server";
+  /** Buttons that run an action (`actions/<name>.sql`) with a row's values, or the checked rows' (`multiple`). */
+  actions?: TableAction[];
 }
 
 /** The keys of a dataset table's `options`. */
-export const TABLE_OPTION_KEYS = ["columns", "groupBy", "totals", "search", "click", "rows"] as const;
+export const TABLE_OPTION_KEYS = ["columns", "groupBy", "totals", "search", "click", "rows", "actions"] as const;
 const COLUMN_KEYS = ["field", "label", "format", "width", "align", "pin", "hidden", "filter", "agg", "style", "open"] as const;
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -137,6 +135,7 @@ export function tableOptions(raw: unknown): { options: TableOptions; problems: s
     if (raw.rows === "client" || raw.rows === "server") options.rows = raw.rows;
     else problems.push('options.rows は "client"（行をブラウザで持つ）か "server"（サーバーで絞って見える分だけ読む）です');
   }
+  if (raw.actions !== undefined) options.actions = tableActions(raw.actions, problems);
   // The search box looks through every text column of every row (LIKE): on the server, only when written.
   if (options.rows === "server" && raw.search === undefined) options.search = false;
   if (options.rows === "server" && options.groupBy.length) {
@@ -252,6 +251,7 @@ export function tableColumnProblems(options: TableOptions, fields: readonly stri
   for (const g of options.groupBy) check("options.groupBy", g);
   for (const col of Object.values(options.click?.params ?? {})) check("options.click", col);
   for (const c of options.columns ?? []) for (const col of c.open ? openColumns(c.open) : []) check(`options.columns の「${c.field}」の open`, col);
+  for (const a of options.actions ?? []) for (const col of actionColumns(a)) check(`options.actions（「${a.label}」）`, col);
   return problems;
 }
 

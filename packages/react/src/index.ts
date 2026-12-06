@@ -14,7 +14,10 @@ export {
   getEngine,
   type QueryState,
   type RowsState,
+  type ActionDone,
 } from "./context.js";
+export { useDevbiAction, useDevbiActions, type ActionState, type ActionsState } from "./action-hooks.js";
+export { ActionError, forgetActions, type ActionsList } from "./actions.js";
 export { createEngine } from "./load-engine.js";
 export type { Engine, EngineOptions, ApiOptions, DuckDBBundle, QueryResult, SnapshotInfo } from "./engine.js";
 export { DashboardSelection } from "./selection.js";

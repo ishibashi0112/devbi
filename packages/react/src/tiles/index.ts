@@ -32,11 +32,13 @@ function table(props: TileProps) {
 }
 // The schedule (a dataset's rows as a lane × day table): its own chunk, with the first one on the page.
 const schedule = lazy(() => loadChunk(() => import("./Schedule.js")).then((m) => ({ default: m.Schedule })));
+// The input tile (an action's inputs and its button): its own chunk, with write-back's CSS.
+const form = lazy(() => loadChunk(() => import("./Form.js")).then((m) => ({ default: m.Form })));
 // Perspective (several MB with its WebAssembly) comes with the first explore tile.
 const explore = lazy(() => loadChunk(() => import("./Explore.js")).then((m) => ({ default: m.Explore })));
 
 /**
- * Built-in tile types for `"type"` in dash.json. The chart tiles (`bar`, `line`, `area`), `table` and `schedule` are
+ * Built-in tile types for `"type"` in dash.json. The chart tiles (`bar`, `line`, `area`), `table`, `schedule` and `form` are
  * `React.lazy` components: render them inside `<Suspense>` (TileFrame does, around a promoted tile too).
  */
 export const builtinTiles: Readonly<Record<BuiltinTileType, BuiltinTile>> = {
@@ -51,6 +53,8 @@ export const builtinTiles: Readonly<Record<BuiltinTileType, BuiltinTile>> = {
   // Reads the model's rows itself (useDevbiRows), not the query's measures.
   explore: { component: explore, noQuery: true },
   "date-range": { component: DateRange, noQuery: true },
+  // Reads no rows: it writes (query.action), and the dashboard reads again after.
+  form: { component: form, noQuery: true },
   select: { component: SelectFilter },
   markdown: { component: Markdown, noQuery: true },
 };

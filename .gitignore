@@ -22,8 +22,12 @@ examples/*/data/local/
 examples/*/models/local_*
 examples/*/dashboards/local_*
 
-# e2e/editor.spec.ts の GUI エディタが書き込む作業用のコピー
+# e2e/editor.spec.ts の GUI エディタと e2e/write.spec.ts の書き戻しが書き込む作業用のコピー
 examples/*/e2e-work/
+examples/*/e2e-work-write/
+
+# 開発サーバーが書き戻し（actions/*.sql）で書き込む、サンプルの SQLite の作業用のコピー（.env.development）
+examples/*/db/work.sqlite*
 
 # examples/oss の数字（scripts/fetch-stats.mjs か fixture.mjs が書く）
 examples/oss/data/

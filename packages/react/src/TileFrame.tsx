@@ -11,6 +11,7 @@ import {
   type TileSpec,
 } from "devbi";
 import { Component, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useDevbiActions } from "./action-hooks.js";
 import { makeFormatters, queryView, useDevbi, useDevbiQuery, useSelectionVersion } from "./context.js";
 import { formatMadeAt } from "./describe.js";
 import { ParamsNeeded } from "./param-store.js";
@@ -119,6 +120,10 @@ export function TileFrame({ tile, style }: { tile: TileSpec; style: CSSPropertie
   const fields = data.fields;
   const { format, label } = useMemo(() => makeFormatters(view, fields), [view, fields]);
   const [ref, size] = useSize();
+  // An input tile the viewer may not use (no role, nobody signed in): not shown, except on the dev server, which says
+  // why. On a server without write-back it is shown, and says so.
+  const form = tile.type === "form";
+  const { list: actions } = useDevbiActions(form);
 
   const unknownType = tile.type && !builtin;
   const Body = builtin?.component ?? mod.mod?.default;
@@ -140,6 +145,7 @@ export function TileFrame({ tile, style }: { tile: TileSpec; style: CSSPropertie
     error: data.error,
     tile,
   };
+  if (form && !ctx.project.dev && actions?.supported && !actions.actions.has(tile.query?.action ?? "")) return null;
   return (
     <section
       className={`devbi-tile devbi-tile-${tile.type ?? "component"}${data.loading ? " devbi-loading" : ""}`}

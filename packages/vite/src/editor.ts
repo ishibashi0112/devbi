@@ -4,7 +4,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isIP } from "node:net";
 import path from "node:path";
-import { DashboardError, TILE_TYPES, defineDashboard, defineMetricsView, formatDashboardJson, type BuiltinTileType, type Dashboard, type MetricsView } from "devbi";
+import { DashboardError, TILE_TYPES, defineDashboard, defineMetricsView, formatDashboardJson, type Dashboard, type MetricsView } from "devbi";
 import { parse as parseYaml } from "yaml";
 import { componentName, promotedTileSource, type PromotedTile } from "./promote.js";
 
@@ -78,6 +78,8 @@ function tileToPromote(v: unknown): PromotedTile {
   if (typeof v.type !== "string" || !Object.hasOwn(TILE_TYPES, v.type)) {
     throw new HttpError(400, `コードにできるのは組み込みのタイルだけです（${typeof v.type === "string" ? v.type : "type なし"}）`);
   }
+  // (a tile of your own writes with useDevbiAction: docs/reference.md)
+  if (v.type === "form") throw new HttpError(400, "入力のタイル（form）はコードにできません。自作タイルからは useDevbiAction で書き込みます");
   try {
     defineDashboard({ tiles: [{ ...v, x: 0, y: 0, w: 1, h: 1 }] }, "tile");
   } catch (e) {
@@ -87,7 +89,7 @@ function tileToPromote(v: unknown): PromotedTile {
   const tile = v as unknown as PromotedTile;
   return {
     id: tile.id,
-    type: tile.type as BuiltinTileType,
+    type: tile.type,
     ...(tile.title ? { title: tile.title } : {}),
     ...(isObj(tile.query) ? { query: tile.query } : {}),
     ...(isObj(tile.options) ? { options: tile.options } : {}),

@@ -159,6 +159,7 @@
               "pivot",
               "explore",
               "select",
+              "form",
               "date-range",
               "markdown"
             ],
@@ -173,6 +174,7 @@
               "クロス集計。1 つの項目を列に、残りの軸を行に、最初の指標をセルに。合計の行と列つき",
               "指標ファイルの model の行（明細）を、見る人が自由に並べて集計する表とグラフ（Perspective）。期間やほかのタイルの選択で絞る。query は metrics・filters・limit（既定は 100,000 行）・period だけ",
               "最初の軸の値の一覧から選ぶ。9 件以上で検索欄が出る",
+              "データベースに書く操作（サーバーの actions/<名前>.sql）の入力欄と実行のボタン。query に { \"action\": \"<名前>\" } を書く。欄は -- param: の順（hidden は出さない）。保存すると、ダッシュボードを読み直す。使える役割のない人には出さない",
               "期間の選択。time の列を持つ指標ファイルのタイルを絞る（query.period が false のタイルは除く）。主な期間はボタン、ほかは「ほかの期間」から。query は書かない",
               "文章。**太字**、*斜体*、`コード`、[リンク](URL)、# 見出し、- 箇条書き。query は書かない"
             ]
@@ -409,6 +411,11 @@
                     }
                   ]
                 }
+              },
+              "action": {
+                "description": "入力のタイル（type: \"form\"）が実行する操作（サーバーの actions/<名前>.sql）の名前。query にはこれだけを書く",
+                "type": "string",
+                "minLength": 1
               }
             },
             "additionalProperties": false,
@@ -773,6 +780,65 @@
                         "サーバーで絞る"
                       ],
                       "description": "client（既定）は結果を全部ブラウザへ。server はサーバーで絞り込み・並べ替え・合計をして、見えている分だけ読む（数十万行の結果に。データセットに -- key: の行が要る。groupBy は使えない）"
+                    },
+                    "actions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "description": "ボタンの文字"
+                          },
+                          "action": {
+                            "type": "string",
+                            "description": "実行する操作（サーバーの actions/<名前>.sql）の名前"
+                          },
+                          "params": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "string"
+                            },
+                            "description": "操作のパラメーター → 入れる列の名前。書かないパラメーターは、同じ名前の列（大文字と小文字は区別しない）"
+                          },
+                          "when": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "array",
+                              "items": {
+                                "type": [
+                                  "string",
+                                  "number",
+                                  "boolean",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "description": "列の名前 → ボタンを出す値: { \"状態\": [\"未入力\", \"差し戻し\"] }。画面だけの決まりで、守るのはサーバー（SQL の WHERE と -- expect:）"
+                          },
+                          "confirm": {
+                            "type": "string",
+                            "description": "押したときに確かめる文（「消しますか？」）。書かなければ聞かない（入力欄があればそこで実行）"
+                          },
+                          "kind": {
+                            "enum": [
+                              "primary",
+                              "danger"
+                            ],
+                            "description": "primary（既定）か danger（消すときなど。赤い枠）"
+                          },
+                          "multiple": {
+                            "type": "boolean",
+                            "description": "true で、表の上のボタンにし、チェックした行をまとめて実行する。[] の型のパラメーターに、選んだ行の列の値をまとめて入れる"
+                          }
+                        },
+                        "required": [
+                          "label",
+                          "action"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "行ごとのボタンで、データベースに書く操作（actions/<名前>.sql）を実行する: [{ \"label\": \"消す\", \"action\": \"schedule_delete\", \"params\": { \"id\": \"予定ID\" }, \"confirm\": \"消しますか？\", \"kind\": \"danger\" }]。hidden のパラメーターは列から、ほかは押したときの入力欄で聞く（列の値が最初の値）。使える役割のない人にはボタンを出さない"
                     }
                   },
                   "additionalProperties": false
@@ -957,6 +1023,56 @@
                     "multiple": {
                       "type": "boolean",
                       "description": "false で 1 つだけ選ぶ（既定は複数）"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "form"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "options": {
+                  "type": "object",
+                  "properties": {
+                    "submit": {
+                      "type": "string",
+                      "description": "実行のボタンの文字。既定は「保存」"
+                    },
+                    "values": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "description": "欄の最初の値: { \"kind\": \"訪問\", \"customer_id\": \"$customer\" }。\"$名前\" はダッシュボードのパラメーターの値で、変われば入れ直す。hidden のパラメーターもここから入れる"
+                    },
+                    "after": {
+                      "type": "string",
+                      "enum": [
+                        "clear",
+                        "keep"
+                      ],
+                      "enumDescriptions": [
+                        "最初の値に戻す",
+                        "そのまま"
+                      ],
+                      "description": "clear（既定）は欄を最初の値に戻す。keep は入れた値のまま（続けて似た値を入れるとき）"
                     }
                   },
                   "additionalProperties": false

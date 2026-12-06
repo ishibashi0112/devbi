@@ -529,11 +529,14 @@ export default function devbi(options: DevbiOptions = {}): Plugin {
   const asUser = (req: IncomingMessage, preview: boolean): RequestOptions =>
     devUserRequest(preview ? "preview" : options.devUsers, req.headers.cookie, devUserOrigin(req, config.server.allowedHosts));
 
-  /** A dashboard, metrics, data or api file, by its path in the project folder; anything else: undefined. */
+  /**
+   * A dashboard, metrics, data, api or actions file, by its path in the project folder; anything else: undefined. (An
+   * actions/ file: the page reads the actions it may run again, from api/schema, when it loads again.)
+   */
   const projectChange = (file: string): string | undefined => {
     const rel = posix(path.relative(dir, file));
     const isProjectFile = /^(dashboards\/[^/]+\.dash\.json|models\/[^/]+\.metrics\.yaml)$/.test(rel);
-    return isProjectFile || /^(data|api)\//.test(rel) ? rel : undefined;
+    return isProjectFile || /^(data|api|actions)\//.test(rel) ? rel : undefined;
   };
   /** A promoted tile's file (what virtual:devbi's import.meta.glob takes), by its path in the project folder. */
   const tileChange = (file: string): string | undefined => {
@@ -712,7 +715,7 @@ export default function devbi(options: DevbiOptions = {}): Plugin {
       server.middlewares.use((req, res, next) => {
         handleEditor(req, res).then((handled) => !handled && next(), next);
       });
-      server.watcher.add(["dashboards", "models", "data", "api"].map((d) => path.join(dir, d)));
+      server.watcher.add(["dashboards", "models", "data", "api", "actions"].map((d) => path.join(dir, d)));
       // Without HMR, Vite calls no hotUpdate hook: reload the page for any project file, as before the editor.
       if (server.config.server.hmr === false) {
         for (const event of ["add", "change", "unlink"] as const) {

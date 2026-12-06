@@ -57,6 +57,23 @@ export {
   type TableOptions,
 } from "./table.js";
 export {
+  FORM_OPTION_KEYS,
+  actionColumns,
+  columnFor,
+  findParameter,
+  formLiteral,
+  formOptions,
+  formParamRef,
+  rowValue,
+  tableActionProblems,
+  tableActions,
+  whenMatches,
+  type ActionInfo,
+  type ActionParameterInfo,
+  type FormOptions,
+  type TableAction,
+} from "./actions.js";
+export {
   SCHEDULE_COLORS,
   SCHEDULE_VIEWS,
   SCHEDULE_MAX_DAYS,

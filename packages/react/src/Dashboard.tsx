@@ -9,7 +9,7 @@ import {
   type TileSpec,
 } from "devbi";
 import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { DevbiProvider, fieldInfo, useDevbi, useParamsVersion, useSelectionVersion } from "./context.js";
+import { DevbiProvider, fieldInfo, useDevbi, useParamsVersion, useSelectionVersion, type ActionDone } from "./context.js";
 import { describeFilter, snapshotText } from "./describe.js";
 import { readDevUser, writeDevUser, type DevServer, type DevUserInfo, type EditorModule, type SavedDashboard } from "./dev.js";
 import type { SnapshotInfo } from "./engine.js";
@@ -24,7 +24,7 @@ function ActiveFilters() {
   const ctx = useDevbi();
   useSelectionVersion();
   // Dataset tiles take no part in the selections: a dashboard of only those (and text) has none to show.
-  if (ctx.dashboard.tiles.every((t) => t.query?.dataset !== undefined || t.type === "markdown")) return null;
+  if (ctx.dashboard.tiles.every((t) => t.query?.dataset !== undefined || t.type === "markdown" || t.type === "form")) return null;
   const entries = ctx.selection.entries();
   let view: ReturnType<typeof ctx.view> | undefined;
   try {
@@ -248,6 +248,7 @@ export function Dashboard({
   onParamsChange,
   paramsInUrl,
   onOpenDashboard,
+  onAction,
   readAtOnce,
   via,
 }: {
@@ -279,6 +280,12 @@ export function Dashboard({
    * entry in the history: 戻る comes back). Neither: such cells are not links.
    */
   onOpenDashboard?: (name: string, params: Record<string, ParamValue>) => void;
+  /**
+   * After an action (`actions/<name>.sql`) is saved from the dashboard (an input tile, a table's row button,
+   * `useDevbiAction`): its name and the rows it changed. The dashboard reads its own data again by itself; this is for
+   * the app around it (its own lists).
+   */
+  onAction?: (done: ActionDone) => void;
   /**
    * Read at once even with `"onOpen": "wait"` (the dashboard was opened from another one's cell, with values). With
    * `paramsInUrl`, DevbiApp's dashboards opened that way, and those whose 表示 was pressed, read at once on 戻る.
@@ -357,6 +364,7 @@ export function Dashboard({
       params={seedFor(checked?.list, seed.current)}
       waitForApply={dashboard.onOpen === "wait" && applied.current !== name && !readNow}
       {...(open ? { onOpenDashboard: open } : {})}
+      {...(onAction ? { onAction } : {})}
     >
       <ParamsSync
         given={givenLater}

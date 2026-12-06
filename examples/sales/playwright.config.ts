@@ -16,7 +16,7 @@ export default defineConfig({
     ...(executablePath ? { launchOptions: { executablePath } } : {}),
   },
   projects: [
-    { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1400, height: 1000 } }, testIgnore: /(mobile|editor|rls)\.spec\.ts/ },
+    { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1400, height: 1000 } }, testIgnore: /(mobile|editor|rls|write)\.spec\.ts/ },
     { name: "phone", use: { ...devices["Pixel 7"] }, testMatch: /mobile\.spec\.ts/ },
     // The GUI editor on Vite's dev server (only there; another server given by E2E_BASE_URL has no editor).
     ...(baseURL
@@ -32,6 +32,13 @@ export default defineConfig({
             name: "rls",
             use: { ...devices["Desktop Chrome"], viewport: { width: 1400, height: 1000 }, baseURL: "http://127.0.0.1:5180" },
             testMatch: /rls\.spec\.ts/,
+          },
+          // Write-back on the dev server (actions/*.sql): the schedule's input tile and row buttons, on a copy of the
+          // SQLite in e2e-work-write/.
+          {
+            name: "write",
+            use: { ...devices["Desktop Chrome"], viewport: { width: 1400, height: 1000 }, baseURL: "http://127.0.0.1:5181" },
+            testMatch: /write\.spec\.ts/,
           },
         ]),
   ],
@@ -54,6 +61,12 @@ export default defineConfig({
         {
           command: "pnpm exec vite --config e2e/rls.vite.config.ts",
           url: "http://127.0.0.1:5180",
+          reuseExistingServer: !process.env.CI,
+        },
+        // Vite's dev server on a copy of the schedule in e2e-work-write/, writing to its own copy of the SQLite.
+        {
+          command: "pnpm exec vite --config e2e/write.vite.config.ts",
+          url: "http://127.0.0.1:5181",
           reuseExistingServer: !process.env.CI,
         },
       ],

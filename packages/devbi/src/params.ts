@@ -589,6 +589,8 @@ export function choiceValue(v: unknown, p: { type?: ParamType } = {}): Exclude<P
     if (p.type !== "datetime" && iso.endsWith("T00:00:00")) return iso.slice(0, 10);
     return datetimeText(iso) ?? iso;
   }
+  // A text parameter takes text (the server checks the type): a number's or a yes/no's digits as written.
+  if (p.type === "text" && (typeof v === "number" || typeof v === "boolean" || typeof v === "bigint")) return String(v);
   // Beyond 2^53 a number would not be the same id: the digits as text (an integer parameter then says so).
   if (typeof v === "bigint") return Number.isSafeInteger(Number(v)) ? Number(v) : v.toString();
   // Text from a database without dates (SQLite's `2026-04-01 09:00:00`): as the parameter's type reads it.
