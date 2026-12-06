@@ -1,0 +1,27 @@
+{
+  "$schema": "../.devbi/dash.schema.json",
+  "title": "受注一覧",
+  "apply": "button",
+  "params": { "開始日": {}, "終了日": {}, "地域": {} },
+  "tiles": [
+    {
+      "id": "受注の表",
+      "x": 0, "y": 0, "w": 12, "h": 10,
+      "type": "table",
+      "query": { "dataset": "受注一覧.受注" },
+      "options": {
+        "columns": [
+          "受注日",
+          "受注番号",
+          { "field": "顧客", "label": "顧客名" },
+          "商品",
+          { "field": "数量", "format": "#,##0", "agg": "sum" },
+          { "field": "単価", "format": "¥#,##0" },
+          { "field": "金額", "format": "¥#,##0", "agg": "sum" }
+        ],
+        "groupBy": ["地域"],
+        "totals": true
+      }
+    }
+  ]
+}

@@ -756,7 +756,7 @@ createRoot(document.getElementById("root")!).render(<DevbiApp project={project} 
 - 開発サーバーでは、npm から入れた `@devbi/editor`・`devbi`・`@devbi/react` を、Vite の `optimizeDeps.include` に足して先にまとめます（エディタを開いたときや、「コードにする」で書き出したファイルを読んだときに、Vite が新しい依存を見つけてページを読み込み直さないように）。DuckDB-wasm も、ほかと同じく先にまとめます（`optimizeDeps.exclude` に入れると、npm で入れたときは集計が動かず、pnpm で入れたときは開けません）。
 - 開発サーバーとビルドの開始時、metrics.yaml と `api/` の SQL を保存したときに `.devbi/` を書き直します（[エディタでの補完と型](#エディタでの補完と型pnpm-gen)）。開発サーバーは、データセットの列もデータベースに裏で聞きます（[データセットの行の型](#データセットの行の型)）。
 - コマンド `devbi-gen` と、同じことをする関数 `generate(dir, { check?, describe?, api?, env? })` も入っています（`describe` は `"all"`・`"changed"`・`false`。結果の `unasked` に、列を聞けなかったデータセットとわけ）。
-- コマンド [`devbi-check`](#ファイルを確かめるdevbi-check) と [`devbi-inspect`](#データの中を見るdevbi-inspect) も入っています（DuckDB-wasm を Node で動かすので、`@duckdb/duckdb-wasm` と `apache-arrow` に依存します）。
+- コマンド [`devbi-check`](#ファイルを確かめるdevbi-check) と [`devbi-inspect`](#データの中を見るdevbi-inspect) も入っています（DuckDB-wasm を Node で動かすので、`@duckdb/duckdb-wasm` と `apache-arrow` に依存します）。SSRS のレポートを書き出す [`devbi-ssrs`](#ssrs-のレポートを移すdevbi-ssrs) も。
 - ビルドでは、`model` が読むデータのファイルを `dist/` にコピーします。`base: "./"` にしておくと、`dist/` をどのフォルダに置いても動きます。`api/` の SQL はコピーしません。
 - `api/` があると、開発サーバーと `vite preview` に読み取り API を付けます（[データベースから読む](#データベースから読むdevbiserver)）。`snapshots/` の下の `.arrows`（`devbi-serve` が `dist/snapshots/` に作ったものなど）は、API からだけ返し、静的なファイルとしては配りません。`api/` は起動したときにあるかを見るので、あとから作ったときは起動し直します。接続先は環境変数か、Vite のやり方で読む `.env` ファイル（Vite の `envDir`、ふつうは root の `.env`、`.env.local`、`.env.[mode]`）の `DEVBI_DB…` から読みます。
 - `api/` の SQL の先頭の `-- snapshot:` の行を読み、どの SQL を[スナップショット](#毎朝のスナップショット)から読むかを `virtual:devbi` に入れます（SQL の中身は入れません）。開発サーバーと `vite preview` は、スナップショットのファイルを保存せず、聞かれるたびにデータベースから読んで返します。
@@ -1696,6 +1696,69 @@ SSRS のレポートのように、`api/<名前>.sql`（データセット）の
 
 - 渡した値も型で確かめ、合わない値は使いません（コンソールに注意が出ます）。日付は `"2024-04-01"`、日時は `"2024-04-01T09:00"`、複数の値は配列です。
 
+### SSRS のレポートを移す（devbi-ssrs）
+
+SQL Server Reporting Services（SSRS）のレポート定義（`.rdl`）から、上のレポートのファイルを書き出します。データセットの SQL とパラメーター、表の列・グループ・合計を移し、移せなかったものは、レポートごとの「手で直すこと」の一覧に出します。コマンドは `@devbi/vite` に入っています。サンプルは `examples/sales/ssrs/受注一覧.rdl`（SSRS 2012 の形式）と、そこから書き出した `dashboards/受注一覧.dash.json`・`api/受注一覧.受注.sql`・`api/受注一覧.地域一覧.sql`・`ssrs/受注一覧.md` です。
+
+```
+$ npx devbi-ssrs reports/ --connection 販売DB=
+受注一覧: 4 個のファイル。手で直すこと 3 件（ssrs/受注一覧.md）
+  dashboards/受注一覧.dash.json
+  api/受注一覧.受注.sql
+  api/受注一覧.地域一覧.sql
+  ssrs/受注一覧.md
+
+接続先の URL を .env.local（devbi-serve や C# なら、その置き場所の設定）に書きます:
+  DEVBI_DB: データソース 販売DB（サーバー dbserver、データベース Sales、種類 SQL）
+
+次に: devbi-check で SQL をデータベースに流して確かめ、ssrs/ のメモの「手で直すこと」を片付けます。
+```
+
+- `.rdl` は、SSRS 2012 までのレポート マネージャーなら、レポートの ▾ のメニューの「ダウンロード」（またはレポートの「プロパティ」の「ダウンロード」）、2016 以降の Web ポータルなら「…」の「ダウンロード」で取り出します。Report Builder や Visual Studio のプロジェクトにある `.rdl` もそのまま読めます。2005・2008・2010（SSRS 2008 R2〜2014）・2016（SSRS 2016 以降）のどの形式も読みます。文字コードは UTF-8 と UTF-16、ほかのツールで保存し直したファイルなら XML の宣言にある文字コード（Shift_JIS など）。
+- フォルダを渡すと、その中（下のフォルダも）の `.rdl` を全部書き出します。読めないファイルがあっても、ほかのレポートは書き出します（読めなかったファイルと理由を出し、終了コード 1）。ファイルは PC の外に出ません（データベースにもつなぎません）。
+- 名前は `.rdl` のファイル名です（空白や `/`・`.`・`?` などは `_` に）。`dashboards/<名前>.dash.json`（`#/<名前>`）、データセットごとの `api/<名前>.<データセット>.sql`、メモの `ssrs/<名前>.md` を書きます。
+- 書き出す先にもうファイルがあると、何も書かずに止まります（終了コード 1）。`--force` で書き直しますが、手で直したところも消えるので、直し始めたあとは使いません。書き出す先がシンボリックリンクのときは、`--force` でも何も書きません（リンクの先のファイルを書き換えないため）。
+- 書き出したら、接続先を `.env.local` に書き、[`devbi-check`](#ファイルを確かめるdevbi-check) で SQL をデータベースに流して（列の名前も確かめます）、メモの「手で直すこと」を片付けます。済んだら `ssrs/` のメモは消してかまいません。
+
+`devbi-ssrs <.rdl | フォルダ> … [オプション]`:
+
+| オプション | 中身 |
+| --- | --- |
+| `--dir` | 書き出すプロジェクトのフォルダ。既定は今のフォルダ |
+| `--name` | レポートの名前（`.rdl` が 1 つのときだけ）。既定はファイル名 |
+| `--connection <データソース>=<接続名>` | SSRS のデータソースを、どの接続（`-- connection:`）で読むか。データソースは、レポートの中の名前・接続文字列のデータベースの名前・共有データソースの名前のどれでも（大文字と小文字は区別しない）。接続名を空にする（`販売DB=`）と、`-- connection:` の行を書かず `DEVBI_DB` で読む。何度でも書ける。どのデータソースにも当たらなかったものは、そう出す |
+| `--dry-run` | 書き出さずに、できるファイルと「手で直すこと」の数、要る接続、もうあるファイルだけを出す |
+| `--force` | もうあるファイルを書き直す |
+
+同じ接続名（たとえば同じデータベースの名前 `Sales`）に、違うサーバーの埋め込みのデータソースがまとまったときは「注意」を出します。別のデータベースなら、`--connection` で分けます。
+
+**移すもの**
+
+| SSRS | DevBI |
+| --- | --- |
+| データセットのクエリ（テキスト） | `api/<名前>.<データセット>.sql` の SELECT。パラメーターの `@名前`（SQL Server）を `:名前` に書き換える。Oracle の `:名前`、OLE DB・ODBC の `?`（クエリのパラメーターの順）も。先頭の `SET NOCOUNT ON;` や `SET TRANSACTION ISOLATION LEVEL …;` は除く（`READ UNCOMMITTED` だったものは、メモに `WITH (NOLOCK)` の書き方を出す） |
+| クエリのパラメーターの値 | `=Parameters!開始日.Value` は `:開始日`（レポートのパラメーターの名前）。決まった値は SQL に直接書く（`=10` は数、`01` や `="A"` は文字の `N'01'`・`N'A'`）。`=User!UserID` は `:user.id`（[行レベル制御](#利用者ごとに見える行を変える行レベル制御)） |
+| データソース | `-- connection:` の行。名前は、埋め込みのデータソースなら接続文字列のデータベースの名前（`Initial Catalog`）、共有データソースならその名前。変えるときは `--connection` |
+| レポートのパラメーター | 使うデータセットの [`-- param:`](#パラメーターの型---param) の行。型は String → `text`、Integer → `integer`、Float → `number`、DateTime → `date`（既定値に 0:00 でない時刻があれば `datetime`）、Boolean → `boolean`。複数の値は `text[]` など。プロンプト → `label`、Null 値を許可・空白を許可 → `optional`、非表示・内部 → `hidden`。並びは dash.json の `params` に SSRS の順で書く。DevBI で取ってある名前 `User` は `User_` に |
+| 既定値 | 値（複数の値も）。`=Today()` → `today`、`=DateAdd("d", -7, Today())`・`=Today.AddDays(-7)` → `today-7`、`=DateSerial(Year(Today()), Month(Today()), 1)` → `month_start`（`Month(Today()) - 1` は `previous_month_start`、`+ 1` は `next_month_start`、日が `0` なら前の日 `month_start-1`）、`=DateSerial(Year(Today()), 1, 1)` → `year_start`。`="2025/04/01"` のような式の中の値も。`=Nothing` は既定値なし。候補と同じデータセットの全部を選ぶ既定値 → `all` |
+| 使用できる値 | クエリから取るもの → `values=<名前>.<データセット>`（そのデータセットの 1 列目が値、2 列目が表示名になる並びのとき）。値を書いた一覧 → その一覧を返す `api/<名前>.<パラメーター>_values.sql`（そのパラメーターを読むデータセットと同じ接続） |
+| 表（Tablix、2005 形式の Table） | 表のタイル（`"type": "table"`）1 つ。見出しの行の文字 → `label`、明細の行の `=Fields!列.Value` → `columns`（列はクエリの列の名前）、書式 `N0`・`C0`・`P1`・`F2`・`E2`・`#,##0`・`#,##0 kg` など → `format`（日付の書式は使わず、いつも `2026/4/1`。`d`・`f` は、フィールドの型が書いていないと日付か数字か分からないので使わない）、行のグループ → `groupBy`、グループと合計の行の `Sum`・`Avg`・`Min`・`Max`・`Count`・`CountRows` → `agg`、合計の行 → `totals`（明細の上にあった合計の行も、DevBI では表のいちばん下）、非表示の列 → `hidden`。表の名前がタイルの `id`。セルに画像やインジケーターのある表も表にし、そのセルだけを手で直すことに出す |
+| 「レポートの表示」のボタン | dash.json の `"apply": "button"`（既定値がそろっていれば、開いたときに読む。押すまで読まないなら `"onOpen": "wait"` を足す） |
+
+`C`（通貨）の記号は、レポートの言語が日本語（`ja-JP`）か書いていなければ `¥`、`en-US` なら `$` です。
+
+**手で直すこと（メモに出るもの）**
+
+- ストアドプロシージャを呼ぶデータセット: DevBI は SELECT か WITH の文 1 つだけを読むので、中身の SELECT を書きます（データベースでインラインの表値関数にして `SELECT * FROM dbo.fn(:開始日)` と書く手もあります）。SQL ファイルには、パラメーターの行を `-- TODO param:` として書いておくので、SELECT を書いたら `-- param:` に直します。
+- 式で組み立てるクエリ（`="SELECT … " & Parameters!X.Value`）、2 つ以上の文や変数（`DECLARE`）のあるクエリ、Analysis Services（MDX）や XML のデータソース、共有データセット（`.rsd`）。
+- 式の値のクエリのパラメーター、上にない式の既定値、データセットから取る既定値（`all` のほか）、値と表示名の列の並びが違う候補。
+- 計算フィールドの列と、`=Fields!…` だけでない式の列（SQL の列にします）。データセット・表・グループのフィルター（SQL の WHERE にします）。式で出し入れする列。
+- マトリックス（列のグループのある表。データセットの列をそのまま並べた表にします）、グラフ・ゲージ・地図・サブレポート・一覧（リスト: 明細が四角形 1 つの Tablix）、表のセルの中の画像・インジケーター・データバー（列の `style` の `"bar"`・`"scale"` で近い形にできます）、ドリルスルー（クリックで別のレポートを開く）とハイパーリンク、独自のコード（`Code.…`）。
+- `=User!UserID` で絞るデータセット: `:user.id` にしたので、プロジェクトが[行レベルのモード](#行レベルのモード絞り忘れを止める)になります。ホストからログインした人を渡し、ほかの `api/*.sql` にも `:user.` か `-- access: all` を書きます。SSRS の「内部」のパラメーターは `hidden` になりますが、URL や埋め込みから値を変えられます。
+- 接続名に日本語があるとき（`DEVBI_DB_<名前>` は英数字だけを残すので、ほかの名前と重なることがあります）。`--connection 基幹DB=kikan` のように英数字の名前を付けて書き出し直します。
+
+移さないもの（メモにも出しません）: 表の外の文字（表題など。ダッシュボードの見出しはレポートの名前）、ページのヘッダーとフッター、印刷の形（ページ切り・用紙）、色や罫線、表の並べ替え（最初の並びは SQL の `ORDER BY`）、グループを閉じた形で始めること。
+
 ## ASP.NET（C#）で API を出す
 
 `devbi-serve` を別に動かさず、ASP.NET のアプリに同じ API（[API の形](#api-の形)）を足す見本です（`dotnet/`）。データベースは SQL Server だけです。アプリのログイン（Windows 認証など）がそのまま API にもかかります。
@@ -2301,6 +2364,7 @@ DuckDB-wasm のエンジンはページに 1 つで、ダッシュボードを�
 | `pnpm --filter devbi-example-sales exec devbi-snapshot` | サンプルのスナップショットを、いま `dist/snapshots/` に作る（先にビルド） |
 | `pnpm try-xlsx <Excel> [--sheet 名前] [--name local_名前] [--force]` | 手元の Excel から下書きのダッシュボードを作る。ファイルは git に入らない |
 | `pnpm gen` | パッケージをビルドして、サンプルの `.devbi/`（補完と型）を作り直す。開発サーバーを動かしている間は自動 |
+| `pnpm --filter devbi-example-sales exec devbi-ssrs ssrs/受注一覧.rdl --connection 販売DB= --force` | サンプルの SSRS のレポート（`examples/sales/ssrs/受注一覧.rdl`）から、`dashboards/受注一覧.dash.json` などを書き出し直す（先にビルド。[devbi-ssrs](#ssrs-のレポートを移すdevbi-ssrs)）。書き出すものが変わったら、これで直して一緒にコミットする（`pnpm test` が比べる） |
 | `pnpm example:check` | パッケージをビルドして、サンプルの指標とすべてのタイルのクエリをデータに流して確かめる（[devbi-check](#ファイルを確かめるdevbi-check)） |
 | `pnpm catalog [--out catalog] [--open]` | パッケージをビルドして、このリポジトリの管理画面（`catalog/index.html` と `catalog.json`）を、`HEAD` のコミットから作る（[devbi-catalog](#管理画面devbi-catalog)）。`catalog/` は git に入らない |
 | `pnpm --filter devbi-example-sales inspect <ファイル>` | サンプルのフォルダで、データのファイルの列を見る（[devbi-inspect](#データの中を見るdevbi-inspect)） |

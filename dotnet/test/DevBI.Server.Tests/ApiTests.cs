@@ -78,7 +78,7 @@ namespace DevBI.Server.Tests
             Assert.Contains("受注の明細", text);
             using var doc = JsonDocument.Parse(text);
             var all = doc.RootElement.GetProperty("datasets").EnumerateArray().ToList();
-            Assert.Equal(new[] { "customer_totals", "customers", "order_lines", "orders", "regions", "sales_daily" }, all.Select(d => d.GetProperty("name").GetString()));
+            Assert.Equal(new[] { "customer_totals", "customers", "order_lines", "orders", "regions", "sales_daily", "受注一覧.受注", "受注一覧.地域一覧" }, all.Select(d => d.GetProperty("name").GetString()));
             var orders = all[3];
             Assert.Equal(new[] { "name", "description", "params", "parameters", "connection" }, orders.EnumerateObject().Select(p => p.Name));
             Assert.Equal("[{\"name\":\"from\",\"type\":\"date\",\"label\":\"受注日（から）\"}]", orders.GetProperty("parameters").GetRawText());

@@ -1,7 +1,7 @@
 {
   "name": "@devbi/vite",
   "version": "0.1.1",
-  "description": "Vite plugin for DevBI: reads dashboards/ and models/, bundles promoted tiles, copies data files into the build. Also devbi-check and devbi-inspect.",
+  "description": "Vite plugin for DevBI: reads dashboards/ and models/, bundles promoted tiles, copies data files into the build. Also devbi-check, devbi-inspect and devbi-ssrs.",
   "license": "MIT",
   "type": "module",
   "repository": {
@@ -57,7 +57,8 @@
   "bin": {
     "devbi-check": "./bin/devbi-check.js",
     "devbi-gen": "./bin/devbi-gen.js",
-    "devbi-inspect": "./bin/devbi-inspect.js"
+    "devbi-inspect": "./bin/devbi-inspect.js",
+    "devbi-ssrs": "./bin/devbi-ssrs.js"
   },
   "publishConfig": {
     "access": "public"
