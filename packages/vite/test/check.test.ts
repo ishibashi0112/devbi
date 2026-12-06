@@ -1,7 +1,7 @@
 import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Workbook } from "devbi";
+import { addDays, localDateText, Workbook } from "devbi";
 import { describe, expect, it } from "vitest";
 import { checkProject, formatReport } from "../src/check.js";
 import { formatInspect, inspectData } from "../src/inspect.js";
@@ -21,6 +21,9 @@ function project(files: Record<string, string>) {
 
 const dash = (tiles: unknown[]) => JSON.stringify({ metrics: "sales", tiles });
 const tile = (id: string, y: number, rest: Record<string, unknown>) => ({ id, x: 0, y, w: 6, h: 2, ...rest });
+/** Today (this computer's date) as YYYY-MM-DD, and the day before: a schedule's `today` defaults. */
+const today = () => localDateText(new Date());
+const yesterday = () => addDays(today(), -1);
 
 describe("devbi-check", () => {
   it("runs every model, measure, dimension and tile of examples/sales without a problem", async () => {
@@ -66,6 +69,54 @@ describe("devbi-check", () => {
       "warning api/broken.sql データベースが列を答えませんでした（api/broken.sql: no such column: nope）。列の名前は確かめていません",
     ]);
     expect(r.tiles.find((t) => t.id === "c")?.note).toBe("データセット broken（api/broken.sql）を読むタイル。列の名前は確かめていません。行はデータベースから読むため数えていません");
+  }, 60_000);
+
+  it("a schedule's options, its period's parameters and its columns", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "devbi-check-"));
+    for (const d of ["api", "dashboards", "db"]) mkdirSync(path.join(dir, d));
+    cpSync(path.join(SALES, "db/sales.sqlite"), path.join(dir, "db/sales.sqlite"));
+    const sql = (params: string) =>
+      `${params}\nSELECT st.name AS 担当者, s.title AS 行き先, s.starts_at AS 開始, s.ends_at AS 終了 FROM staff st LEFT JOIN schedules s ON s.staff_id = st.id AND s.starts_at < :until AND s.ends_at >= :from`;
+    const files: Record<string, string> = {
+      "api/good.sql": sql("-- param: from date default=today hidden\n-- param: until date default=today+7 hidden"),
+      "api/nodefault.sql": sql("-- param: from date hidden\n-- param: until text default=x hidden"),
+      // A period of no days (until is the day after the last), and one to fill in (shown in the bar: no default needed).
+      "api/empty.sql": sql("-- param: from date default=today hidden\n-- param: until date default=today hidden"),
+      "api/asked.sql": sql("-- param: from date label=から\n-- param: until date default=today+7 hidden"),
+      "dashboards/ok.dash.json": JSON.stringify({
+        tiles: [tile("ok", 0, { type: "schedule", query: { dataset: "good" }, options: { lane: "担当者", start: "開始", end: "終了", period: { from: "from", until: "until" } } })],
+      }),
+      "dashboards/bad.dash.json": JSON.stringify({
+        tiles: [
+          tile("cols", 0, { type: "schedule", query: { dataset: "good" }, options: { lane: "担当", start: "開始", details: ["メモ"], period: { from: "from", to: "to" } } }),
+          tile("opts", 2, { type: "schedule", query: { dataset: "good" }, options: { start: "開始", view: "day" } }),
+        ],
+      }),
+      "dashboards/nodefault.dash.json": JSON.stringify({
+        tiles: [tile("p", 0, { type: "schedule", query: { dataset: "nodefault" }, options: { lane: "担当者", start: "開始", period: { from: "from", until: "until" } } })],
+      }),
+      "dashboards/empty.dash.json": JSON.stringify({
+        tiles: [tile("e", 0, { type: "schedule", query: { dataset: "empty" }, options: { lane: "担当者", start: "開始", period: { from: "from", until: "until" } } })],
+      }),
+      "dashboards/asked.dash.json": JSON.stringify({
+        tiles: [tile("a", 0, { type: "schedule", query: { dataset: "asked" }, options: { lane: "担当者", start: "開始", period: { from: "from", until: "until" } } })],
+      }),
+    };
+    for (const [name, text] of Object.entries(files)) writeFileSync(path.join(dir, name), text);
+    const r = await checkProject(dir, { env: { DEVBI_DB: "sqlite:db/sales.sqlite" } });
+    expect(r.findings.map((f) => `${f.level} ${f.file} ${f.message}`)).toEqual([
+      'error dashboards/bad.dash.json タイル cols: options.period の to はこのダッシュボードのパラメーターにありません（SQL に -- param: to date … を書くか、dash.json の params に "type": "date" で書いてください）',
+      "error dashboards/bad.dash.json タイル cols: options.lane の「担当」は結果の列にありません（列: 担当者、行き先、開始、終了）",
+      "error dashboards/bad.dash.json タイル cols: options.details の「メモ」は結果の列にありません（列: 担当者、行き先、開始、終了）",
+      'error dashboards/bad.dash.json タイル opts: options.lane に、行に並べる列（担当者など）の名前を書いてください（"lane": "担当者"）',
+      "error dashboards/bad.dash.json タイル opts: options.view は week・two-weeks・month のどれかです",
+      "error dashboards/empty.dash.json タイル e: options.period の既定値では、最後の日（" + yesterday() + "）が最初の日（" + today() + "）より前になります（until は最後の日の次の日です。default=today+7 で 1 週）",
+      "error dashboards/nodefault.dash.json タイル p: options.period の from に既定値がありません。開いたときの日を、SQL の -- param: に default=today のように書いてください",
+      "error dashboards/nodefault.dash.json タイル p: options.period の until は 1 つの日付（date）のパラメーターにしてください（いまは text）",
+    ]);
+    expect(r.tiles.find((t) => t.id === "ok")?.note).toBe(
+      "データセット good（api/good.sql）を読むタイル。列 4 個の名前はデータベースに聞いて確かめました。行はデータベースから読むため数えていません",
+    );
   }, 60_000);
 
   it("a report whose database does not answer: its columns are not checked, and that is a note, not a warning", async () => {

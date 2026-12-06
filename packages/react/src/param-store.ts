@@ -179,7 +179,11 @@ export class DashboardParams {
     return out;
   }
 
-  /** The values that are not their default (for the URL: a link keeps today's `today`). */
+  /**
+   * The values that are not their default (for the URL: a link keeps today's `today`). A schedule's period (its
+   * `from` and `until`) goes together: when one is not its default, both are written (a link to 12/7–12/20 must not
+   * keep `from` as "today" and `until` as 12/21, a different period the next day).
+   */
   changedValues(): Record<string, ParamValue> {
     const out: Record<string, ParamValue> = {};
     for (const p of this.list) {
@@ -187,6 +191,15 @@ export class DashboardParams {
       if (v === undefined) continue;
       const def = this.defaultOf(p, this.readyChoices(p));
       if (!same(v, def)) out[p.name] = v;
+    }
+    for (const t of this.dashboard.tiles) {
+      // (options.period as written: { from, to } or { from, until }; the tile says what is wrong with it)
+      const period = t.type === "schedule" ? (t.options?.period as Record<string, unknown> | undefined) : undefined;
+      if (typeof period !== "object" || period === null) continue;
+      const names = [period.from, period.to ?? period.until].filter((n): n is string => typeof n === "string");
+      const pair = names.flatMap((n) => this.find(n) ?? []);
+      if (!pair.some((p) => Object.hasOwn(out, p.name))) continue;
+      for (const p of pair) if (this.applied[p.name] !== undefined) out[p.name] = this.applied[p.name]!;
     }
     return out;
   }

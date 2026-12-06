@@ -141,9 +141,13 @@ export function dashboardSchemas(names?: SchemaNames) {
       options: z.record(z.string(), z.unknown()).optional().describe("タイルの種類ごとの設定"),
     })
     .refine((t) => !!t.type !== !!t.component, { message: "type か component のどちらか一つを書いてください" })
-    .refine((t) => t.query?.dataset === undefined || !t.type || t.type === "table", {
-      message: "データセット（query.dataset）を読めるのは、今は表（table）と自作タイルです",
+    .refine((t) => t.query?.dataset === undefined || !t.type || t.type === "table" || t.type === "schedule", {
+      message: "データセット（query.dataset）を読めるのは、今は表（table）・予定表（schedule）と自作タイルです",
       path: ["type"],
+    })
+    .refine((t) => t.type !== "schedule" || t.query?.dataset !== undefined, {
+      message: "予定表（schedule）は、データセットの行を並べます。query に dataset を書いてください（{ \"dataset\": \"schedules\" }）",
+      path: ["query"],
     });
   const dashboard = z
     .strictObject({

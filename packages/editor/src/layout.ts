@@ -67,7 +67,14 @@ const label = (defs: Record<string, { label: string }>, name: string | undefined
  * A new tile of a built-in type, at the bottom, showing something from the start: the first measure, by month
  * when there is a time column, or by the first dimension. The property panel changes it from there.
  */
-export function newTile(type: BuiltinTileType, spec: RawDashboard, view: MetricsView | undefined, needsMetrics: boolean): RawTile {
+export function newTile(
+  type: BuiltinTileType,
+  spec: RawDashboard,
+  view: MetricsView | undefined,
+  needsMetrics: boolean,
+  /** The dataset a new schedule reads (it lays out a dataset's rows): the project's first. */
+  dataset?: string,
+): RawTile {
   const info = TILE_TYPES[type];
   const columns = spec.columns ?? 12;
   const id = freeId(type, spec.tiles.map((t) => t.id));
@@ -121,6 +128,11 @@ export function newTile(type: BuiltinTileType, spec: RawDashboard, view: Metrics
     case "markdown":
       tile.options = { text: "ここに説明を書きます。**太字**、`コード`、[リンク](https://example.com) が使えます。" };
       break;
+    case "schedule":
+      // A dataset's rows, never a metrics file's: the columns (lane, start…) are chosen in the panel.
+      tile.title = "予定表";
+      if (dataset !== undefined) tile.query = { dataset };
+      return tile;
   }
   if (title) tile.title = title;
   if (query) tile.query = needsMetrics && view ? { metrics: view.name, ...query } : query;

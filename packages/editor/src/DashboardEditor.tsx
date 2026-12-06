@@ -272,7 +272,7 @@ export function DashboardEditor({ project: given, name, dev, theme, onSaved, onC
   const add = (type: BuiltinTileType) => {
     if (!spec) return;
     const { view, needsMetrics } = viewFor(project.metrics, spec);
-    const tile = newTile(type, spec, view, needsMetrics);
+    const tile = newTile(type, spec, view, needsMetrics, Object.keys(project.datasets).sort()[0]);
     change(compact({ ...spec, tiles: [...spec.tiles, tile] }));
     setSelected(tile.id);
     added.current = tile.id;

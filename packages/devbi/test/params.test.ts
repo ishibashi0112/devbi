@@ -162,7 +162,7 @@ describe("dash.json", () => {
       "tiles.0.query.measures: dataset のクエリでは measures は使えません（並べ替えと件数は SQL か表の操作で）",
     ]);
     expect(bad({ tiles: [{ id: "t", type: "bar", x: 0, y: 0, w: 1, h: 1, query: { dataset: "x" } }] })).toEqual([
-      "tiles.0.type: データセット（query.dataset）を読めるのは、今は表（table）と自作タイルです",
+      "tiles.0.type: データセット（query.dataset）を読めるのは、今は表（table）・予定表（schedule）と自作タイルです",
     ]);
     expect(bad({ tiles: [{ id: "t", type: "table", x: 0, y: 0, w: 1, h: 1, query: { measures: ["m"], params: { a: 1 } } }] })).toEqual([
       "tiles.0.query.params: params は dataset と一緒に書きます",

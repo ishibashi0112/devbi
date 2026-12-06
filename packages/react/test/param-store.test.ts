@@ -88,6 +88,30 @@ describe("DashboardParams", () => {
     expect(s.changedValues()).toEqual({ regions: ["近畿"] });
   });
 
+  it("writes a schedule's period as a pair: a link keeps the days it showed", () => {
+    const days: Record<string, DatasetInfo> = {
+      schedules: {
+        parameters: [
+          { name: "from", type: "date", default: "today", hidden: true },
+          { name: "until", type: "date", default: "today+7", hidden: true },
+          { name: "section", type: "text", optional: true },
+        ],
+      },
+    };
+    const plan = { id: "plan", x: 0, y: 0, w: 12, h: 8, type: "schedule", query: { dataset: "schedules" }, options: { lane: "a", start: "b", period: { from: "from", until: "until" } } };
+    const dashboard = defineDashboard({ title: "t", tiles: [plan] }, "t", "dashboards/t.dash.json");
+    const s = new DashboardParams(dashboard, days, reader().read, {}, NOW);
+    expect(s.changedValues()).toEqual({});
+    // 2週 from today: from is still its default (today), until is not.
+    s.setValues({ from: "2026-11-23", until: "2026-12-07" });
+    expect(s.changedValues()).toEqual({ from: "2026-11-23", until: "2026-12-07" });
+    s.set("section", "営業");
+    expect(s.changedValues()).toEqual({ from: "2026-11-23", until: "2026-12-07", section: "営業" });
+    // Back to today's week: both are their defaults again.
+    s.setValues({ from: "2026-11-23", until: "2026-11-30" });
+    expect(s.changedValues()).toEqual({ section: "営業" });
+  });
+
   it("says which required values are missing", () => {
     const { s } = store({ tiles: [linesTile] }, { regions: ["関東"] });
     s.set("from", undefined);

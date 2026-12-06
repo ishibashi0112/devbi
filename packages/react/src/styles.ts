@@ -9,6 +9,17 @@ const LIGHT = `
     --devbi-accent-soft: rgba(59, 111, 224, 0.14);
     --devbi-up: #12805c;
     --devbi-down: #c4320a;
+    --devbi-blue: #257de0;
+    --devbi-orange: #f47230;
+    --devbi-aqua: #00b894;
+    --devbi-yellow: #f2a600;
+    --devbi-magenta: #ee7fac;
+    --devbi-green: #008a17;
+    --devbi-violet: #6a4ce2;
+    --devbi-red: #ec4647;
+    --devbi-gray: #8a8f98;
+    --devbi-saturday: #2f6fd0;
+    --devbi-sunday: #d1373a;
 `;
 
 /** The dark colors: under the OS's dark mode (unless `data-theme="light"`), or with `data-theme="dark"`. */
@@ -22,6 +33,17 @@ const DARK = `
     --devbi-accent-soft: rgba(124, 156, 245, 0.18);
     --devbi-up: #4cc38a;
     --devbi-down: #ff8a65;
+    --devbi-blue: #338ced;
+    --devbi-orange: #e76624;
+    --devbi-aqua: #00a888;
+    --devbi-yellow: #d28e05;
+    --devbi-magenta: #e24d8b;
+    --devbi-green: #0aac23;
+    --devbi-violet: #9887ef;
+    --devbi-red: #eb6263;
+    --devbi-gray: #7d8590;
+    --devbi-saturday: #79a8f5;
+    --devbi-sunday: #ff7b72;
 `;
 
 /** DevBI's font, also on the table's popups, which sit outside `.devbi-root`. */

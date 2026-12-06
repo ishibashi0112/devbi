@@ -299,6 +299,7 @@ revenue_fytd: { of: revenue, running: fiscal_year }   # 年度の始まりで戻
 | `area` | 積み上げ面グラフ | `bar` と同じ（系列は大きい順に積む） | | その値を選ぶ |
 | `barlist` | 横棒のランキング | 最初の軸を最初の指標で | | 行でその値を選ぶ |
 | `table` | 表（[spreadsheet-grid](https://github.com/ishibashi0112/datasheet-grid)、読み取り専用） | すべての列（数値の列は見出しも右寄せ）。列の見出しの ⋮（キーボードではセルで Alt+↓、Mac は Option+↓）で並べ替えと列幅の調整。セルを選んで Ctrl+C（Mac は ⌘+C）で、表示どおりの文字でコピーし、Excel に貼れる | | 行のクリック（またはセルで Enter かスペース）で、その行の軸と時間の値を選ぶ。もう一度で解除。Shift・⌘・Ctrl を押したままのクリックは、コピーする範囲を広げるだけ |
+| `schedule` | 予定表（担当者 × 日の表。狭い画面では日ごとの一覧） | データセット（`query.dataset`）の 1 行が 1 つの予定（[下記](#予定表schedule)） | `lane`・`start`・`end`・`text`・`color`・`colors`・`details`・`period`・`view` | 予定のクリックで、その行の列を出す |
 | `pivot` | クロス集計 | 1 つの項目を列に、残りの軸を行に、最初の指標をセルに。合計の行と列つき | `columns`: 列にする項目（既定は最後の軸か時間）。`totals: false` で合計を消す | 列見出し・行で選ぶ |
 | `explore` | 明細を自由に集計する表とグラフ（[Perspective](https://perspective.finos.org/)） | 指標ファイルの `model` の行をそのまま（集計しない）。`query` は `metrics`・`filters`・`limit`・`period` だけ（[下記](#探索explore)） | `layout`: 開いたときの並べ方 | なし（ほかのタイルの選択と期間で絞られる） |
 | `select` | 値の一覧から選ぶ | 最初の軸の値（指標があれば値も表示）。9 件以上で検索欄が出る | `multiple: false` で 1 つだけ選ぶ | チェックで選ぶ |
@@ -567,7 +568,7 @@ interface DatasetRegistry {
 
 確かめること:
 
-1. 開発サーバーが読むときと同じ検証。metrics.yaml・dash.json の書き方、`model` が読むデータのファイルと `api/` の SQL があるか、自作タイルのファイルがあるか。`api/*.sql` は、どのダッシュボードも使っていないものも読み、読めないもの（SELECT か WITH の文でない、`-- roles:`・`-- access:` の書き間違いなど）はその SQL ファイルのエラーにします（`devbi-serve` が `api/schema` でエラーを返すもの）。[データセットのタイル](#データセットを読むタイルquerydataset)の `api/` の SQL があって読めるか、`query.params` の名前、パラメーターの欄にまとめられるか（型の違い、候補の輪など）
+1. 開発サーバーが読むときと同じ検証。metrics.yaml・dash.json の書き方、`model` が読むデータのファイルと `api/` の SQL があるか、自作タイルのファイルがあるか。`api/*.sql` は、どのダッシュボードも使っていないものも読み、読めないもの（SELECT か WITH の文でない、`-- roles:`・`-- access:` の書き間違いなど）はその SQL ファイルのエラーにします（`devbi-serve` が `api/schema` でエラーを返すもの）。[データセットのタイル](#データセットを読むタイルquerydataset)の `api/` の SQL があって読めるか、`query.params` の名前、パラメーターの欄にまとめられるか（型の違い、候補の輪など）。[予定表](#予定表schedule)の `options` の書き方と、`period` のパラメーター（欄にあるか、`date` か、既定値があるか）
 2. 指標ファイルごとに、`model` の SQL をデータに流す（行数を出し、0 行なら注意）。`time` の列（日付か日時になっているか）、軸を一つずつ、指標を一つずつ流す（`compare` と `running` の指標は `time: month` でも）
 3. タイルごとに、`query` を SQL にしてデータに流す（行数を出し、0 行なら注意）。`date-range` に最初の期間（`options.default`）があれば、画面を開いたときと同じく、その `time` の列を持つ指標ファイルのタイルをその期間で流す（比較の指標にも値が出る）。`"period": false` のタイルは期間なしで流す。画面が使わない `default`（ない期間の名前や、`fiscal_year_start` のない指標ファイルでの年度）は注意。タイルの種類が要る形か（kpi には指標、bar・line・area には指標と時間か軸、barlist には軸と指標、select には軸、pivot には指標と `options.columns` の列）。自作タイルは、画面と同じく dash.json の `query`、なければファイルの `export const query`（Vite で読む）を流す。`explore` は明細の行を読む SQL を流し、行数を出す（`limit` を超えるときと、`query` に使わないキー（`measures` など）があるときは注意。`--values` では最初の行を `model` の列のまま出す）
 
@@ -593,7 +594,7 @@ dashboards/sales.dash.json: タイル 14（クエリを実行 9、date-range の
 - DuckDB のエラー（`Binder Error` など）は DuckDB の英語のままです。`Candidate bindings` は、近い名前の列の候補です
 - 期間は `date-range` の最初の期間だけです（`default` がない・`all` なら全期間）。ほかの期間を選んだときの数字と、ほかのタイルのクリックでの絞り込みは確かめません
 - データセットのタイル（`query.dataset`）は、パラメーターの値でデータベースから読むので、流しません（行数の代わりに「データセット … を読むタイル」と出します）。`api/` と `dashboards/` があれば、`models/` のないプロジェクトでも動きます
-- データベースにつながるときは、データセットの結果の列をデータベースに聞いて（[`pnpm gen`](#データセットの行の型) と同じく、行は読みません）、表の `options.columns`・`options.groupBy`・`options.click` と列の `open` の列の名前（エラーはタイルに）と、SQL の `-- key:` の列の名前（エラーは SQL ファイルに 1 回）を確かめます。タイルの行は「列 6 個の名前はデータベースに聞いて確かめました。」のようになります。つながらないとき（接続先がない、つなげない、20 秒たっても答えない）は名前を確かめず、「データベースにつながらないため、列の名前は確かめていません。」と出します（同じ接続先のほかのデータセットには、もう聞きに行きません）。SQL が間違っていてデータベースが答えないときは、その SQL ファイルに注意を 1 回出します
+- データベースにつながるときは、データセットの結果の列をデータベースに聞いて（[`pnpm gen`](#データセットの行の型) と同じく、行は読みません）、表の `options.columns`・`options.groupBy`・`options.click` と列の `open` の列の名前、予定表の `options` の列の名前（エラーはタイルに）と、SQL の `-- key:` の列の名前（エラーは SQL ファイルに 1 回）を確かめます。タイルの行は「列 6 個の名前はデータベースに聞いて確かめました。」のようになります。つながらないとき（接続先がない、つなげない、20 秒たっても答えない）は名前を確かめず、「データベースにつながらないため、列の名前は確かめていません。」と出します（同じ接続先のほかのデータセットには、もう聞きに行きません）。SQL が間違っていてデータベースが答えないときは、その SQL ファイルに注意を 1 回出します
 - 確かめないもの: 接続先がないときの `read_api`（注意）、URL のデータ、DuckDB の拡張（Parquet、JSON、`current_date` の icu など）をインターネットから取ってこられないときのその SQL（注意）、Node で読み込めない自作タイル（`window` を読むなど。プロジェクトの vite.config も使わないので、そこでの設定が要るものも。注意）、自作タイルが `query` の外で読むデータ、見た目（色・幅・高さ）
 
 `--values` を付けると、タイルごとに、結果の最初の行を画面と同じ書式で出します。作ったダッシュボードの数字を、人が知っている数字や `devbi-inspect --sql` で別に数えた数字と比べるときに使います。
@@ -804,7 +805,7 @@ pnpm add -D @devbi/editor
 | 見出し | `title`。空にするとキーを消す |
 | 名前（id） | `id`。Enter を押すか、欄を出たとき（ほかのタイルを押したときも）に変わる。空や、ほかのタイルと同じ名前にはできない |
 | データの元 | 表（`table`）で、`api/` に SQL があるときだけ。「指標ファイル（集計する）」か「データセット（api/ の SQL）」（[データセットを読むタイル](#データセットを読むタイルquerydataset)）。データセットにすると `query` を `{ "dataset": "<名前の順で最初のデータセット>" }` にし、指標ファイルに戻すと `query` を新しいタイルと同じに、`options` の列・グループ・合計・検索・行のクリックを消す |
-| データセット | `query.dataset`。ほかのデータセットにすると、`query.params` と、`options` の `columns`・`groupBy`・`click`（前のデータセットのパラメーターと列の名前）を消す。パラメーターは名前を出すだけで、値はダッシュボードの欄で変える（タイルだけの値や欄の名前は `query.params`、SQL と `-- param:` は `api/<名前>.sql` で書きかえる） |
+| データセット | `query.dataset`（`schedule` は、いつもデータセット。足したときは名前の順で最初のデータセット）。ほかのデータセットにすると、`query.params` と、`options` の `columns`・`groupBy`・`click`（前のデータセットのパラメーターと列の名前）を消す。パラメーターは名前を出すだけで、値はダッシュボードの欄で変える（タイルだけの値や欄の名前は `query.params`、SQL と `-- param:` は `api/<名前>.sql` で書きかえる） |
 | 列（データセット） | `options.columns` と `options.groupBy`。開発サーバーの [`api/describe`](#api-の形) で、データベースに結果の列（名前とデータベースの型）を聞いて並べる。チェックで出すか（全部外すことはできない）、↑ で 1 つ前へ、⋯ で列の見出し `label`・数の書式 `format`・集計 `agg`・はじめは隠す `hidden`・グループ（`groupBy` に足す・外す。出していない列でも）。チェックを外すと `columns` から消える（その列の見出しなどは、設定欄でほかのタイルを選ぶまでは、チェックし直すと戻る）。全部の列を SQL の順で何も書かないときは `columns` を消す。「全部の列を SQL の順に戻す」でも消す。`columns` に書いて結果にない列は「（結果にありません）」と出るので外す。データベースが答えないときは、わけと「もう一度」を出し、`options` の `columns`・`groupBy` に書いてある列だけ並べる（`columns` がなければ、答えるまで列は選べない）。書いてある列は、キーの順もそのまま（足したキーはいつもの順に入る）。`width`・`style` などほかのキーも残す（「表示」の「列」の JSON で書く） |
 | 書き方 | 「指標と軸を選ぶ」「Malloy で書く」「SQL で書く」。Malloy か SQL にすると、`query` の指標・軸・期間の単位・並び順・件数を消し、`query.malloy`（`query.sql`）に、指標ファイルの最初の軸ごとの件数（時間のグラフなら月ごと）を数えるクエリを書く。戻すと、新しいタイルと同じ指標と軸から始める（クエリが読んでいた指標ファイルがダッシュボードのものでなければ、`query.metrics` に書く）。`explore` では出ない |
 | Malloy / SQL | `query.malloy` / `query.sql`。欄を出たとき（⌘Enter、⌘S、ほかのタイルを押したときも）に書き、タイルに出る。間違いはタイルに出る。空にはできない |
@@ -815,7 +816,7 @@ pnpm add -D @devbi/editor
 | 絞り込み | `query.filters`。軸は、データにある値から選ぶ（`in`。9 件以上で検索欄）。時間の列は、始まりの日と終わりの日（終わりの日を含む。ファイルには次の日を書く: `between` は 始まり ≦ 値 ＜ 終わり）。値を 1 つも選んでいない・日付がない絞り込みは書かない（欄は「やめる」まで残る）。ほかの形の絞り込みは書いたまま見せ、消すことだけできる |
 | 並び順 | `query.sort`。結果の列（選んだ指標・軸・時間）から。大きい順は `"-revenue"` のように先頭に `-` |
 | 件数 | `query.limit`。空でキーを消す（`explore` では、空のとき 100,000 行まで） |
-| 表示 | `options`。種類ごとの設定（`pivot` の列にする項目・合計の行と列、`select` の複数選べる、`date-range` の最初の期間・指標ファイル、`markdown` の本文、`explore` の最初の並べ方）。「既定」でキーを消す。`explore` の最初の並べ方は JSON で書き、欄を出たとき（ほかのタイルを押したとき、⌘S のときも）に、`{ }` の形の JSON なら書きます。書くと、タイルはその並べ方で始め直します（読めないときは、そのわけを欄の下に出し、ファイルは変えません。空にするとキーを消す） |
+| 表示 | `options`。種類ごとの設定（`schedule` の列の名前・色・期間のパラメーター、`pivot` の列にする項目・合計の行と列、`select` の複数選べる、`date-range` の最初の期間・指標ファイル、`markdown` の本文、`explore` の最初の並べ方）。「既定」でキーを消す。`explore` の最初の並べ方は JSON で書き、欄を出たとき（ほかのタイルを押したとき、⌘S のときも）に、`{ }` の形の JSON なら書きます。書くと、タイルはその並べ方で始め直します（読めないときは、そのわけを欄の下に出し、ファイルは変えません。空にするとキーを消す） |
 | ダッシュボード | 見出し `title`、説明 `description`、指標ファイル `metrics` |
 
 - 変えると、そのタイルにすぐ出ます。集計し直すのは変えたタイルだけで、期間などの選択はそのままです（期間のタイルの「最初の期間」を変えたときは、その期間から始め直します）。
@@ -1535,7 +1536,7 @@ SSRS のレポートのように、`api/<名前>.sql`（データセット）の
 
 ### データセットを読むタイル（`query.dataset`）
 
-- `query.dataset` に `api/` のファイル名（`.sql` なし）を書きます。今は表（`table`）と自作タイルだけです。
+- `query.dataset` に `api/` のファイル名（`.sql` なし）を書きます。今は表（`table`）、[予定表](#予定表schedule)（`schedule`）と自作タイルだけです。
 - `query` には `dataset` と `params` だけを書きます。`measures`・`filters`・`sort`・`limit` などとは一緒に書けません（並べ替えと件数は SQL の中に書きます）。
 - 列は、`options.columns`（[下](#表の-options)）を書かなければ SQL の結果のとおりの順と名前です。数の列は右寄せで 3 桁区切り、日付と日時の列は `2026/4/1` の形です。`-- key:` の列は、数でも区切りません。
 - 期間（`date-range`）とほかのタイルのクリックでの選択は、データセットのタイルにはかかりません。データセットのタイルの行をクリックしても、ほかのタイルは絞りません。値で絞るのはパラメーターです（行のクリックで値を入れるのは `options.click`）。指標ファイルのタイルと同じダッシュボードに並べられます。
@@ -1673,6 +1674,78 @@ SSRS のドリルスルー（テキスト ボックスの「アクション」�
 - 「Excel」「CSV」は、そのときの絞り込み・並べ替え・検索欄で、サーバーから全部の行を読んで書きます（見えている列とその順。合計の行はサーバーが数えたもの）。絞り込みも並べ替えもないときは、データセットの SQL をそのまま実行した順です（SQL の `ORDER BY` の順。同じ値の行どうしや、`ORDER BY` のない SQL では、表の順と違うことがあります）。サーバーの行数の上限（既定 100 万行）を超えると、「… 行を超えました。表の絞り込みかパラメーターで絞ってください」と出ます。「印刷・PDF」は、画面に見えている行です。
 - サーバーが読めなかったとき（並べ替えられない型の列で並べ替えたなど）は、表の上にサーバーのメッセージが、表の下に「行の取得に失敗しました」と「再試行」が出ます。データベースが混んでいるときは 503 で、少し待って「再試行」を押します。
 - スクロールや絞り込みのたびに SQL が走るので、データセットの SQL は、パラメーターで絞ったあとの行が数十万行くらいまでに収まる形にします（パラメーターの既定値で全部の年を読まないなど）。同じ人の要求は同時に 3 つまで、1 つの接続先で 4 つまでです（[API の形](#api-の形)）。
+
+### 予定表（`schedule`）
+
+担当者の訪問・作業の予定のような「だれが・いつ・何を」の行を、担当者 × 日の表に並べます。予定はデータセット（`api/<名前>.sql`）が会社のデータベースから読むので、予定を別のサービスに写して合わせる必要がありません。スマホのような狭い画面では、日ごとの一覧になります。サンプルは `examples/sales/dashboards/schedule.dash.json`（「担当者の予定」）と `api/schedules.sql` です。
+
+```json
+{
+  "id": "plan", "x": 0, "y": 0, "w": 12, "h": 10, "type": "schedule", "title": "予定表",
+  "query": { "dataset": "schedules" },
+  "options": {
+    "lane": "担当者",
+    "start": "開始",
+    "end": "終了",
+    "text": "行き先",
+    "color": "種類",
+    "colors": { "訪問": "blue", "作業": "aqua", "社内": "yellow", "出張": "red", "休み": "gray" },
+    "details": ["種類", "行き先", "開始", "終了", "顧客", "メモ", "課"],
+    "period": { "from": "from", "until": "until" }
+  }
+}
+```
+
+```sql
+-- param: from date label=期間（から） default=today hidden
+-- param: until date label=期間（の次の日） default=today+7 hidden
+-- param: section text label=課 optional values=sections
+SELECT st.name AS 担当者, st.section AS 課, s.id AS 予定ID, s.kind AS 種類, s.title AS 行き先,
+       s.starts_at AS 開始, s.ends_at AS 終了, c.name AS 顧客, s.note AS メモ
+  FROM staff st
+  LEFT JOIN schedules s ON s.staff_id = st.id AND s.starts_at < :until AND s.ends_at >= :from
+  LEFT JOIN customers c ON c.id = s.customer_id
+ WHERE (:section IS NULL OR st.section = :section)
+ ORDER BY st.sort_order, s.starts_at
+```
+
+SQL の結果の 1 行が 1 つの予定です。`options` で、どの列を何に使うかを決めます。
+
+| キー | 中身 |
+| --- | --- |
+| `lane` | 行にする列（担当者、車、部屋など。要る）。行は、その値が結果に出てきた順（SQL の `ORDER BY` の順）。空の値は「（空欄）」の行 |
+| `start` | 予定の最初の日の列（要る）。日付か日時。時刻があれば、予定の前に `9:00–10:00` のように出す |
+| `end` | 予定の最後の日の列。日付ならその日まで（その日を含む）、日時ならその時刻まで。何日も続く予定は、どの日のマスにも出す（最初の日は `9:00〜12/3 17:00`、次の日からは `〜12/3 17:00`）。書かなければ `start` の日だけ。`start` より前の値も `start` の日だけ |
+| `text` | 予定に出す文字の列（行き先、件名）。書かなければ、ほかのキー（`lane`・`start`・`end`・`color`）で使っていない最初の列 |
+| `color` | 予定を色分けする列（種類など）。上に、その期間に出てくる値と色の見本が並ぶ。色だけに頼らないよう、読み上げにも値を入れる |
+| `colors` | 値ごとの色: `{ "訪問": "blue", "休み": "gray" }`（数の値は `"1000"` のように、3 桁の区切りなしで書く）。色は `blue`・`orange`・`aqua`・`yellow`・`magenta`・`green`・`violet`・`red`（グラフの系列の 8 色）と `gray`（目立たせないもの）。書かない値は、まだ使っていない色をこの順に、値が出てきた順に（8 色を使い切ったら `gray`）。ページを開いている間、値の色は変わらない。同じ日のマスにはどの色どうしも並ぶので、4 色くらいまでにします。`blue`・`aqua`・`yellow`・`red` は、色覚の多様性があっても見分けやすい組み合わせです（`blue` と `violet`、`orange` と `green` は見分けにくい） |
+| `details` | 予定をクリックしたときに出す列とその順。書かなければ全部の列（`lane` の列は、いつもいちばん上） |
+| `period` | 出す日を、ダッシュボードの日付のパラメーターから読み、日を動かすときに書きかえる: `{ "from": "from", "until": "until" }` か `{ "from": "from", "to": "to" }`（下記）。書かなければ、タイルが自分で日を持ち、読んだ行のうちその日の分を出す |
+| `view` | `period` がないときの、開いたときの日の数: `week`（1 週。既定）・`two-weeks`（2 週）・`month`（月） |
+
+**日の動かし方**: 上の ‹ と › で前と次の期間、「今日」で今日からの期間（月なら今月）、「1週」「2週」「月」で日の数を変えます。1 週と 2 週は 7 日と 14 日で、今日が出ているときは今日から、出ていないときは出ている最初の日からです。月は 1 日から末日までです。今日は見る人の PC の日付で、その日の列に色が付きます。土曜と日曜は日付の色が変わります。62 日より長い期間は、最初の 62 日だけを出し、そう書きます。
+
+**期間のパラメーター（`period`）**: 何年分もある予定の表を全部読まないように、SQL が見ている期間の分だけを読むようにします。
+
+- 出す日は、パラメーター `from` の日から、`to` の日まで（`to` は最後の日）か、`until` の前の日まで（`until` は最後の日の次の日）です。‹ › などで日を動かすと、タイルがこの 2 つのパラメーターを書きかえ、SQL がその期間で読み直します（同じ期間に戻したときは、覚えておいた結果を出します）。
+- 日時の列の予定は、`until` で `s.starts_at < :until AND s.ends_at >= :from` と書くと、その期間にかかる予定を（前の期間から続く予定も）どのデータベースでも同じに読めます。日付の列なら `to` で `s.start_date <= :to AND s.end_date >= :from` と書けます。
+- 2 つのパラメーターは 1 つの日付（`date`。`date[]` は使えません）にして、既定値（開いたときの日。`default=today` と `default=today+7`、`to` なら `default=today+6`）を書きます。ふつうは `hidden` で欄を出しません。ほかのパラメーター（上の課など）はふつうの欄に出ます。`devbi-check` がこれらを確かめます（パラメーターがない、1 つの日付でない、`hidden` か `optional` なのに既定値がない、既定値の期間が最後の日から始まる（`until` を `default=today` にしたなど）はエラー）。
+- 日を動かすと、アドレスに 2 つのパラメーターがそろって残ります（`#/schedule?from=2026-12-07&until=2026-12-21`）。そのアドレスをリンクで送ると、同じ日が開きます。今日からの 1 週（どちらも既定値）のときは、アドレスに書かず、あとで開いてもその日からの 1 週です。埋め込みの `params` でも、開く期間を渡せます。
+- 期間の値がおかしいとき（アドレスを手で書き、最後の日が最初の日より前など）は、予定表の代わりにそのわけと「今日」のボタンを出します（「今日」で今日からの期間に戻ります）。
+
+**予定のない人も行に出す**: 予定の表から読むと、その期間に予定のない人の行が出ません。上の SQL のように、人の表から予定の表を `LEFT JOIN` し、期間の条件は `ON` に書きます（`WHERE` に書くと、予定のない人が消えます）。`start` が NULL の行は、行の名前だけになります。
+
+**日付と時刻**: データベースの日付と時刻を、そのまま（見る人の PC の時間帯でずらさずに）使います。日付と時刻を文字で持つ列（SQLite など）は、`2026-12-07`、`2026-12-07 09:30`、`2026/12/7 9:30` の形を読みます。日付として読めない `start` の行は出さずに、何行あったかを表の上に書きます。終わりが 0:00 ちょうどの日時は、日付だけと同じに読んで、その日を含みます。終日の予定を「12/7 0:00〜12/8 0:00」のように次の日の 0:00 で持つデータベースでは、SQL で 1 秒引いた値を返します（SQL Server なら `DATEADD(second, -1, s.ends_at) AS 終了`）。
+
+**狭い画面（スマホ）**: タイルの幅が 600px より狭いと、日ごとの一覧になります（横にスクロールしません）。「全員」では、その日の予定を、人の名前を付けて行の順に並べます。上の選び欄で 1 人を選ぶと、その人の予定だけになり、選んだ人はその端末に覚えておきます（現場の人が、毎回自分を選ばずに済むように）。予定のボタンは、指で押せる高さ（44px）です。
+
+**予定の詳しい中身**: 予定をクリック（Enter・Space）すると、その行の `details` の列を画面の上に出します（スマホでは画面の下から）。Escape、「閉じる」、外側のクリックで閉じ、クリックした予定に戻ります。空の値は「—」です。
+
+**読んでいる間と、読めなかったとき**: 日を動かしてから答えが来るまでは、表を薄くし、「予定なし」とは出しません。データベースが答えなかったとき（時間切れ、行が多すぎるなど）は、表の上にそのわけを出します。‹ › や「1週」で、ほかの日を読み直せます。
+
+- 「Excel」「CSV」は、今の期間で読んだ行を、SQL の結果のまま表で書きます（2 行目にパラメーターの値）。「印刷・PDF」は、画面に見えている表を印刷します（‹ › などのボタンは出しません）。
+- 今は見るだけです。予定の入力（空いたマスで足す、予定を直す・消す）は、[書き戻しの設計](design/write-back.md)のとおりに、あとで足します。
+- GUI エディタでは、「データ」でデータセットを選び、`lane` などの列の名前は「表示」に書きます。
 
 ### パラメーターの欄
 
@@ -2368,7 +2441,7 @@ C:\inetpub\catalog\index.html: プロジェクト 3、ダッシュボード 8、
 | `DevbiProvider` | `<Dashboard>` の中で使っている文脈。自分でタイルを並べるとき用。`waitForApply` を付けると、データセットのタイルは `applyDraft()`（パラメーターの欄の「表示」）が呼ばれるまで読まない（`<Dashboard>` は `"onOpen": "wait"` のときに付ける）。`onOpenDashboard` は表のセルの `open` で呼ぶ関数 |
 | `createEngine({ bundle, baseUrl?, apiUrl?, fetch?, snapshots?, extensionRepository?, debug? })` | DuckDB-wasm を立ち上げる。`apiUrl` は `read_api` の API の場所（既定は `baseUrl` の下の `api/`。最後の `/` はなくてもよい）、`fetch` は API を呼ぶときに使う関数（ヘッダーを足すときなど）。`query(sql)`（結果はキャッシュする）、`table(sql)`（Arrow の表だけ。キャッシュしない。多い行用）と `loadView(view, { apiUrl?, fetch? })` を持つ（`loadView` に渡すと、そのビューだけほかの API から読む。同じエンジンで、API ごとに別の表になる。`useDevbi().engine` の `loadView(view)` は、そのダッシュボードの API と `fetch` で読む）。`snapshots` は[スナップショット](#毎朝のスナップショット)から読む SQL の名前と時刻で、`snapshotsOf(view)` はそのビューが読んだスナップショットと、作られた時刻を返す。ふつうは `<DevbiApp>` が自動で作る。エンジンのコード（DuckDB-wasm の JS と Apache Arrow）は最初の呼び出しで別のファイルとして読む |
 | `DashboardSelection` | クロスフィルタの状態（`set`、`clear`、`own`、`filtersFor`、`entries`、`subscribe`） |
-| `builtinTiles` | 組み込みタイルの一覧（`type` → `{ component }`。キーは組み込みの種類の名前だけなので `builtinTiles.bar.component` と書ける）。グラフ（`bar`、`line`、`area`）と `table` は `React.lazy` で、Observable Plot と spreadsheet-grid は、はじめて使うときに読む。自分で描くときは `<C {...props} />` の形で、`<Suspense>` の中に置く（関数として呼ばない。自作タイルは、もとから `<Suspense>` の中）。「[コードにする](#コードにする)」で書き出したファイルが使う |
+| `builtinTiles` | 組み込みタイルの一覧（`type` → `{ component }`。キーは組み込みの種類の名前だけなので `builtinTiles.bar.component` と書ける）。グラフ（`bar`、`line`、`area`）と `table`、`schedule` は `React.lazy` で、Observable Plot と spreadsheet-grid と予定表は、はじめて使うときに読む。自分で描くときは `<C {...props} />` の形で、`<Suspense>` の中に置く（関数として呼ばない。自作タイルは、もとから `<Suspense>` の中）。「[コードにする](#コードにする)」で書き出したファイルが使う |
 | `renderMarkdown(text)` | `markdown` タイルの描画を React の要素で返す（HTML は解釈しない） |
 
 DuckDB-wasm のエンジンはページに 1 つで、ダッシュボードを切り替えても、API の場所が違うダッシュボードを並べても使い回します。同じ SQL の結果はページを開いている間キャッシュします。
@@ -2405,6 +2478,7 @@ DuckDB-wasm のエンジンはページに 1 つで、ダッシュボードを�
 | `getMeasure(view, name)` / `getDimension(view, name)` | 名前で引く |
 | `defineQuery(query)` / `RowOf<typeof query>` | 名前を検査するクエリと、その行の型（[自作タイル](#自作タイルjsx)） |
 | `dashboardJsonSchema(names?)` / `metricsJsonSchema()` | dash.json と metrics.yaml の JSON Schema。`names`（`{ metrics, measures, dimensions, fields }`）を渡すと、その名前だけを許す |
+| `scheduleOptions(options)` / `scheduleColumnProblems(options, columns)` / `schedulePeriodParams(options)` / `scheduleLayout(rows, options, days)` / `scheduleColor(value, colors, assigned)` | [予定表](#予定表schedule)の `options` の読み取りと間違い（`{ options, problems }`）/ 結果にない列 / `period` のパラメーターの名前 / どの予定をどのマスに出すか（`{ lanes, cells, invalid }`）/ 値の色。日付は `YYYY-MM-DD` の文字で扱う（`dayAndTime(value)`、`addDays`、`daysOf`、`periodOf(view, day)`、`shiftPeriod`、`viewOf` も）。画面と `devbi-check` が使う |
 | `dateRangePresets(max, fiscalYearStart?)` | `date-range` の期間の一覧（`{ key, label, range: [始まり, 終わり) \| null }`）。データの最終日 `max` から数える。画面と `devbi-check` が使う |
 | `TILE_TYPES` / `TILE_TYPE_NAMES` / `DATE_RANGE_PRESETS` | 組み込みタイルの種類（`label` は短い名前、`description`、`options`、`size` は GUI エディタで足したときの大きさ）、`date-range` の期間の名前。`options` のそれぞれ（`TileOptionSchema`）には、GUI エディタの設定欄の名前 `label`、`enum` の値の名前 `enumLabels`（JSON Schema の `enumDescriptions` にもなり、VS Code の補完に出る）、入れ方 `input`（`text` は複数行、`field` は軸か時間の列、`metrics` は指標ファイル、`json` は JSON で書くオブジェクト）がある。`rows: true` の種類（`explore`）は、`model` の行を読み、`query` は `metrics`・`filters`・`limit`・`period` だけを使う |
 | 型 | `Query`、`Filter`、`Row`、`Scalar`、`FieldInfo`、`TileSpec`、`TileProps`、`Grain`、`MetricsView`、`Dashboard`、`MetricsRegistry`・`DatasetRegistry`（`.devbi/env.d.ts` が名前と行の型を足す）、`DatasetName`・`DatasetRow<名前>` など |
@@ -2435,6 +2509,8 @@ DuckDB-wasm のエンジンはページに 1 つで、ダッシュボードを�
 | `--devbi-accent` / `--devbi-accent-soft` | 強調と選択 | `#3b6fe0` / `#7c9cf5` |
 | `--devbi-up` / `--devbi-down` | 前年比などの良し悪し | `#12805c`・`#c4320a` / `#4cc38a`・`#ff8a65` |
 | `--devbi-radius` | タイルの角の丸み | `10px` |
+| `--devbi-blue`・`--devbi-orange`・`--devbi-aqua`・`--devbi-yellow`・`--devbi-magenta`・`--devbi-green`・`--devbi-violet`・`--devbi-red`・`--devbi-gray` | [予定表](#予定表schedule)の予定の色（`options.colors` の名前） | `#257de0`・`#f47230`・`#00b894`・`#f2a600`・`#ee7fac`・`#008a17`・`#6a4ce2`・`#ec4647`・`#8a8f98` / `#338ced`・`#e76624`・`#00a888`・`#d28e05`・`#e24d8b`・`#0aac23`・`#9887ef`・`#eb6263`・`#7d8590` |
+| `--devbi-saturday` / `--devbi-sunday` | 予定表の土曜と日曜の日付 | `#2f6fd0`・`#d1373a` / `#79a8f5`・`#ff7b72` |
 
 印刷（「印刷・PDF」とブラウザの印刷）では、背景を白（`--devbi-bg: #ffffff`）にし、ダークの色が効くところ（OS のダークモードや `data-theme="dark"`）にはライトの色を入れます。上のように `.devbi-root` で変えた色は、紙の上でもそのままです。紙の上だけ色を変えるときは、`@media print { .devbi-root.devbi-root { --devbi-accent: …; } }` のように書きます（クラスを 2 つ重ねると、ダークモードから印刷するときも効きます）。
 

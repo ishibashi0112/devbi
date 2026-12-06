@@ -1,0 +1,30 @@
+{
+  "$schema": "../.devbi/dash.schema.json",
+  "title": "担当者の予定",
+  "description": "担当者 × 日の予定表（api/schedules.sql）。‹ 今日 › と 1週・2週・月で日を動かし、予定をクリックで詳しく。スマホでは日ごとの一覧",
+  "tiles": [
+    {
+      "id": "plan",
+      "x": 0, "y": 0, "w": 12, "h": 10,
+      "type": "schedule",
+      "title": "予定表",
+      "query": { "dataset": "schedules" },
+      "options": {
+        "lane": "担当者",
+        "start": "開始",
+        "end": "終了",
+        "text": "行き先",
+        "color": "種類",
+        "colors": {
+          "訪問": "blue",
+          "作業": "aqua",
+          "社内": "yellow",
+          "出張": "red",
+          "休み": "gray"
+        },
+        "details": ["種類", "行き先", "開始", "終了", "顧客", "メモ", "課"],
+        "period": { "from": "from", "until": "until" }
+      }
+    }
+  ]
+}
