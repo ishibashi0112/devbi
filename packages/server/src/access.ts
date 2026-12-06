@@ -159,7 +159,7 @@ const FIRST_WORD = /^\s*--\s*([A-Za-z_]+)(\s*:)?/;
 const LATE_LINE = /(?:^|[^A-Za-z0-9_])(roles|access)\s*:(?!:)/i;
 
 /** Whether `a` becomes `b` with at most one letter added, removed, changed, or two side by side swapped. */
-function oneEditAway(a: string, b: string): boolean {
+export function oneEditAway(a: string, b: string): boolean {
   if (a === b) return true;
   if (Math.abs(a.length - b.length) > 1) return false;
   if (a.length === b.length) {

@@ -192,7 +192,7 @@ export function parseDataset(name: string, text: string, dialect?: Dialect, rel 
 }
 
 /** Whether the parameter at sql[start, end) is all there is in `IN (…)` (NOT IN too), spaces aside. */
-function inList(sql: string, start: number, end: number): boolean {
+export function inList(sql: string, start: number, end: number): boolean {
   const space = (c: string | undefined) => c !== undefined && /\s/.test(c);
   let j = end;
   while (space(sql[j])) j++;

@@ -558,6 +558,47 @@ GUI エディタの設定欄で、データセットの表の列を、データ�
 | 300 | `api/schedules.sql` の `default=today+7` を消して `pnpm check`。戻す | ✗「options.period の until に既定値がありません。開いたときの日を、SQL の -- param: に default=today（until なら default=today+7）のように書いてください」 |
 | 301 | 開発サーバー（`pnpm --filter devbi-example-sales dev`）の <http://localhost:5173/#/schedule> で「編集」、「＋」から「予定表」を足す | 新しいタイルは「予定表」の見出しで、設定欄の「データ」に「データセット」の選び欄（名前の順で最初のデータセット）。タイルには「options.lane に、行に並べる列（担当者など）の名前を書いてください…」。「データセット」を schedules にし、「表示」の「行にする列」に `担当者`、「開始の列」に `開始` を書くと予定表が出る。保存せずに閉じる |
 
+### 書き戻し（サーバーの中心）
+
+画面から自社のデータベースに書く仕組みの、サーバーの部分です（[リファレンス](reference.md#データベースに書き込む書き戻し)）。画面の部品はまだないので、`devbi-serve` に curl で送って確かめます。前のサーバーの代わりに curl でユーザー名のヘッダーを付けます。`pnpm build` のあと、まず下のコマンドで `/tmp/devbi-wb` に試しのプロジェクトを作ります（SQLite のファイル、読む SQL、書く SQL、役割の表）。
+
+```sh
+mkdir -p /tmp/devbi-wb/api /tmp/devbi-wb/actions /tmp/devbi-wb/access /tmp/devbi-wb/dist && cd /tmp/devbi-wb
+echo '<!doctype html><title>wb</title>' > dist/index.html
+node --input-type=module -e '
+import { DatabaseSync } from "node:sqlite";
+const db = new DatabaseSync("work.sqlite");
+db.exec(`DROP TABLE IF EXISTS visits; DROP TABLE IF EXISTS results;
+  CREATE TABLE visits (id INTEGER PRIMARY KEY, owner TEXT NOT NULL, result TEXT, version INTEGER NOT NULL);
+  INSERT INTO visits VALUES (1, \x27sato\x27, NULL, 0), (2, \x27suzuki\x27, NULL, 0);
+  CREATE TABLE results (code TEXT PRIMARY KEY); INSERT INTO results VALUES (\x27受注見込み\x27), (\x27不在\x27);`);'
+printf -- '-- access: all\nSELECT code FROM results\n' > api/results.sql
+printf -- '-- access: all\nSELECT id, owner, result, version FROM visits\n' > api/visits.sql
+printf -- "SELECT '営業' AS roles WHERE :user.id IN ('sato', 'suzuki')\n" > access/user.sql
+printf -- '-- 訪問の結果を入れる。担当の本人だけ。\n-- param: id integer hidden\n-- param: version integer hidden\n-- param: result text label=結果 values=results\n-- roles: 営業\n-- expect: 1\nUPDATE visits SET result = :result, version = version + 1 WHERE id = :id AND version = :version AND owner = :user.id\n' > actions/visit_result.sql
+printf 'DEVBI_DB=sqlite:work.sqlite\nDEVBI_WRITE_DB=sqlite:work.sqlite\n' > .env
+cd -
+```
+
+そのあと、`examples/sales` のフォルダで `pnpm exec devbi-serve --dir /tmp/devbi-wb --user-header X-DevBI-User --action-log /tmp/devbi-wb/actions.jsonl` を動かします。curl は別のターミナルで実行します（`A='-H Content-Type:application/json'` としておくと短く書けます）。
+
+| # | すること | 期待する結果 |
+| --- | --- | --- |
+| 302 | 起動したときのターミナル | 「ログインした人: …行レベルのモードです」と「書き戻し: actions/ の 1 個の操作（書き込み用の接続先 DEVBI_WRITE_DB）。記録は /tmp/devbi-wb/actions.jsonl」 |
+| 303 | `curl -s -H 'X-DevBI-User: sato' http://127.0.0.1:8080/api/schema`、次に `X-DevBI-User: tanaka` で同じもの | sato には `"actions":[{"name":"visit_result","description":"訪問の結果を入れる。担当の本人だけ。","parameters":[{"name":"id","type":"integer","hidden":true},…,{"name":"result","type":"text","label":"結果","values":"results"}],"connection":"DEVBI_WRITE_DB"}]`。tanaka（役割がない）には `"actions":[]` |
+| 304 | `curl -s $A -H 'X-DevBI-User: sato' -d '{"name":"visit_result","params":{"id":1,"version":0,"result":"受注見込み"}}' http://127.0.0.1:8080/api/action` を 2 回 | 1 回目は `{"rows":1}`。2 回目は `{"error":"ほかの人が先に直したか、もう対象ではありません。読み直してください（変わる行が 0 行で、actions/visit_result.sql の -- expect: 1 に合わないので取り消しました）","rows":0}`（版が 1 に進んだため） |
+| 305 | 304 の `"id":1` を `"id":2`（suzuki の訪問）にする。次に、ヘッダーを `X-DevBI-User: tanaka` にする | 1 つ目は 304 の 2 回目と同じ `409`（本人の行でないので 0 行。何も変わらない）。2 つ目は `{"error":"actions/visit_result.sql をする役割がありません（利用者 tanaka）"}` |
+| 306 | 304 の `"result":"受注見込み"` を `"result":"成約"` にし、`"version":1` にする | `{"error":"actions/visit_result.sql: パラメーター result の \"成約\" は候補（api/results.sql）にありません"}` |
+| 307 | 306 に `-H 'Sec-Fetch-Site: cross-site' -H 'Origin: https://evil.example'` を足す。次に `-H` の 2 つを外し、`-H Content-Type:application/json` を `-H Content-Type:text/plain` にする | 1 つ目は `{"error":"ほかのサイトのページからの書き込みなので断りました（Sec-Fetch-Site: cross-site、Origin: https://evil.example）。…"}`、2 つ目は `{"error":"Content-Type: application/json で送ってください"}` |
+| 308 | `cat /tmp/devbi-wb/actions.jsonl` | 304〜307 の 1 回につき 1 行の JSON。`{"at":"…+09:00","user":"sato","action":"visit_result","params":{"id":1,"version":0,"result":"受注見込み"},"rows":1,"status":200,"ms":…}` のあとに `409`・`409`・`403`・`400` の行（`error` 付き）。307 の 2 つ（`403` と `415`）は、名前を読む前に断ったので `action` のない行 |
+| 309 | `curl -s -H 'X-DevBI-User: sato' -H 'Content-Type: application/json' -d '{"name":"visits"}' http://127.0.0.1:8080/api/query \| wc -c` | 数百バイトの Arrow（読み取りの道はそのまま）。<br>`node --input-type=module -e 'import { DatabaseSync } from "node:sqlite"; console.log(new DatabaseSync("/tmp/devbi-wb/work.sqlite").prepare("SELECT * FROM visits").all())'` で、id 1 だけが `result: '受注見込み', version: 1` |
+| 310 | `/tmp/devbi-wb/actions/visit_result.sql` の `-- expect: 1` の行を消して、304 の 1 回目を送る。戻す | `{"error":"actions/visit_result.sql: -- expect: がありません。変わるはずの行の数を -- expect: 1 のように書きます（…）"}`。止めなくても、次のリクエストからファイルを読み直す |
+| 311 | `devbi-serve` を止め、`/tmp/devbi-wb/.env` から `DEVBI_WRITE_DB` の行を消して動かし直す。303 と 304 | 起動のときに「…DEVBI_WRITE_DB がないので、その接続先の操作は使えません」。`api/schema` の `actions` は `[]`、`api/action` は `{"error":"actions/visit_result.sql は使えません。書き込み用の接続先がありません（環境変数 DEVBI_WRITE_DB）"}`（読み取りの `DEVBI_DB` は使わない）。`.env` を戻す |
+| 312 | `--no-actions` を付けて動かし直し、303 と 304。次に `--user-header` と `--action-log` を外して動かし直す | `--no-actions`: `api/schema` に `actions` がなく、`api/action` は `{"error":"このサーバーでは書き戻し（actions/）を使えません"}`。`--user-header` なし: 起動のときに「書き戻しには、ログインした人が要ります（--user-header）。今はだれも書き込めません（401）」 |
+| 313 | 開発サーバー（`pnpm --filter devbi-example-sales dev`）を動かし、`mkdir -p examples/sales/actions && cp /tmp/devbi-wb/actions/visit_result.sql examples/sales/actions/`。`curl -s -o /dev/null -w "%{http_code}\n" http://localhost:5173/actions/visit_result.sql` と `…/actions/visit_result.sql?raw`。最後に `rm -r examples/sales/actions` | どちらも `403`（書き戻しの SQL はブラウザに渡さない） |
+| 314 | `/tmp/devbi-wb/actions/visit_result.sql` の `-- expect: 1` の下に `-- log: no-values` を足し、304 の `"version":0` を `"version":"x0"` にして送る。`tail -1 /tmp/devbi-wb/actions.jsonl`。足した行を消す | 答えは `{"error":"actions/visit_result.sql: パラメーター version には整数を渡してください（\"x0\" が来ました）"}`（送った人には値が見える）。記録の行は `"names":["id","version","result"]` で、`"error":"actions/visit_result.sql: パラメーター version の値が合いません（-- log: no-values なので、値は記録しません）"`（`x0` がどこにもない） |
+| 315 | ほかのプロセスに SQLite を 3 秒つかませる: `node --input-type=module -e 'import { DatabaseSync } from "node:sqlite"; const db = new DatabaseSync("/tmp/devbi-wb/work.sqlite"); db.exec("BEGIN IMMEDIATE"); setTimeout(() => db.exec("COMMIT"), 3000)' &`。すぐに、304 を版を合わせて送り（別のターミナル）、そのあいだに 309 の読み取りも送る。次に `3000` を `8000` にして、もう一度 | 3 秒: 読み取りはすぐに答え（書き込みを待つあいだもサーバーは止まらない）、書き込みは 3 秒ほどで `{"rows":1}`。8 秒: 5 秒ほどで `{"error":"ほかの書き込みが終わらないので、書けませんでした。少し待ってから、もう一度してください"}`（`503`。何も変わらない。記録にも `503` の行） |
+
 ### ファイル出力の CSV
 
 `pnpm example:serve` で <http://localhost:8080/#/sales>（売上ダッシュボード）を開きます。CSV は、ほかのプログラムに読ませるための、表示形式のない値です（[リファレンス](reference.md#csv)）。

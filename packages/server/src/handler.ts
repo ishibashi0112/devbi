@@ -4,6 +4,8 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { AccessLineError, accessLines, isBareUser, logSafe, mergeViewer, tableUserOf, viewerOf, type DevBIUser, type TableUser, type Viewer } from "./access.js";
+import { ActionValueError, actionValues, listActions, parseAction, readActionText, writeVariable, type Action, type ActionValue } from "./actions.js";
+import { ActionRefused, WriteBusy, connectWrite, writeDialectProblem, type WriteConnection, type WriteResult } from "./write.js";
 import { toArrowStream } from "./arrow.js";
 import { connect, dialectOf, type Connection, type DescribedColumn } from "./connect.js";
 import {
@@ -21,6 +23,7 @@ import {
 } from "./datasets.js";
 import { folderSource, rowLevelModeOf, type RowLevelMode } from "./project.js";
 import { DuplicateColumns, errorText, QueryAborted, type QueryOptions, type ResultSet } from "./result.js";
+import { MAX_VALUES, datetimeText, shown, type ParamType } from "./params.js";
 import { BLANK_TEXT, Binder, MAX_BLOCK, MAX_LIST, ServerSideSql, wrappedStatement, type ColumnInfo } from "./server-side.js";
 import { tailOf, wrapParts, WrapError, type WrapParts } from "./wrap.js";
 import { createSnapshots, type Snapshots } from "./snapshot.js";
@@ -70,6 +73,41 @@ export interface ApiOptions {
    * requests for their turn (3 at a time per person and dataset), in milliseconds: then 503. Default 30,000.
    */
   queueTimeoutMs?: number;
+  /**
+   * Write-back (docs/design/write-back.md): `POST …/api/action` runs an `actions/<name>.sql` on its write connection
+   * (DEVBI_WRITE_DB, DEVBI_WRITE_DB_<NAME>; never DEVBI_DB), for a signed-in user its `-- roles:` let in. On when
+   * there is an `actions/` folder with SQL files; `false` closes it whatever the files say.
+   */
+  actions?: boolean;
+  /** Where each action's record goes (who, when, which, the values, the rows, the answer). Default: one line in `log`. */
+  actionLog?: (entry: ActionLogEntry) => void;
+  /**
+   * Pages on other origins that may run actions (`https://portal.example.local`): a page that embeds DevBI from
+   * elsewhere. Every other origin is refused (403), so another site cannot write in its visitors' names.
+   */
+  allowedOrigins?: string[];
+}
+
+/** One action's record (docs/design/write-back.md 6.5), refused ones too. */
+export interface ActionLogEntry {
+  /** When it was asked, in the server's time zone with its offset (`2026-12-05T10:15:03+09:00`). */
+  at: string;
+  /** The signed-in user's id. */
+  user?: string;
+  /** The action's name (`actions/<name>.sql`). */
+  action?: string;
+  /** The values as sent (text cut at 200 characters). Not for an action with `-- log: no-values`. */
+  params?: Record<string, unknown>;
+  /** The parameters' names only: an action with `-- log: no-values` (or one that could not be read). */
+  names?: string[];
+  /** The rows it changed. */
+  rows?: number;
+  /** The HTTP status of the answer. */
+  status: number;
+  /** How long it took, in milliseconds. */
+  ms: number;
+  /** Why it was refused or failed. */
+  error?: string;
 }
 
 /** Who is asking, as the host found out: `handle(req, res, { user })`, `fetch(request, { user })`, `run(name, params, { user })`. */
@@ -115,6 +153,12 @@ export interface ApiHandler {
    * (no rows are read); `POST …/api/describe` only with it.
    */
   describe(name: string): Promise<DatasetColumns>;
+  /**
+   * Run `actions/<name>.sql` with the parameters, as `POST …/api/action` does (with `options.user` as the signed-in
+   * user; no check of the request's origin): the rows it changed (none for CALL and EXEC). Recorded like a request's.
+   * Errors carry their HTTP `status` (401, 403, 404, 400, 409, 422, 500).
+   */
+  action(name: string, params?: Record<string, unknown>, options?: RequestOptions): Promise<{ rows?: number }>;
   /** The snapshots of the `read_api` calls in models/ whose SQL file has a `-- snapshot:` line. */
   snapshots: Snapshots;
   /** Close the database connections. */
@@ -136,12 +180,24 @@ export class HttpError extends Error {
   }
 }
 
+/** An action that changed another number of rows than its `-- expect:` says: rolled back (409). */
+export class ActionConflict extends HttpError {
+  constructor(
+    message: string,
+    readonly rows: number | undefined,
+  ) {
+    super(409, message);
+  }
+}
+
 /** A request, from Node's http or the web's fetch. */
 interface Asked {
   method: string;
   pathname: string;
   /** A header's value (the name in lower case). */
   header(name: string): string | undefined;
+  /** The host the request was sent to (`reports.example.local`, `localhost:5173`), as the browser wrote it. */
+  host?: string | undefined;
   body(): AsyncIterable<Uint8Array>;
   /** Who is at the other end, when known (the server-side table's turns, for someone not signed in). */
   client?: string | undefined;
@@ -176,6 +232,7 @@ function fromNode(req: IncomingMessage, signal?: AbortSignal): Asked {
   return {
     signal,
     client: req.socket?.remoteAddress,
+    host: req.headers.host,
     method: req.method ?? "GET",
     pathname: new URL(req.url ?? "/", "http://localhost").pathname,
     header: (name) => {
@@ -191,6 +248,7 @@ function fromFetch(request: Request, signal?: AbortSignal): Asked {
     signal: signal ? AbortSignal.any([request.signal, signal]) : request.signal,
     method: request.method,
     pathname: new URL(request.url).pathname,
+    host: request.headers.get("host") ?? new URL(request.url).host,
     // Never gzipped here: Next.js drops a Response's Content-Encoding, and the browser would read gzip as Arrow.
     // The server or the proxy in front compresses instead.
     header: (name) => (name === "accept-encoding" ? undefined : (request.headers.get(name) ?? undefined)),
@@ -218,13 +276,13 @@ async function* chunksOf(stream: ReadableStream<Uint8Array> | null): AsyncIterab
 
 /**
  * The paths the API answers, whatever comes before them: `…/api/schema`, `…/api/query`, the server-side table's
- * `…/api/rows`, `…/api/values` and `…/api/aggregate` (`…/api/describe` with `describe`), and
+ * `…/api/rows`, `…/api/values` and `…/api/aggregate`, write-back's `…/api/action` (`…/api/describe` with `describe`), and
  * `…/snapshots/<file>.arrows` (the file's name in group 2).
  */
 export function apiPathPattern(describe?: boolean): RegExp {
   return describe
-    ? /\/api\/(schema|query|rows|values|aggregate|describe)$|\/snapshots\/([^/]+\.arrows)$/
-    : /\/api\/(schema|query|rows|values|aggregate)$|\/snapshots\/([^/]+\.arrows)$/;
+    ? /\/api\/(schema|query|rows|values|aggregate|action|describe)$|\/snapshots\/([^/]+\.arrows)$/
+    : /\/api\/(schema|query|rows|values|aggregate|action)$|\/snapshots\/([^/]+\.arrows)$/;
 }
 
 /** Row-level mode, and why it is on (for the messages). */
@@ -280,6 +338,7 @@ const busy503 = (e: unknown): never => {
   throw e instanceof TurnTimeout ? new HttpError(503, e.message) : e;
 };
 const BUSY_DB = "データベースが混んでいます。少し待ってから、もう一度読んでください";
+const BUSY_WRITE = "データベースが混んでいます。少し待ってから、もう一度してください";
 const BUSY_PERSON = "表の読み込みが重なっています。少し待ってから、もう一度読んでください";
 
 /** Whose turn a statement waits for: a person's (a server-side table), or a job's (no time limit to wait). */
@@ -335,11 +394,11 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
 
   // At most POOL_SIZE statements per connection at once: a request waits for a free one at most queueTimeoutMs (the
   // time limit of a query counts from when it has one).
-  const turns = new WeakMap<Connection, Turns>();
-  const turnOn = (conn: Connection, signal: AbortSignal | undefined, waitMs = queueTimeoutMs) => {
+  const turns = new WeakMap<Connection | WriteConnection, Turns>();
+  const turnOn = (conn: Connection | WriteConnection, signal: AbortSignal | undefined, waitMs = queueTimeoutMs, busy = BUSY_DB) => {
     let t = turns.get(conn);
     if (!t) turns.set(conn, (t = new Turns(POOL_SIZE)));
-    return t.take(signal, waitMs, BUSY_DB).catch(busy503);
+    return t.take(signal, waitMs, busy).catch(busy503);
   };
   /**
    * `conn.query` in its turn: the person's first (a server-side table's statement), then the connection's. A snapshot
@@ -380,7 +439,8 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
   const modeOf = (): Promise<Mode> => rowLevelMode(options.dir, options);
   const modeFor = async (asker: Asker): Promise<Mode> => {
     const mode = await modeOf();
-    if (!mode.on && !asker.job && asker.viewer && !warnedNoMode) {
+    // (not for a project that takes users for write-back only: write-back always needs one)
+    if (!mode.on && !asker.job && asker.viewer && !warnedNoMode && !(await actionsOpen())) {
       warnedNoMode = true;
       log("利用者を受け取っていますが、行レベルのモードになっていません（api/*.sql に :user. も -- access: もありません。本番では requireUser を付けます）");
     }
@@ -507,7 +567,8 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
       }
     }
     const viewer = asker.job ? undefined : asker.viewer;
-    return { datasets, snapshots: await snapshots.status(), access: 1, ...(viewer ? { user: { id: viewer.id } } : {}) };
+    const actions = await actionList(asker);
+    return { datasets, ...(actions ? { actions } : {}), snapshots: await snapshots.status(), access: 1, ...(viewer ? { user: { id: viewer.id } } : {}) };
   };
 
   /** api/<name>.sql parsed for its database, and that database's connection. */
@@ -865,6 +926,240 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
     return { status: 200, headers, body: bytes };
   };
 
+  // ---- Write-back (docs/design/write-back.md): actions/*.sql on their own connections ----
+  const allowedOrigins = new Set(
+    (options.allowedOrigins ?? []).map((o) => {
+      const origin = originOf(o);
+      if (!origin) throw new TypeError(`allowedOrigins の ${o} をオリジンとして読めません（https://portal.example.local のように書きます）`);
+      return origin;
+    }),
+  );
+  const writeConnections = new Map<string, Promise<WriteConnection>>();
+  /** Write variables already said to be missing (once each in the log). */
+  const missingWrite = new Set<string>();
+  /** Whether write-back is open: not turned off, and SQL files in actions/. */
+  const actionsOpen = async () => options.actions !== false && (await listActions(options.dir)).length > 0;
+  /** The URL of an action's write connection, or undefined (said once in the log): DEVBI_DB is never used instead. */
+  const writeUrlOf = (variable: string, rel: string): string | undefined => {
+    const url = env[variable]?.trim();
+    if (url) return url;
+    if (!missingWrite.has(variable)) {
+      missingWrite.add(variable);
+      log(`${rel}: 書き込み用の接続先がないので、この操作は使えません。環境変数 ${variable} に接続先の URL を書きます（読み取りの接続先は使いません）`);
+    }
+    return undefined;
+  };
+  const writeConnectionFor = async (variable: string, url: string): Promise<WriteConnection> => {
+    let c = writeConnections.get(url);
+    if (!c) {
+      c = connectWrite(url, options.dir);
+      writeConnections.set(url, c);
+      c.catch(() => writeConnections.delete(url));
+    }
+    try {
+      return await c;
+    } catch (e) {
+      const detail = errorText(e);
+      log(`${variable}: ${detail}`);
+      throw new HttpError(500, options.exposeErrors ? `書き込み用のデータベースにつなげません: ${detail}` : "書き込み用のデータベースにつなげません（くわしくはサーバーのログにあります）");
+    }
+  };
+  /** Whether the user may run an action with these `-- roles:` (`*`: everyone signed in). */
+  const mayAct = async (roles: string[], asker: Asker): Promise<boolean> => {
+    if (asker.job || !asker.viewer) return false;
+    if (roles.includes("*")) return true;
+    const v = await asker.resolved();
+    return roles.some((r) => v.roles.has(r));
+  };
+  /** An action file's `-- roles:` (undefined without the line: parseAction says what is wrong). The file is the server's: 500. */
+  const actionRoles = (text: string, rel: string): string[] | undefined => {
+    try {
+      return accessLines(text, rel).roles;
+    } catch (e) {
+      if (e instanceof AccessLineError) throw new DatasetError(e.message, 500);
+      throw e;
+    }
+  };
+  /** The actions this user may run, for api/schema; undefined when write-back is closed. */
+  const actionList = async (asker: Asker): Promise<unknown[] | undefined> => {
+    if (!(await actionsOpen())) return undefined;
+    const out: unknown[] = [];
+    if (asker.job || !asker.viewer) return out;
+    for (const name of await listActions(options.dir)) {
+      const rel = `actions/${name}.sql`;
+      try {
+        const text = await readActionText(options.dir, name);
+        const roles = actionRoles(text, rel);
+        // Only those the user may run: the others are not even named.
+        if (roles && !(await mayAct(roles, asker))) continue;
+        const variable = writeVariable(connectionOf(text));
+        const url = writeUrlOf(variable, rel);
+        if (!url) continue;
+        const dialect = dialectOf(url);
+        // listed, with why it cannot run: the one who wrote it sees it in the editor
+        const notYet = writeDialectProblem(dialect);
+        if (notYet) throw new DatasetError(notYet, 400);
+        const a = parseAction(name, text, dialect);
+        out.push({ name, description: a.description, parameters: a.parameters, connection: variable });
+      } catch (e) {
+        if (e instanceof HttpError && e.status >= 500) throw e;
+        out.push({ name, error: (e as Error).message });
+      }
+    }
+    return out;
+  };
+  /**
+   * The first column of a `values=` dataset, as this user reads it (its roles and rows), or null when it has parameters
+   * (their values are not known here: the SQL checks instead, docs/design/write-back.md 5.3).
+   */
+  const candidates = async (ds: string, asker: Asker, mode: Mode, rel: string): Promise<unknown[] | null> => {
+    try {
+      const { conn, dataset, user } = await authorize(ds, asker, mode);
+      if (dataset.params.length) return null;
+      const bound = bindParameters(dataset, conn.dialect, {}, { ...(user ? { user } : {}), rowLevel: mode.on });
+      const result = await runSql(conn, ds, bound.sql, bound.params, { maxRows });
+      return result.rows.map((r) => r[0]);
+    } catch (e) {
+      // the dataset itself is wrong: the server's mistake, not the request's
+      if (e instanceof DatasetError && (e.status === 400 || e.status === 404)) throw new HttpError(500, `${rel}: values= の候補を読めません（${e.message}）`);
+      throw e;
+    }
+  };
+  /** Every value of a parameter with `values=` among its dataset's first column: 400 otherwise. */
+  const checkCandidates = async (action: Action, checked: Map<string, ActionValue>, asker: Asker, mode: Mode, rel: string) => {
+    const lists = new Map<string, unknown[] | null>();
+    for (const def of action.parameters) {
+      const v = checked.get(def.name.toLowerCase());
+      if (!def.values || v === null || v === undefined) continue;
+      let list = lists.get(def.values);
+      if (list === undefined) lists.set(def.values, (list = await candidates(def.values, asker, mode, rel)));
+      if (list === null) continue;
+      for (const x of Array.isArray(v) ? v : [v]) {
+        if (!list.some((c) => sameValue(def.type, x, c))) throw new ActionValueError(`${rel}: パラメーター ${def.name} の ${shown(x)} は候補（api/${def.values}.sql）にありません`, def.name);
+      }
+    }
+  };
+  /** One action's record: the host's `actionLog`, or a line in the log. */
+  const record = (entry: ActionLogEntry) => {
+    if (!options.actionLog) return log(`書き戻し ${JSON.stringify(entry)}`);
+    try {
+      options.actionLog(entry);
+    } catch (e) {
+      log(`actionLog: ${errorText(e)}`);
+    }
+  };
+  /**
+   * One action for this asker (docs/design/write-back.md 4 章), from its file on: the file, its connection, its roles,
+   * the values, their candidates, then its statement in a transaction kept only with the rows `-- expect:` says.
+   */
+  const actAs = async (name: string, sent: Record<string, unknown>, asker: RequestAsker, mode: Mode, seen: (a: Action) => void): Promise<{ rows?: number }> => {
+    const rel = `actions/${name}.sql`;
+    if (!asker.viewer) throw notSignedIn(asker);
+    const text = await readActionText(options.dir, name);
+    // The roles first: someone who may not run it learns nothing more of it (its connection, its mistakes).
+    const roles = actionRoles(text, rel);
+    if (roles && !(await mayAct(roles, asker))) throw new HttpError(403, `${rel} をする役割がありません（利用者 ${asker.viewer.id}）`);
+    const variable = writeVariable(connectionOf(text));
+    const url = writeUrlOf(variable, rel);
+    if (!url) throw new HttpError(404, `${rel} は使えません。書き込み用の接続先がありません（環境変数 ${variable}）`);
+    const notYet = writeDialectProblem(dialectOf(url));
+    if (notYet) throw new HttpError(500, `${rel}: ${notYet}（環境変数 ${variable}）`);
+    const conn = await writeConnectionFor(variable, url);
+    const action = parseAction(name, text, conn.dialect);
+    seen(action);
+    // access/user.sql only when a check needs more than the id (the roles were checked above)
+    const needsMore = !action.roles.includes("*") || (action.user ?? []).some((a) => a !== "id");
+    const viewer = needsMore ? await asker.resolved() : asker.viewer;
+    const { values, checked } = actionValues(action, sent, rel);
+    await checkCandidates(action, checked, asker, mode, rel);
+    const bound = bindParameters(action, conn.dialect, values, { user: viewer, rel });
+    const expect = action.expect;
+    // Not stopped when the browser goes away: a write that runs to its end is kept (or rolled back) as a whole.
+    const done = await turnOn(conn, undefined, queueTimeoutMs, BUSY_WRITE);
+    let result: WriteResult;
+    try {
+      result = await conn.write(bound.sql, bound.params, {
+        timeoutMs,
+        accept: (rows) => !expect || (rows !== undefined && rows >= expect.min && rows <= expect.max),
+      });
+    } catch (e) {
+      if (e instanceof ActionRefused) {
+        if (e.detail && e.detail !== e.message) log(`${rel}: ${e.detail}`);
+        throw new HttpError(422, e.message);
+      }
+      if (e instanceof WriteBusy) throw new HttpError(503, e.message);
+      const detail = errorText(e);
+      log(`${rel}: ${detail}`);
+      throw new HttpError(500, options.exposeErrors ? `${rel}: ${detail}` : `${rel} を実行できませんでした（くわしくはサーバーのログにあります）`);
+    } finally {
+      done();
+    }
+    if (!result.committed) {
+      throw new ActionConflict(
+        `ほかの人が先に直したか、もう対象ではありません。読み直してください（変わる行が ${result.rows ?? "?"} 行で、${rel} の -- expect: ${expect!.text} に合わないので取り消しました）`,
+        result.rows,
+      );
+    }
+    return result.rows === undefined ? {} : { rows: result.rows };
+  };
+  /** An action, recorded whatever comes of it. `get`: the checks before the file is read, and the request's name and values. */
+  const actRecorded = async (asker: RequestAsker, mode: Mode, get: () => Promise<{ name: string; params: Record<string, unknown> }>): Promise<{ rows?: number }> => {
+    const started = Date.now();
+    let name: string | undefined;
+    let sent: Record<string, unknown> | undefined;
+    let action: Action | undefined;
+    let rows: number | undefined;
+    let status = 200;
+    let error: string | undefined;
+    try {
+      ({ name, params: sent } = await get());
+      const done = await actAs(name, sent, asker, mode, (a) => (action = a));
+      rows = done.rows;
+      return done;
+    } catch (e) {
+      status = e instanceof QueryAborted ? 499 : e instanceof HttpError || e instanceof DatasetError ? e.status : 500;
+      error = recordedError(e, status, action);
+      if (e instanceof ActionConflict) rows = e.rows;
+      throw e;
+    } finally {
+      record({
+        at: localTime(new Date(started)),
+        ...(asker.viewer ? { user: asker.viewer.id } : {}),
+        ...(name !== undefined ? { action: cutText(name) } : {}),
+        ...(sent ? loggedValues(sent, action) : {}),
+        ...(rows !== undefined ? { rows } : {}),
+        status,
+        ms: Date.now() - started,
+        ...(error !== undefined ? { error } : {}),
+      });
+    }
+  };
+  /** `POST api/action`: `{ name, params }` → `{ rows }`. */
+  const act = async (asked: Asked, asker: RequestAsker, mode: Mode): Promise<Answer> => {
+    if (!(await actionsOpen())) throw new HttpError(404, "このサーバーでは書き戻し（actions/）を使えません");
+    const done = await actRecorded(asker, mode, async () => {
+      // Another site's page, then nobody signed in: before anything else is read (the body, the file's name).
+      const cross = crossSiteProblem(asked.header, asked.host, allowedOrigins);
+      if (cross) throw new HttpError(403, cross);
+      if (!asker.viewer) throw notSignedIn(asker);
+      const body = (await jsonBody(asked)) ?? {};
+      if (typeof body !== "object" || Array.isArray(body)) throw new HttpError(400, "リクエストの JSON はオブジェクトで送ってください");
+      const { name, params = {} } = body as Record<string, unknown>;
+      if (typeof name !== "string" || !name) throw new HttpError(400, "name（actions/ の SQL ファイルの名前）がありません");
+      if (typeof params !== "object" || params === null || Array.isArray(params)) throw new HttpError(400, "params はオブジェクトで送ってください");
+      return { name, params: params as Record<string, unknown> };
+    });
+    return json(200, done);
+  };
+  const action = async (name: string, params: Record<string, unknown> = {}, request: RequestOptions = {}): Promise<{ rows?: number }> => {
+    if (!(await actionsOpen())) throw new HttpError(404, "このサーバーでは書き戻し（actions/）を使えません");
+    const asker = askerOf(request);
+    return actRecorded(asker, await modeFor(asker), async () => {
+      if (typeof params !== "object" || params === null || Array.isArray(params)) throw new HttpError(400, "params はオブジェクトで渡してください");
+      return { name, params };
+    });
+  };
+
   const snapshots = createSnapshots({
     dir: options.dir,
     env,
@@ -952,6 +1247,9 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
       } else if (m[1] === "schema") {
         if (method !== "GET" && method !== "HEAD") throw new HttpError(405, "GET で呼んでください");
         a = json(200, await schema(asker, mode));
+      } else if (m[1] === "action") {
+        if (method !== "POST") throw new HttpError(405, "POST で呼んでください");
+        a = await act(asked, asker, mode);
       } else if (m[1] === "describe") {
         if (method !== "POST") throw new HttpError(405, "POST で呼んでください");
         if (mode.on && !asker.viewer) throw notSignedIn(asker);
@@ -969,7 +1267,7 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
       const message = (e as Error).message;
       if (status >= 500) log(message);
       // A 401 of DevBI's own says it knows row-level security (devbi-check --url; a login in front has its own 401).
-      a = json(status, status === 401 ? { error: message, access: 1 } : { error: message });
+      a = json(status, status === 401 ? { error: message, access: 1 } : e instanceof ActionConflict ? { error: message, rows: e.rows ?? null } : { error: message });
     }
     if (method === "HEAD" && a.body) {
       if (a.body instanceof Readable) a.body.destroy();
@@ -1017,13 +1315,115 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
     },
     run,
     describe: (name) => describeAs(name),
+    action,
     snapshots,
     async close() {
       snapshots.stop();
       await snapshots.idle();
-      const all = [...connections.values()];
+      const all: Promise<{ close(): Promise<void> }>[] = [...connections.values(), ...writeConnections.values()];
       connections.clear();
+      writeConnections.clear();
       await Promise.all(all.map((c) => c.then((x) => x.close()).catch(() => undefined)));
     },
   };
+}
+
+/** An origin as browsers send it (`https://host[:port]`: lower case, without a default port), or undefined. */
+function originOf(text: string): string | undefined {
+  try {
+    const origin = new URL(text.trim()).origin;
+    return origin === "null" ? undefined : origin;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Why a write is refused as coming from another site's page (docs/design/write-back.md 6.4), or undefined. Allowed: an
+ * `Origin` in `allowed`; the browser's own `Sec-Fetch-Site: same-origin` (behind a proxy that changes the Host too);
+ * without that header (older browsers), an `Origin` naming the host the request was sent to. Neither header: not a
+ * browser's request from another site's page (those carry `Origin`), and JSON from another site's page needs the
+ * server's leave first (CORS), which DevBI never gives.
+ */
+export function crossSiteProblem(header: (name: string) => string | undefined, host: string | undefined, allowed: ReadonlySet<string> = new Set()): string | undefined {
+  const originText = header("origin")?.trim();
+  const origin = originText ? originOf(originText) : undefined;
+  if (origin && allowed.has(origin)) return undefined;
+  const site = header("sec-fetch-site")?.trim().toLowerCase();
+  const said = [site ? `Sec-Fetch-Site: ${site}` : "", originText ? `Origin: ${originText}` : ""].filter(Boolean).join("、");
+  const refused = `ほかのサイトのページからの書き込みなので断りました（${logSafe(said)}）。埋め込み先のページから書くときは、そのオリジンを allowedOrigins（devbi-serve は --allowed-origin）に書きます`;
+  if (site) return site === "same-origin" ? undefined : refused;
+  if (!originText) return undefined;
+  if (!origin || !host) return refused;
+  // the host as the browser wrote it, with the origin's scheme (and its default port left out, as URL does)
+  return originOf(`${new URL(origin).protocol}//${host.trim()}`) === origin ? undefined : refused;
+}
+
+/** Whether a value sent for a parameter of this type is a candidate, as its dataset's first column gives it. */
+function sameValue(type: ParamType, sent: string | number | boolean, candidate: unknown): boolean {
+  if (candidate === null || candidate === undefined) return false;
+  switch (type) {
+    case "text":
+      return typeof candidate === "string" ? candidate === sent : ["number", "bigint", "boolean"].includes(typeof candidate) && String(candidate) === sent;
+    case "integer":
+    case "number":
+      if (typeof candidate === "string") return candidate.trim() !== "" && Number(candidate) === sent;
+      return (typeof candidate === "number" || typeof candidate === "bigint") && Number(candidate) === sent;
+    case "date":
+    case "datetime":
+      return typeof candidate === "string" && sameTime(candidate, sent as string);
+    case "boolean":
+      return candidate === sent || (typeof candidate === "number" && candidate === (sent ? 1 : 0));
+  }
+}
+
+/** Whether two dates or times are the same moment on the clock (`2026-04-01` and `2026-04-01 00:00:00.000` are). */
+function sameTime(a: string, b: string): boolean {
+  const norm = (t: string) => datetimeText(t.trim().replace("T", " "))?.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+  const x = norm(a);
+  return x !== undefined && x === norm(b);
+}
+
+/** Text as the record keeps it: 200 characters at most. */
+const cutText = (t: string) => (t.length > 200 ? `${t.slice(0, 200)}…` : t);
+/** Most parameters one record keeps: a request may send many more than an action has. */
+const MAX_LOGGED = 100;
+
+/** A value as the record keeps it: text cut at 200 characters, lists item by item, anything else as its JSON, cut. */
+function loggedValue(v: unknown): unknown {
+  if (v === null || typeof v === "number" || typeof v === "boolean") return v;
+  if (typeof v === "string") return cutText(v);
+  // every value a parameter takes (MAX_VALUES), not more
+  if (Array.isArray(v)) return v.slice(0, MAX_VALUES).map(loggedValue);
+  return cutText(JSON.stringify(v) ?? String(v));
+}
+
+/**
+ * An action's error as the record keeps it. With `-- log: no-values`, none that may hold a value: a value that was
+ * refused (its message quotes it) names only its parameter, and the database's own words (a 422's, a 500's) are left out.
+ */
+function recordedError(e: unknown, status: number, action: Action | undefined): string {
+  const message = (e as Error).message;
+  if (!action || action.logValues) return message;
+  const rel = `actions/${action.name}.sql`;
+  if (e instanceof ActionValueError) return `${rel}: パラメーター ${e.param} の値が合いません（-- log: no-values なので、値は記録しません）`;
+  if (status === 422) return `${rel}: データベースが値を断りました（-- log: no-values なので、データベースの文は記録しません）`;
+  if (status === 500) return `${rel} を実行できませんでした（-- log: no-values なので、くわしくはサーバーのログだけにあります）`;
+  return message;
+}
+
+/** The values as sent, or only their names (`-- log: no-values`, or an action that could not be read). */
+function loggedValues(sent: Record<string, unknown>, action: Action | undefined): Pick<ActionLogEntry, "params" | "names"> {
+  const entries = Object.entries(sent).slice(0, MAX_LOGGED);
+  if (action?.logValues) return { params: Object.fromEntries(entries.map(([k, v]) => [cutText(k), loggedValue(v)])) };
+  return { names: entries.map(([k]) => cutText(k)) };
+}
+
+/** `2026-12-05T10:15:03+09:00`: the time in the server's time zone, with its offset. */
+function localTime(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const offset = -d.getTimezoneOffset();
+  const sign = offset >= 0 ? "+" : "-";
+  const o = Math.abs(offset);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${sign}${pad(Math.floor(o / 60))}:${pad(o % 60)}`;
 }

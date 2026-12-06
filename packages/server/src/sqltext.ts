@@ -27,9 +27,11 @@ interface Syntax {
   dollar: boolean;
   /** Oracle: q'[...]', q'{...}', q'!...!'. */
   qQuote: boolean;
+  /** PostgreSQL: a `/* *\/` inside a `/* *\/` comment is nested, and the outer one ends at its own `*\/`. */
+  nested: boolean;
 }
 
-const PLAIN: Syntax = { backslash: false, mysqlComments: false, brackets: false, dollar: false, qQuote: false };
+const PLAIN: Syntax = { backslash: false, mysqlComments: false, brackets: false, dollar: false, qQuote: false, nested: false };
 
 /**
  * The ways the dialect's statements are read: the first splits the file, all of them are checked.
@@ -39,17 +41,26 @@ const PLAIN: Syntax = { backslash: false, mysqlComments: false, brackets: false,
 function syntaxes(dialect?: string): Syntax[] {
   switch (dialect) {
     case "mssql":
+      // SQL Server nests comments too: read so with the C# reference, with SQL Server's write-back (not yet)
       return [{ ...PLAIN, brackets: true }];
     case "sqlite":
       return [{ ...PLAIN, brackets: true }];
     case "oracle":
       return [{ ...PLAIN, qQuote: true }];
     case "postgres":
-      return [{ ...PLAIN, dollar: true }, { ...PLAIN, dollar: true, backslash: true }];
+      return [{ ...PLAIN, dollar: true, nested: true }, { ...PLAIN, dollar: true, nested: true, backslash: true }];
     case "mysql":
       return [{ ...PLAIN, backslash: true, mysqlComments: true }, { ...PLAIN, mysqlComments: true }];
     default:
-      return [PLAIN, { ...PLAIN, backslash: true, mysqlComments: true }, { ...PLAIN, mysqlComments: true }, { ...PLAIN, brackets: true }, { ...PLAIN, dollar: true }, { ...PLAIN, qQuote: true }];
+      return [
+        PLAIN,
+        { ...PLAIN, backslash: true, mysqlComments: true },
+        { ...PLAIN, mysqlComments: true },
+        { ...PLAIN, brackets: true },
+        { ...PLAIN, brackets: true, nested: true },
+        { ...PLAIN, dollar: true, nested: true },
+        { ...PLAIN, qQuote: true },
+      ];
   }
 }
 
@@ -154,21 +165,50 @@ function commentEnd(src: string, i: number, syntax: Syntax): number {
   if (src[i] === "/" && src[i + 1] === "*") {
     // MySQL runs the inside of /*! ... */: it is read as part of the statement
     if (syntax.mysqlComments && src[i + 2] === "!") return i;
-    const end = src.indexOf("*/", i + 2);
-    return end < 0 ? src.length : end + 2;
+    if (!syntax.nested) {
+      const end = src.indexOf("*/", i + 2);
+      return end < 0 ? src.length : end + 2;
+    }
+    let depth = 1;
+    let j = i + 2;
+    while (j < src.length) {
+      if (src[j] === "*" && src[j + 1] === "/") {
+        j += 2;
+        if (--depth === 0) return j;
+      } else if (src[j] === "/" && src[j + 1] === "*") {
+        j += 2;
+        depth++;
+      } else j++;
+    }
+    return src.length;
   }
   return i;
 }
 
 /** Letters, digits and _ $ # @ continue a name, and so do non-ASCII characters other than spaces (受注番号). */
 export const isNameChar = (c: string | undefined) => c !== undefined && (/[A-Za-z0-9_$#@]/.test(c) || (c > "\x7f" && !/\s/.test(c)));
+/** isNameChar without # and @: PostgreSQL's operators, and MySQL's comment and variables (`a#b` is a and a comment). */
+const isPlainNameChar = (c: string | undefined) => c !== undefined && c !== "#" && c !== "@" && isNameChar(c);
+/** What continues a name in this way of reading. */
+const nameCharIn = (syntax: Syntax) => (syntax.dollar || syntax.mysqlComments ? isPlainNameChar : isNameChar);
+
+/**
+ * PostgreSQL: whether the text just before i is a name that `$tag$` at i would continue (`a$b$` is one name). A name
+ * starts with a letter, _ or any non-ASCII character and goes on with digits and $ too; PostgreSQL reads every
+ * non-ASCII character as a letter, a full-width space included. After a number (`1$q$`), `#` or `@`, it is a quote.
+ */
+function inPostgresName(src: string, i: number): boolean {
+  let j = i;
+  while (j > 0 && (/[A-Za-z0-9_$]/.test(src[j - 1]!) || src[j - 1]! > "\x7f")) j--;
+  return j < i && (/[A-Za-z_]/.test(src[j]!) || src[j]! > "\x7f");
+}
 const Q_CLOSERS: Record<string, string> = { "[": "]", "(": ")", "{": "}", "<": ">" };
 
 /** When a quote starts at i: the index after it ends (or the end of the text). Otherwise i. */
 function quoteEnd(src: string, i: number, syntax: Syntax): number {
   const c = src[i]!;
   const prev = src[i - 1];
-  const afterName = isNameChar(prev);
+  const afterName = nameCharIn(syntax)(prev);
   if (c === "'" || c === '"' || c === "`" || (c === "[" && syntax.brackets)) {
     const end = c === "[" ? "]" : c;
     let j = i + 1;
@@ -190,7 +230,7 @@ function quoteEnd(src: string, i: number, syntax: Syntax): number {
     }
     return src.length;
   }
-  if (c === "$" && syntax.dollar && !afterName) {
+  if (c === "$" && syntax.dollar && !inPostgresName(src, i)) {
     const tag = /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/.exec(src.slice(i, i + 64))?.[0];
     if (!tag) return i;
     const end = src.indexOf(tag, i + tag.length);
@@ -209,6 +249,8 @@ function quoteEnd(src: string, i: number, syntax: Syntax): number {
 /** The statement's words outside quotes and comments, in upper case, in order, and whether a `;` is among them. */
 function scan(sql: string, syntax: Syntax): { words: string[]; semicolon: boolean } {
   const words: string[] = [];
+  const nameChar = nameCharIn(syntax);
+  const wordAt = nameChar === isNameChar ? /^[A-Za-z_][A-Za-z0-9_$#@]*/ : /^[A-Za-z_][A-Za-z0-9_$]*/;
   let semicolon = false;
   let i = 0;
   while (i < sql.length) {
@@ -223,8 +265,8 @@ function scan(sql: string, syntax: Syntax): { words: string[]; semicolon: boolea
       continue;
     }
     if (sql[i] === ";") semicolon = true;
-    const word = /^[A-Za-z_][A-Za-z0-9_$#@]*/.exec(sql.slice(i, i + 256))?.[0];
-    if (word && !isNameChar(sql[i - 1])) {
+    const word = wordAt.exec(sql.slice(i, i + 256))?.[0];
+    if (word && !nameChar(sql[i - 1])) {
       const upper = word.toUpperCase();
       // a name right after a dot is a column or table name (o.update_date), not a keyword; seq.NEXTVAL still counts
       if (!/\.\s*$/.test(sql.slice(Math.max(0, i - 8), i)) || upper === "NEXTVAL") words.push(upper);
@@ -351,8 +393,13 @@ export interface Token {
 
 /** The statement's pieces in order, with the dialect's quoting rules (comments and spaces left out). */
 export function tokens(sql: string, dialect?: string): Token[] {
-  const syntax = syntaxes(dialect)[0]!;
+  return tokensWith(sql, syntaxes(dialect)[0]!, dialect === "mysql");
+}
+
+/** `tokens` with one way of reading quotes and comments. `mysql`: `"x"` is a string, not a name. */
+function tokensWith(sql: string, syntax: Syntax, mysql: boolean): Token[] {
   const out: Token[] = [];
+  const nameChar = nameCharIn(syntax);
   let depth = 0;
   let i = 0;
   const push = (kind: Token["kind"], start: number, end: number, d = depth) => {
@@ -371,11 +418,11 @@ export function tokens(sql: string, dialect?: string): Token[] {
       continue;
     }
     // N'…' (SQL Server, Oracle's national strings) and E'…' (PostgreSQL) are strings, not a word and a string
-    const prefixed = /[NnEeXxBb]/.test(c) && sql[i + 1] === "'" && !isNameChar(sql[i - 1]);
+    const prefixed = /[NnEeXxBb]/.test(c) && sql[i + 1] === "'" && !nameChar(sql[i - 1]);
     const close = quoteEnd(sql, prefixed ? i + 1 : i, syntax);
     if (close > (prefixed ? i + 1 : i)) {
       const q = sql[prefixed ? i + 1 : i]!;
-      const name = q === "`" || q === "[" || (q === '"' && dialect !== "mysql");
+      const name = q === "`" || q === "[" || (q === '"' && !mysql);
       push(name ? "name" : "string", i, close);
       i = close;
       continue;
@@ -391,10 +438,10 @@ export function tokens(sql: string, dialect?: string): Token[] {
         continue;
       }
     }
-    // a word: letters, digits and _ $ # @, and non-ASCII characters other than spaces (受注番号; not U+3000)
-    if ((/[A-Za-z_]/.test(c) || (c > "\x7f" && !/\s/.test(c))) && !isNameChar(sql[i - 1])) {
+    // a word: letters, digits and _ $ # @ (PostgreSQL, MySQL: not # @), and non-ASCII characters other than spaces (受注番号; not U+3000)
+    if ((/[A-Za-z_]/.test(c) || (c > "\x7f" && !/\s/.test(c))) && !nameChar(sql[i - 1])) {
       let end = i + 1;
-      while (end < sql.length && end < i + 256 && isNameChar(sql[end])) end++;
+      while (end < sql.length && end < i + 256 && nameChar(sql[end])) end++;
       push("word", i, end);
       i = end;
       continue;
@@ -415,4 +462,113 @@ export function tokens(sql: string, dialect?: string): Token[] {
     i++;
   }
   return out;
+}
+
+/** The statements an `actions/*.sql` file may hold (docs/design/write-back.md 5.2), by their first word. */
+export type WriteKind = "insert" | "update" | "delete" | "merge" | "call" | "exec";
+
+/**
+ * Why a statement may not be an action. `code`: `not-write` (its first word is not one of those that write),
+ * `dialect` (the database has no such statement), `several` (a `;` is left: maybe two statements), `refused` (a word
+ * that changes tables or rights, runs its own transaction, builds SQL from text or reaches outside the database),
+ * `late` (a word that starts a statement, past the first: maybe two statements), `into` (`SELECT … INTO`,
+ * `RETURNING … INTO`), `no-where` (UPDATE or DELETE without WHERE), `dynamic` (`EXEC ('…')`: SQL from text).
+ */
+export interface WriteProblem {
+  code: "not-write" | "dialect" | "several" | "refused" | "late" | "into" | "no-where" | "dynamic";
+  /** The word that was found. */
+  word?: string;
+}
+
+const WRITE_FIRST: Record<string, WriteKind> = { INSERT: "insert", UPDATE: "update", DELETE: "delete", MERGE: "merge", CALL: "call", EXEC: "exec", EXECUTE: "exec" };
+/** The databases that have each kind (the others have every database). */
+const WRITE_DIALECTS: Partial<Record<WriteKind, string[]>> = { merge: ["mssql", "oracle", "postgres"], call: ["postgres", "oracle", "mysql"], exec: ["mssql"] };
+/** Words an action may not hold (outside quotes and comments; a name after a dot, `o.backup`, is a column). */
+const WRITE_REFUSED = new Set([
+  "CREATE", "ALTER", "DROP", "TRUNCATE", "RENAME", "GRANT", "REVOKE", "DENY", "BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT",
+  "PREPARE", "DECLARE", "USE", "SHUTDOWN", "KILL", "BACKUP", "RESTORE", "DBCC", "ATTACH", "DETACH", "PRAGMA", "LOCK",
+  "UNLOCK", "VACUUM", "RECONFIGURE", "SETUSER",
+]);
+/** Names refused after a dot too (`master.dbo.xp_cmdshell`): they run SQL from text or reach outside the database. */
+const WRITE_REFUSED_NAMES = new Set(["SP_EXECUTESQL", "OPENROWSET", "OPENDATASOURCE", "OPENQUERY"]);
+/** Words that start a statement: past the first word, only where the first one's own syntax has them. */
+const STATEMENT_WORDS = new Set(["INSERT", "UPDATE", "DELETE", "MERGE", "CALL", "EXEC", "EXECUTE"]);
+/** Words after which an INSERT's or MERGE's INTO is not the table it writes (`INSERT … SELECT … INTO`). */
+const PAST_TARGET = new Set(["SELECT", "FROM", "VALUES", "SET", "WHERE", "RETURNING", "OUTPUT", "USING", "ON", "DEFAULT"]);
+
+/**
+ * Whether a statement may be an action, and its kind: one INSERT, UPDATE (with WHERE), DELETE (with WHERE), MERGE,
+ * CALL or EXEC, without the words `WRITE_REFUSED` lists. A check against mistakes: the write user's rights in the
+ * database are the guard (docs/design/write-back.md 6.1). Read with every way of quoting the dialect has (all of
+ * them when it is unknown).
+ */
+export function writeStatement(sql: string, dialect?: string): { kind?: WriteKind; problem?: WriteProblem } {
+  let kind: WriteKind | undefined;
+  for (const syntax of syntaxes(dialect)) {
+    const toks = tokensWith(sql, syntax, dialect === "mysql");
+    const first = toks[0];
+    const k = first?.kind === "word" ? WRITE_FIRST[first.upper] : undefined;
+    if (!k) return { problem: { code: "not-write", ...(first ? { word: first.kind === "word" ? first.upper : first.text } : {}) } };
+    kind = k;
+    if (dialect && WRITE_DIALECTS[k] && !WRITE_DIALECTS[k].includes(dialect)) return { kind, problem: { code: "dialect", word: first!.upper } };
+    if (toks.some((t) => t.kind === "char" && t.text === ";")) return { kind, problem: { code: "several" } };
+    if (k === "call" || k === "exec") {
+      const next = toks[1];
+      if (!next || (next.kind !== "word" && next.kind !== "name")) return { kind, problem: { code: "dynamic", word: first!.upper } };
+      // EXECUTE AS USER = …: runs what follows as someone else
+      if (next.kind === "word" && next.upper === "AS") return { kind, problem: { code: "refused", word: `${first!.upper} AS` } };
+    }
+    let intoSeen = false;
+    let pastTarget = false;
+    let where = false;
+    for (let i = 1; i < toks.length; i++) {
+      const t = toks[i]!;
+      if (t.kind !== "word") continue;
+      const w = t.upper;
+      if (WRITE_REFUSED_NAMES.has(w) || w.startsWith("XP_")) return { kind, problem: { code: "refused", word: t.text } };
+      const prev = toks[i - 1]!;
+      if (prev.kind === "char" && prev.text === ".") continue;
+      if (WRITE_REFUSED.has(w)) return { kind, problem: { code: "refused", word: w } };
+      if (STATEMENT_WORDS.has(w)) {
+        const before = prev.kind === "word" ? prev.upper : "";
+        const ok =
+          (k === "merge" && (before === "THEN" || (w === "DELETE" && toks[i + 1]?.upper === "WHERE"))) ||
+          (k === "insert" && w === "UPDATE" && (before === "DO" || before === "KEY")) ||
+          // a lock on the rows a subquery reads: FOR UPDATE, FOR NO KEY UPDATE
+          (w === "UPDATE" && (before === "FOR" || (before === "KEY" && toks[i - 2]?.upper === "NO")));
+        if (!ok) return { kind, problem: { code: "late", word: w } };
+      }
+      if (w === "INTO") {
+        if ((k !== "insert" && k !== "merge") || intoSeen || pastTarget) return { kind, problem: { code: "into", word: w } };
+        intoSeen = true;
+      }
+      if (PAST_TARGET.has(w)) pastTarget = true;
+      if (w === "WHERE" && t.depth === 0) where = true;
+    }
+    if ((k === "update" || k === "delete") && !where) return { kind, problem: { code: "no-where", word: first!.upper } };
+  }
+  return { kind };
+}
+
+/**
+ * Whether an INSERT writes exactly one row whatever the data: `INSERT … VALUES (…)` with one row (or `DEFAULT VALUES`,
+ * MySQL's `INSERT … SET`), without `ON CONFLICT` / `ON DUPLICATE KEY` (they may change a row instead), `OR …` / `IGNORE`
+ * (it may write none) or a SELECT. Its `-- expect:` is then 1 when the file does not say.
+ */
+export function insertsOneRow(sql: string, dialect?: string): boolean {
+  const toks = tokens(sql, dialect).filter((t) => t.depth === 0);
+  let values = -1;
+  let set = false;
+  for (let i = 1; i < toks.length; i++) {
+    const t = toks[i]!;
+    if (t.kind !== "word") continue;
+    if (["SELECT", "WITH", "ON", "OR", "IGNORE", "EXEC", "EXECUTE"].includes(t.upper)) return false;
+    if (t.upper === "VALUES" && values < 0) values = i;
+    if (t.upper === "SET" && values < 0) set = true;
+  }
+  if (values < 0) return set;
+  // after VALUES: one (…) and no comma between rows (`DEFAULT VALUES`: none), up to RETURNING's columns
+  const returning = toks.findIndex((t, j) => j > values && t.kind === "word" && t.upper === "RETURNING");
+  const rest = toks.slice(values + 1, returning < 0 ? undefined : returning);
+  return rest.filter((t) => t.kind === "char" && t.text === "(").length <= 1 && !rest.some((t) => t.kind === "char" && t.text === ",");
 }

@@ -57,8 +57,10 @@ data/
   *.xlsx / *.csv / *.arrows / *.parquet / *.json
 api/
   <名前>.sql              # read_api('<名前>') でデータベースから読む SELECT。サーバーだけが使う（ビルドに入らず、開発サーバーもブラウザに渡さない）
+actions/
+  <名前>.sql              # 画面からデータベースに書き込む文（書き戻し）。サーバーだけが使う
 dist/snapshots/           # 毎朝のスナップショット（devbi-serve / devbi-snapshot が作る。git に入れない）
-.env                      # API の接続先（DEVBI_DB=...）。パスワードを含む本物の接続先は .env.local に書き、git に入れない
+.env                      # API の接続先（DEVBI_DB=...、書き戻しは DEVBI_WRITE_DB=...）。パスワードを含む本物の接続先は .env.local に書き、git に入れない
 .devbi/                   # pnpm gen が作る（エディタの補完と TypeScript の型）。git に入れない（columns.json のほかは）
 ```
 
@@ -1350,6 +1352,160 @@ SELECT u.region AS region, u.dept AS dept, u.roles AS roles
 - `data/` の Excel・CSV と、スナップショットのファイルは、だれが読んでも同じファイルです。人で絞る SQL（`:user.`、`-- roles:`）には `-- snapshot:` を書けず、行レベルのモードでは `-- access: all` の SQL のスナップショットだけを作ります（[毎朝のスナップショット](#毎朝のスナップショット)）。サイト全体にログインをかけて守ります。
 - Malloy・SQL・探索のタイル、自作タイル、Excel・PDF・CSV への書き出しは、ブラウザに届いた行から作るので、そのままで人ごとの行になります。
 
+### データベースに書き込む（書き戻し）
+
+画面から自社のデータベースに書き込むときは、サーバーに置いた `actions/<名前>.sql` に、書き込む文を 1 つ書きます（1 つのファイルが 1 つの操作）。ブラウザが送るのは、操作の名前とパラメーターの値だけです。読み取りの `api/*.sql` とは、フォルダ（`actions/`）、口（`POST …/api/action`）、データベースのユーザー（`DEVBI_WRITE_DB`）を分けます。`actions/` がなければ、今までと同じ読み取りだけのサーバーです。設計の考え方は [設計書](design/write-back.md) にあります。
+
+今は、Node のサーバー（`createApiHandler`、`devbi-serve`、開発サーバー）の API と、SQLite・PostgreSQL への書き込みまでです。画面の部品（表の行のボタン、入力のタイル）、SQL Server・Oracle・MySQL、C# は、このあと足します（[設計書の作る順番](design/write-back.md#13-作る順番pr-の分け方)）。
+
+```sql
+-- 訪問の結果を入れる。担当の本人だけ。
+-- param: id integer hidden
+-- param: version integer hidden
+-- param: result text label=結果 values=visit_results
+-- param: note text label=メモ optional max=400
+-- roles: 営業
+-- expect: 1
+UPDATE visits
+   SET result = :result, note = :note, version = version + 1, updated_by = :user.id
+ WHERE id = :id AND version = :version AND owner = :user.id
+```
+
+```json
+POST …/api/action
+{ "name": "visit_result", "params": { "id": 12, "version": 3, "result": "受注見込み", "note": "来週に正式な見積" } }
+→ 200 { "rows": 1 }
+```
+
+- **守れるのはサーバーだけです。** 画面でボタンを隠しても、ブラウザの開発者ツールからはどんな名前と値でも送れます。だれが・どの行に・どんな値で書けるかは、`-- roles:`、パラメーターの確かめ、SQL の `WHERE` で決めます。
+- いちばん確かな守りは、書き込み用のデータベースのユーザーの権限です（入力用の表への INSERT・UPDATE と、決めたストアドプロシージャの EXECUTE だけを与える）。下の確かめは、うっかりを止めるためのものです。
+
+#### 先頭のコメント
+
+`api/*.sql` と同じく、ファイルの先頭から続く `--` のコメントに書きます。SQL や `/* */` よりあとに書くとエラーです。
+
+| 行 | 中身 |
+| --- | --- |
+| （ふつうの文） | 操作の説明。`api/schema` に出る |
+| `-- param:` | パラメーター（[パラメーターの型](#パラメーターの型---param)と同じ書き方）。**SQL のパラメーターはすべて、この行で型を書きます**（ない名前はエラー）。書き戻しでは `max` と `min` も書ける（下） |
+| `-- roles:` | この操作をしてよい役割（`営業, 営業課長`）。**必ず書きます。** ログインした人ならだれでもよいときも、`-- roles: *` とわざと書きます（`*` はほかの役割と一緒には書けません） |
+| `-- expect:` | 変わるはずの行の数（下）。UPDATE・DELETE・MERGE では必ず書きます |
+| `-- log:` | `no-values` で、記録にパラメーターの値を書かない（名前だけ）。個人の情報を入れる操作に |
+| `-- connection:` | 接続先の名前。`-- connection: erp` は `DEVBI_WRITE_DB_ERP` を使います |
+
+`-- snapshot:`、`-- key:`、`-- access:` は書けません（エラー）。`-- expct:` のような書き間違い、全角で書いたものもエラーです（読まれずに素通りしないように）。
+
+#### 書ける文
+
+1 つのファイルに 1 つの文です。最初の言葉で決めます。
+
+| 最初の言葉 | データベース | 中身 |
+| --- | --- | --- |
+| `INSERT` | すべて | 新しい行（`INSERT … VALUES`、`INSERT … SELECT`、`ON CONFLICT`・`ON DUPLICATE KEY UPDATE` も） |
+| `UPDATE` | すべて | 行を変える。`WHERE` が要る |
+| `DELETE` | すべて | 行を消す。`WHERE` が要る |
+| `MERGE` | SQL Server・Oracle・PostgreSQL 15 以上 | あれば変え、なければ足す |
+| `CALL` | PostgreSQL・Oracle・MySQL | ストアドプロシージャを呼ぶ |
+| `EXEC` / `EXECUTE` | SQL Server | ストアドプロシージャを呼ぶ（`EXEC dbo.approve_visit @id = :id`） |
+
+断るもの（引用符とコメントの外にあればエラー。同じ名前の列は `"drop"` のように引用符で囲みます）:
+
+- 表の形と権限を変える言葉: `CREATE`、`ALTER`、`DROP`、`TRUNCATE`、`RENAME`、`GRANT`、`REVOKE`、`DENY`
+- トランザクションを自分で動かす言葉: `BEGIN`、`COMMIT`、`ROLLBACK`、`SAVEPOINT`（DevBI が始めて、確定します）
+- 文字から SQL を作って実行するもの: `EXEC (…)`・`EXEC '…'`、`sp_executesql`、`EXECUTE IMMEDIATE`、`PREPARE`
+- 外に出るもの、サーバーを動かすもの: `OPENROWSET`、`OPENDATASOURCE`、`OPENQUERY`、`xp_` で始まる名前、`USE`、`SHUTDOWN`、`KILL`、`BACKUP`、`RESTORE`、`DBCC`、`ATTACH`、`PRAGMA`、`LOCK`、`DECLARE` など
+- `SELECT … INTO`、`RETURNING … INTO`、2 つ目の文（`;` のあとの文や、SQL Server の `;` なしで続けた `UPDATE … DELETE …`。`INSERT`・`UPDATE`・`DELETE`・`MERGE`・`CALL`・`EXEC` は文の最初にだけ書けます。MERGE の `THEN UPDATE` や `ON CONFLICT DO UPDATE` は別です）
+- `WHERE` のない `UPDATE`・`DELETE`（全部の行を変えたいときも `WHERE 1 = 1` とわざと書きます）
+
+込み入った処理（2 つ以上の表を順に変える、在庫を引き当てる）は、データベースの側のストアドプロシージャに書いて、`CALL` か `EXEC` で呼びます。
+
+#### パラメーター
+
+- 型の確かめは読み取りと同じです。合わない値は `400` です。複数の値（`integer[]`）は `IN (:ids)` の形でだけ使えます（まとめて承認する、など）。
+- `max` と `min` を書けます。`text` は文字の数（`max` の既定は 4,000。`max=50000` まで）、`integer`・`number` は値の範囲、`date`・`datetime` は日付の範囲（`min=2026-04-01` の形。`today` などの言葉は使えません）です。合わない値は `400`。`boolean` には書けません。
+- 文字の数は、読み取りと同じく JavaScript の数え方です。絵文字や一部の漢字（𠮷 など）は 2 文字と数えます。SQL Server の `nvarchar(50)` と同じ数え方なので、列の長さと同じ `max=50` で、データベースが長すぎると断ることはありません。
+- `optional` のないパラメーターに `null`、空の文字、空白だけの文字が来たら `400` です。`optional` のものは、送らなくても、空の文字や空白だけの文字でも NULL になります（数や日付のパラメーターも。フォームの空の欄のため）。
+- **`values=` の候補を、サーバーでも確かめます。** 候補のデータセット（`api/<名前>.sql`）を、同じ利用者として読み、その 1 列目にない値は `400` です。候補のデータセットにパラメーターがあるときは、サーバーでは確かめられないので確かめません。SQL の側で確かめます（`AND EXISTS (SELECT 1 FROM visit_results WHERE code = :result)`、か外部キー）。
+- `:user.id` と `:user.<属性>` は、[行レベル制御](#user属性-と-userid)と同じく、ログインした人の値です。ブラウザからは送れません（`user.` で始まる名前は `400`）。`:user` そのものは、`:user.id` の書き間違いとしてエラーです。
+
+#### 変わる行の数（`-- expect:`）と、2 人が同時に直したとき
+
+実行したあと、変わった行の数が `-- expect:` に合わなければ、**取り消して（ロールバック）** `409` を返します。
+
+| 書き方 | 意味 |
+| --- | --- |
+| `-- expect: 1` | ちょうど 1 行 |
+| `-- expect: 0-1` | 0 行か 1 行（あれば変える） |
+| `-- expect: 1+` | 1 行以上 |
+| `-- expect: any` | 何行でもよい（わざと決めない） |
+
+- `2` や `0-5` のような数も書けます。
+- 1 行の `INSERT … VALUES (…)` は、書かなければ `1` です。`INSERT … SELECT`、`ON CONFLICT`、`ON DUPLICATE KEY UPDATE`、`INSERT OR IGNORE`・`INSERT IGNORE`、2 行以上の `VALUES` は、行の数が決まらないので書きます。UPDATE・DELETE・MERGE は、書かなければエラーです。
+- `CALL`・`EXEC` には書けません（データベースが変わった行の数を正しく返さないため）。確かめはストアドプロシージャの中に書き、合わなければエラーを出します（下）。答えに `rows` はありません。
+- **同時に直したとき**は、版の列で止めます。表を読むときに `version` も読み、操作に渡して `WHERE … AND version = :version` で書き、`version = version + 1` で進めます。別の人が先に直していれば変わる行が 0 になり、`-- expect: 1` で止まります。行が本人のものでない（`AND owner = :user.id`）ときも同じです。
+- PostgreSQL と SQLite の `ON CONFLICT … DO UPDATE` は、足しても変えても 1 行です。MySQL の `ON DUPLICATE KEY UPDATE` は、変えた行を 2 と数えます（`-- expect: 1+`）。
+
+#### 利用者に見せるエラー
+
+データベースのエラーは、読み取りと同じく、ブラウザには短い文だけを返し、くわしいことはサーバーのログに書きます。ただし、SQL やストアドプロシージャが**わざと出したエラーの文は、そのまま利用者に見せます**（`422`）。入力の決まりを、データベースの側で書けます。
+
+| データベース | わざと出すエラー |
+| --- | --- |
+| PostgreSQL | `RAISE EXCEPTION 'この日はもう予約があります';`（SQLSTATE `P0001`） |
+| SQLite | トリガーの中の `RAISE(ABORT, 'この日はもう予約があります')` |
+
+表の決まりに合わないときも `422` で、決まった文にします: 同じキーの 2 つ目は「同じものがもうあります」、外部キーは「関係するデータがありません」、`CHECK` は「値がデータベースの決まりに合いません」（データベースの文はサーバーのログに）。SQLite の外部キーは、書き込み用の接続で確かめます。
+
+#### 接続先（`DEVBI_WRITE_DB`）
+
+| 接続 | 変数 | データベースのユーザーに与える権限 |
+| --- | --- | --- |
+| 読み取り | `DEVBI_DB`、`DEVBI_DB_<名前>` | SELECT だけ |
+| 書き込み | `DEVBI_WRITE_DB`、`DEVBI_WRITE_DB_<名前>` | 入力用の表への INSERT・UPDATE（要るときだけ DELETE）、決めたストアドプロシージャの EXECUTE。SELECT は `WHERE` で読む表だけ |
+
+- `actions/*.sql` は、書き込み用の変数だけを使います。**`DEVBI_DB` には戻りません。** その変数がなければ、その操作は使えません（`api/schema` に出さず、呼ぶと `404`。サーバーのログに 1 度だけ理由を出す）。
+- 今、書き込めるのは SQLite と PostgreSQL です。書き込み用の変数が SQL Server・Oracle・MySQL を指す操作は、`api/schema` に `error` 付きで出て、呼ぶと `500` です（あとの版で書けるようにします）。
+- 書き方は読み取りの[接続先](#接続先)と同じです（`sqlite:db/work.sqlite`、`postgres://…`）。SQLite は、読み取りと同じファイルでもかまいません（読み取りは読み取り専用で開くため）。ファイルがなければ作らずにエラーです。
+- **開発サーバーの `.env.local` は、開発用のデータベースを指します。** 開発サーバーで画面を試すだけで、本物のデータが変わるためです。
+- トランザクションは、SQLite が `BEGIN IMMEDIATE`、PostgreSQL が `BEGIN` と `SET LOCAL statement_timeout` です。
+- 時間の上限は、PostgreSQL は読み取りと同じ（`--timeout`）です。SQLite は、ほかのプロセスの書き込みが終わるのを 5 秒まで待ち（そのあいだもサーバーはほかのリクエストに答えます）、終わらなければ何も書かずに `503` です。同じサーバーの中の書き込みは、1 つずつ順に行います。
+- 文は 1 つだけ送ります。PostgreSQL には、2 つ目の文を断る形（拡張問い合わせ）で送るので、コメントや引用符の読み違いがあっても、2 つ目の文は動きません（`pg` は 8.12 以降が要ります）。
+- ブラウザが途中でやめても、書き込みは最後まで行って確定（か取り消し）します。
+
+#### 利用者と役割
+
+- 書き戻しには、**いつも**ログインした利用者が要ります（[ホストから利用者を渡す](#ホストから利用者を渡す)）。いなければ `401` です。行レベルのモードかどうかは関係ありません。
+- `-- roles:` の役割を持たない人は `403` で、`api/schema` の `actions` にも出ません。役割は、ファイルを読んですぐ確かめます。役割のない人には、接続先がない、書き方が間違っている、などはわかりません。役割と属性は、ホストが渡したものか [`access/user.sql`](#利用者の属性と役割を表から引くaccessusersql) から引いたものです。
+- 「本人の行だけ」「自分の課の分だけ」は、SQL の `WHERE` に `:user.id`・`:user.<属性>` で書きます。
+- `actions/*.sql` の `:user.` と `-- roles:` で、読み取りが行レベルのモードになることはありません（モードは今までどおり `api/*.sql` と `access/` で決まります）。
+- 開発サーバーでは、「表示する利用者」（`devUsers`）で選んだ人として書きます。選んでいなければ `401` です。`vite preview` は `devUsers` を読まないので、いつも `401` です。
+
+#### ほかのサイトから書かせない
+
+ログインが Cookie や Windows 認証のとき、ほかのサイトのページが、見ている人のブラウザから書かせようとすることがあります。
+
+- `Content-Type: application/json` だけを受け付けます（ほかは `415`）。ほかのサイトのフォームからは送れず、スクリプトから送るとブラウザが先にサーバーに確かめ、DevBI は許さないためです。
+- ブラウザの `Sec-Fetch-Site` が `same-origin` でなければ `403` です。それを送らない古いブラウザでは、`Origin` がリクエストの宛先（`Host`）と同じでなければ `403` です。どちらもないリクエスト（ブラウザでないもの）は通します。
+- 埋め込みで、ほかのオリジンのページから書くときは、そのオリジンを `allowedOrigins`（`devbi-serve` は `--allowed-origin`）に書きます。
+
+#### 記録
+
+操作ごとに 1 行、JSON で書きます。断ったもの（`400`・`401`・`403`・`404`・`409`・`422`・`500`・`503`）も書きます。
+
+```json
+{"at":"2026-12-05T10:15:03+09:00","user":"sato","action":"visit_result","params":{"id":12,"version":3,"result":"受注見込み","note":"来週に正式な見積"},"rows":1,"status":200,"ms":42}
+```
+
+- `at` はサーバーの時間帯の時刻、`params` は送られた値（文字は 1 つにつき 200 文字まで、パラメーターは 100 個まで）です。`-- log: no-values` の操作（と、読めなかった操作）は、`params` の代わりに `names`（パラメーターの名前だけ）です。断ったものには `error` が付きます。
+- `-- log: no-values` の操作では、`error` にも値を書きません。値が合わない `400` は「パラメーター ids の値が合いません」とだけ書き（送った人への答えには値が入ります）、`422` と `500` はデータベースの文を書きません。ただし、`500` のときのサーバーのログには、データベースのエラーの文がそのまま出ます（値が入ることがあります）。
+- 書く先は、`devbi-serve --action-log <ファイル>`（1 行ずつ足していく）、Node の `actionLog(entry)` です。どちらもなければ、サーバーのログに `書き戻し {…}` の 1 行で書きます。
+- 記録はブラウザには返しません。データベースの中にも残したいときは、SQL に `updated_by = :user.id` を書くか、データベースのトリガーで履歴の表に書きます。
+
+#### 書き戻しを閉じる
+
+- `devbi-serve --no-actions`、Node の `createApiHandler({ actions: false })` で、`actions/` があっても閉じます（`api/schema` に `actions` が出ず、`api/action` は `404`）。
+- `actions/` の SQL は、`api/` と同じく、ビルドに入らず、開発サーバーもブラウザに渡しません。
+
 ### `devbi-serve`
 
 ビルドしたサイト（`dist/`）と API を、1 つのプロセスで出します。社内のサーバーで動かすときの形です。
@@ -1374,9 +1530,13 @@ npx devbi-serve --dir .     # http://127.0.0.1:8080/
 | `--user-lowercase` | 受け取った名前を小文字にそろえる（`CORP\Yamada` と `corp\yamada` を同じ人にする）。表のログイン名も小文字で入れておく |
 | `--user-cache` | `access/user.sql` の結果を覚えておく秒数。既定は 60。0 で毎回読む。`--user-header` と一緒に使う |
 | `--require-user` | 行レベルのモードにする（[行レベルのモード](#行レベルのモード絞り忘れを止める)）。`--user-header` を付けたときは要らない |
+| `--action-log` | [書き戻し](#データベースに書き込む書き戻し)の記録を、1 行 1 件の JSON で足していくファイル。なければサーバーのログに書く |
+| `--no-actions` | `actions/` があっても、書き戻しを閉じる |
+| `--allowed-origin` | 書き戻しを、ほかのオリジンのページ（埋め込み先）からも受け付ける（カンマ区切り。`https://portal.example.local`） |
 
 - 社内の人に見せるときは、IIS などを前に置いて Windows 認証をかけ、`devbi-serve` には IIS から転送します。`devbi-serve` 自身はログインの仕組みを持ちません。人ごとに見える行を変えるときは、前のサーバーがログインした人の名前をヘッダーで渡します（`--user-header`。IIS の ARR の転送は、そのままでは使えません）。
-- API はパスの最後が `/api/schema`、`/api/query`、`/snapshots/<ファイル>.arrows` のリクエストに答えます。前に何が付いていてもかまわないので、`/reports/` の下に転送しても動きます。
+- API はパスの最後が `/api/schema`、`/api/query`、`/api/action`、`/snapshots/<ファイル>.arrows` などのリクエストに答えます。前に何が付いていてもかまわないので、`/reports/` の下に転送しても動きます。
+- [書き戻し](#データベースに書き込む書き戻し)には、ログインした人が要るので、`--user-header` を付けます（ないと全員 `401`。起動のときにそう出します）。`--user-header` を付けると、読み取りは行レベルのモードになります（どの `api/*.sql` にも `:user.` か `-- access: all` が要ります）。
 - [スナップショット](#毎朝のスナップショット)を、決まった時刻に `<static>/snapshots/` に作ります。`snapshots/` の下のファイルは、API（`…/snapshots/<ファイル>.arrows`）からだけ返し、静的なファイルとしては返しません（`/snapshots//x.arrows` や `/snapshots/x.arrows/` のように書いても `404`）。API はだれが聞いているかを確かめ（[行レベル制御](#利用者ごとに見える行を変える行レベル制御)）、今は作らないファイルを返さないためです。
 - 知らないホスト名で来たリクエストは `403` で断ります。ほかのサイトが自分の名前をこのコンピューターに向けて（DNS リバインディング）、ブラウザから API を読むのを防ぐためです。`--host 0.0.0.0` で社内に出すときも、名前で開くなら `--allowed-hosts` にその名前を書きます。
 - `dist/assets/` のファイルは長くキャッシュさせ、ほかは毎回確かめさせます。Parquet などの部分読み（Range）にも答えます。
@@ -1417,6 +1577,7 @@ npx devbi-serve --dir .     # http://127.0.0.1:8080/
 - 読めないファイルは `{ "name": …, "error": "…" }` です。
 - `access` は `1` です（行レベル制御を知っているサーバーのしるし）。利用者を受け取ったときは `"user": { "id": "CORP\\yamada" }` も付きます（役割と属性は返しません）。
 - [行レベルのモード](#行レベルのモード絞り忘れを止める)では、ログインしていないと `401` です。`-- roles:` の役割を持っていない SQL は、一覧に出しません。`params` と `parameters` に `:user.` のものは出ません（ブラウザが値を渡すものではないので）。
+- `actions` は、その人が使える[書き戻し](#データベースに書き込む書き戻し)の操作です: `{ "name": "visit_result", "description": "訪問の結果を入れる。…", "parameters": [{ "name": "id", "type": "integer", "hidden": true }, { "name": "note", "type": "text", "label": "メモ", "optional": true, "max": "400" }, …], "connection": "DEVBI_WRITE_DB" }`。`parameters` はデータセットと同じ形で、`max` と `min` が付くことがあります（書いたとおりの文字。`datetime` は `2026-12-31 23:59:00` の形）。ログインしていなければ `[]`、役割のない操作と書き込み用の接続先のない操作は出ません。読めないファイルは `{ "name": …, "error": "…" }` です。書き戻しのないサーバー（`actions/` がない、閉じている）は、`actions` を出しません。
 
 `snapshots` は、作るスナップショットと、最後に作った時刻（まだなければ `null`）です。作れなかったときは `error` も付きます。
 
@@ -1433,6 +1594,31 @@ npx devbi-serve --dir .     # http://127.0.0.1:8080/
 - 成功: `200`、`Content-Type: application/vnd.apache.arrow.stream`（Arrow IPC のストリーム）。8 KB を超えて `Accept-Encoding: gzip` なら gzip で返す。行数は `X-DevBI-Rows` ヘッダー。
 - 失敗: `{ "error": "日本語のメッセージ" }` と、`400`（パラメーターや SQL の決まり違反）、`401`（ログインしていない。`"access": 1` も付く）、`403`（その SQL を読む役割がない、`:user.` の属性がない）、`404`（その名前の SQL がない）、`405`、`413`、`415`（JSON 以外）、`422`（行が多すぎる）、`500`（データベースのエラー、接続先がない）、`503`（データベースが混んでいて、`queueTimeoutMs` のあいだ空かなかった）。ブラウザはこのメッセージをタイルに出します。
 - `Content-Type: application/json` 以外は受け付けません。ほかのサイトのページから、ブラウザに確かめさせずに送ることができないようにするためです。
+
+`POST <場所>/api/action`（`Content-Type: application/json`）
+
+```json
+{ "name": "visit_result", "params": { "id": 12, "version": 3, "result": "受注見込み", "note": "来週に正式な見積" } }
+```
+
+[書き戻し](#データベースに書き込む書き戻し)の操作を 1 つ実行します。
+
+| 状態 | 本文 | とき |
+| --- | --- | --- |
+| `200` | `{ "rows": 1 }` | 確定した（`CALL`・`EXEC` は `{}`） |
+| `400` | `{ "error": "…" }` | パラメーターの型・候補・長さ・範囲が合わない、知らない名前 |
+| `401` | `{ "error": "…", "access": 1 }` | ログインしていない |
+| `403` | `{ "error": "…" }` | 役割がない、`:user.` の属性がない、ほかのサイトのページから |
+| `404` | `{ "error": "…" }` | その操作がない、書き込み用の接続先がない、書き戻しが閉じている |
+| `409` | `{ "error": "…", "rows": 0 }` | 変わった行の数が `-- expect:` に合わず、取り消した |
+| `413` | `{ "error": "…" }` | 本文が 256 KB より大きい |
+| `415` | `{ "error": "…" }` | JSON でない |
+| `422` | `{ "error": "この日はもう予約があります" }` | SQL がわざと出したエラー、表の決まり（同じキー、外部キー、`CHECK`） |
+| `500` | `{ "error": "…" }` | `actions/*.sql` の書き方の間違い、まだ書けないデータベース、そのほか（くわしくはサーバーのログ） |
+| `503` | `{ "error": "…" }` | データベースが混んでいる（`queueTimeoutMs` のあいだ空かなかった、SQLite のほかの書き込みが 5 秒で終わらなかった）。何も書いていない |
+
+- `params` の値は `api/query` と同じ形です。`optional` のパラメーターは送らなくてもかまいません（NULL）。本文は 256 KB まで。
+- `409` の文は「ほかの人が先に直したか、もう対象ではありません。読み直してください（…）」です。画面はこれを出して読み直します。
 
 `POST <場所>/api/rows`（`Content-Type: application/json`）
 
@@ -1514,7 +1700,7 @@ npx devbi-serve --dir .     # http://127.0.0.1:8080/
 - `devbi-serve` では、まだなければ作ってから返し、`If-Modified-Since` に `304` で答えます。`models/` の `read_api` で使っていないものは `404` です。作れなかったときは、API と同じ `{ "error": … }` と、SQL の失敗なら同じ状態コード（行が多すぎれば `422`）を返します。行レベルのモードでは、ログインしていないと、作る前に `401` です。
 - ファイル名は、`read_api` の名前とパラメーターから決めます。パラメーターがなければ `<名前>.arrows` です。あれば、引数の名前（小文字）を UTF-16 の順（JavaScript の `sort()`、C# の `StringComparer.Ordinal`）で並べた `[[名前, 値], …]` を JavaScript の `JSON.stringify` で書いた文字列（空白なし、日本語はそのまま）の UTF-8 に、FNV-1a（64 ビット）をかけた値を 16 桁の小文字の 16 進数にして、`<名前>~<16 桁>.arrows` とします。値は文字・数値・`true` / `false`・`null` で、数値は JavaScript の書き方です。`read_api('orders', from = '2024-04-01')` は `[["from","2024-04-01"]]` から `orders~9e979dd94c517434.arrows` になり、`read_api('売上', 地域 = '関東', n = 1.5, all = true, none = null)` は `[["all",true],["n",1.5],["none",null],["地域","関東"]]` から `売上~ada27a0b5a13b1c4.arrows` になります（devbi の `snapshotFile(name, params)`）。
 
-`createApiHandler({ dir, env?, maxRows?, timeoutMs?, exposeErrors?, describe?, log?, snapshotDir?, requireUser?, userCacheMs?, queueTimeoutMs? })` は、この API を Node の `http` のハンドラーとして返します（`handle(req, res)` が `false` なら API 以外のリクエスト）。Web 標準の `Request` / `Response` で書くサーバー（Next.js の `route.ts` など）では `fetch(request)` を使います（API 以外のリクエストなら `undefined`）。`fetch` は gzip で返しません（[Next.js に置く](#nextjs-に置く)）。どちらも、3 つめ（`fetch` は 2 つめ）の引数 `{ user, signInHint?, signal? }` でログインした人を渡します（[ホストから利用者を渡す](#ホストから利用者を渡す)）。`signal`（`AbortSignal`）が止まると、実行中の SQL もデータベースで止めます（`handle` はブラウザが接続を切ったとき、`fetch` は `request.signal` でも止めます）。`run(name, params, { user }?)` で SQL を 1 つ実行し（複数の値のパラメーターには配列を渡します。`api/query` と同じ確かめをし、エラーには `status` が付きます）、`describe(name)` でその結果の列を聞き（`describe: true` でなくても使えます。`describe: true` は `api/describe` の口を開けるだけ）、`snapshots`（`make`、`catchUp`、`schedule`、`status` など）でスナップショットを扱えます。`snapshotDir` がなければ、スナップショットは聞かれるたびに作って保存しません。ホスト名の確認はしないので、自分のサーバーに組み込むときはそちらで確かめます（`isHostAllowed(req.headers.host, allowedHosts)` が使えます）。`serve(options)` は `devbi-serve` の中身で、`allowedHosts` も受け取ります。
+`createApiHandler({ dir, env?, maxRows?, timeoutMs?, exposeErrors?, describe?, log?, snapshotDir?, requireUser?, userCacheMs?, queueTimeoutMs?, actions?, actionLog?, allowedOrigins? })` は、この API を Node の `http` のハンドラーとして返します（`handle(req, res)` が `false` なら API 以外のリクエスト）。Web 標準の `Request` / `Response` で書くサーバー（Next.js の `route.ts` など）では `fetch(request)` を使います（API 以外のリクエストなら `undefined`）。`fetch` は gzip で返しません（[Next.js に置く](#nextjs-に置く)）。どちらも、3 つめ（`fetch` は 2 つめ）の引数 `{ user, signInHint?, signal? }` でログインした人を渡します（[ホストから利用者を渡す](#ホストから利用者を渡す)）。`signal`（`AbortSignal`）が止まると、実行中の SQL もデータベースで止めます（`handle` はブラウザが接続を切ったとき、`fetch` は `request.signal` でも止めます）。`run(name, params, { user }?)` で SQL を 1 つ実行し（複数の値のパラメーターには配列を渡します。`api/query` と同じ確かめをし、エラーには `status` が付きます）、`describe(name)` でその結果の列を聞き（`describe: true` でなくても使えます。`describe: true` は `api/describe` の口を開けるだけ）、`action(name, params, { user })` で[書き戻し](#データベースに書き込む書き戻し)の操作を 1 つ実行し（`api/action` と同じ確かめと記録。ほかのサイトからかどうかは確かめません。`{ rows }` を返し、エラーには `status` が付きます）、`snapshots`（`make`、`catchUp`、`schedule`、`status` など）でスナップショットを扱えます。`snapshotDir` がなければ、スナップショットは聞かれるたびに作って保存しません。ホスト名の確認はしないので、自分のサーバーに組み込むときはそちらで確かめます（`isHostAllowed(req.headers.host, allowedHosts)` が使えます）。`serve(options)` は `devbi-serve` の中身で、`allowedHosts` も受け取ります。
 
 ## レポート（パラメーターの欄と、SQL の結果の表）
 

@@ -29,6 +29,12 @@ export interface DatasetParameter {
   hidden?: true;
 }
 
+/**
+ * One parameter of an action (`actions/<name>.sql`, docs/design/write-back.md 5.3): always typed, and with `max` /
+ * `min` as written (a text's most and fewest characters; a number's, a date's or a time's range).
+ */
+export type ActionParameter = DatasetParameter & { type: ParamType; max?: string; min?: string };
+
 /** The parameter names the browser and the SQL files may not use: `user.<attr>` is the signed-in user's (row-level security). */
 export const RESERVED = /^user\./i;
 
@@ -41,6 +47,10 @@ const COMMENT_LINE = /^\s*--/;
 
 const TYPES_HINT = "text・integer・number・date・datetime・boolean のどれかを書いてください（複数の値は text[] のように）";
 const OPTIONS = ["label", "default", "values", "optional", "hidden"] as const;
+/** An action's `-- param:` lines may also say `max` and `min`. */
+const ACTION_OPTIONS = [...OPTIONS, "max", "min"] as const;
+/** The most characters a text parameter of an action may allow (`max=`): the request's body is 256 KB at most. */
+export const MAX_ACTION_TEXT = 50_000;
 const FLAGS = new Set(["optional", "hidden"]);
 
 /** Words for the day a default counts from (the viewer's today), with an optional `+N` / `-N` days. */
@@ -142,8 +152,30 @@ function checkDefault(def: DatasetParameter & { type: ParamType }, text: string)
   if (!literalFits(text, def.type)) throw new ParamLineError(`default=${text} は ${type} の値として読めません（例: ${EXAMPLES[def.type]}）`);
 }
 
-/** One `-- param:` line's text after `param:`. Throws ParamLineError. */
-function parseParamLine(body: string): DatasetParameter & { type: ParamType } {
+/** A `max=` / `min=` value as the type reads it: a count of characters for text. Throws ParamLineError. */
+function limitText(def: DatasetParameter & { type: ParamType }, key: "max" | "min", text: string): string {
+  const fits = def.type === "text" ? /^[0-9]+$/.test(text) && Number(text) <= MAX_ACTION_TEXT && (key === "min" || Number(text) >= 1) : literalFits(text, def.type) && !DAY_WORDS.test(text);
+  if (def.type === "boolean") throw new ParamLineError(`boolean のパラメーターには ${key} を付けられません`);
+  if (!fits) {
+    const example = def.type === "text" ? `文字の数（1 から ${MAX_ACTION_TEXT.toLocaleString("en-US")} まで）` : def.type === "date" ? "2024-04-01 の形の日付" : def.type === "datetime" ? "2024-04-01T09:00 の形の日時" : `${def.type} の値`;
+    throw new ParamLineError(`${key}=${text} は読めません。${example}を書いてください`);
+  }
+  // as it is compared: a count, a number, `YYYY-MM-DD`, `YYYY-MM-DD HH:MM:SS[.ffffff]`
+  return def.type === "datetime" ? datetimeText(text)! : text;
+}
+
+/** Whether `a` comes before `b` (`-1`), with it (`0`) or after it (`1`), as the type orders them. */
+function compareAs(type: ParamType, a: string | number, b: string | number): number {
+  if (type === "text" || type === "integer" || type === "number") return Math.sign(Number(a) - Number(b));
+  // datetimeText's form, with all six places of the fraction (…:00 and …:00.000 are the same time)
+  const full = (t: string | number) => (type === "datetime" ? String(t).padEnd(20, ".").padEnd(26, "0") : String(t));
+  const x = full(a);
+  const y = full(b);
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+
+/** One `-- param:` line's text after `param:` (`action`: an action's, which may say `max` and `min`). Throws ParamLineError. */
+function parseParamLine(body: string, action = false): ActionParameter {
   const ws = words(body);
   const [first, second, ...rest] = ws;
   if (!first || first.value !== undefined) throw new ParamLineError("-- param: のあとにパラメーターの名前と型を書いてください（例: -- param: from date）");
@@ -155,12 +187,13 @@ function parseParamLine(body: string): DatasetParameter & { type: ParamType } {
   const multiple = second.key.endsWith("[]");
   const typeName = multiple ? second.key.slice(0, -2) : second.key;
   if (!(PARAM_TYPES as readonly string[]).includes(typeName)) throw new ParamLineError(`型 ${second.key} は使えません。${TYPES_HINT}`);
-  const def: DatasetParameter & { type: ParamType } = { name, type: typeName as ParamType, ...(multiple ? { multiple: true as const } : {}) };
+  const def: ActionParameter = { name, type: typeName as ParamType, ...(multiple ? { multiple: true as const } : {}) };
   const seen = new Set<string>();
   let defaultText: string | undefined;
+  const options: readonly string[] = action ? ACTION_OPTIONS : OPTIONS;
   for (const w of rest) {
     const key = w.key;
-    if (!(OPTIONS as readonly string[]).includes(key)) throw new ParamLineError(`${key} は知らない指定です。${OPTIONS.join("・")} を書けます`);
+    if (!options.includes(key)) throw new ParamLineError(`${key} は知らない指定です。${options.join("・")} を書けます`);
     if (seen.has(key)) throw new ParamLineError(`${key} が 2 回あります`);
     seen.add(key);
     if (FLAGS.has(key)) {
@@ -178,11 +211,26 @@ function parseParamLine(body: string): DatasetParameter & { type: ParamType } {
     } else if (key === "values") {
       if (w.value === "" || /[/\\]/.test(w.value)) throw new ParamLineError(`values には候補を出すデータセットの名前（api/ の SQL ファイルの名前）を書きます（${w.value}）`);
       def.values = w.value;
+    } else if (key === "max" || key === "min") {
+      def[key] = limitText(def, key, w.value);
     } else defaultText = w.value;
+  }
+  if (def.min !== undefined && def.max !== undefined && compareAs(def.type, def.min, def.max) > 0) {
+    throw new ParamLineError(`min=${def.min} が max=${def.max} より大きくなっています`);
   }
   if (defaultText !== undefined) {
     checkDefault(def, defaultText);
     def.default = defaultText;
+    // a default outside max and min could never be saved (a word such as today is the viewer's day: not checked here)
+    if (def.max !== undefined || def.min !== undefined) {
+      const items = def.multiple ? defaultText.split(",").map((t) => t.trim()) : [defaultText];
+      for (const item of items) {
+        if (DAY_WORDS.test(item) || (def.multiple && item === "all" && def.values !== undefined)) continue;
+        const v = def.type === "text" ? item.length : def.type === "datetime" ? datetimeText(item)! : item;
+        if (def.min !== undefined && compareAs(def.type, v, def.min) < 0) throw new ParamLineError(`default=${item} が min=${def.min} より小さくなっています`);
+        if (def.max !== undefined && compareAs(def.type, v, def.max) > 0) throw new ParamLineError(`default=${item} が max=${def.max} より大きくなっています`);
+      }
+    }
   }
   // The keys in one order (api/schema and the C# reference write them so).
   return {
@@ -194,6 +242,8 @@ function parseParamLine(body: string): DatasetParameter & { type: ParamType } {
     ...(def.values !== undefined ? { values: def.values } : {}),
     ...(def.optional ? { optional: true } : {}),
     ...(def.hidden ? { hidden: true } : {}),
+    ...(def.max !== undefined ? { max: def.max } : {}),
+    ...(def.min !== undefined ? { min: def.min } : {}),
   };
 }
 
@@ -252,15 +302,16 @@ function parseKeyLine(body: string): string[] {
 /**
  * The `-- param:` and `-- key:` lines among the comment lines at the top of the file (blank lines between them are
  * fine, as for `-- connection:`), checked against the SQL's parameter names. `sqlParams`: the names in the SQL, each
- * once. Throws Error with `api/<name>.sql（N 行目）: …`.
+ * once. `action`: an action's file (`-- param:` may say `max` and `min`). Throws Error with `api/<name>.sql（N 行目）: …`.
  */
 export function headerDirectives(
   text: string,
   name: string,
   sqlParams: string[],
   rel = `api/${name}.sql`,
-): { parameters: (DatasetParameter & { type: ParamType })[]; key?: string[] } {
-  const parameters: (DatasetParameter & { type: ParamType; line: number })[] = [];
+  action = false,
+): { parameters: ActionParameter[]; key?: string[] } {
+  const parameters: (ActionParameter & { line: number })[] = [];
   let key: { columns: string[]; line: number } | undefined;
   const lines = text.replace(/^﻿/, "").split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
@@ -281,7 +332,7 @@ export function headerDirectives(
     try {
       const p = PARAM_LINE.exec(line);
       if (p) {
-        const def = parseParamLine(p[1]!);
+        const def = parseParamLine(p[1]!, action);
         const lower = def.name.toLowerCase();
         const twice = parameters.find((q) => q.name.toLowerCase() === lower);
         if (twice) throw new ParamLineError(`パラメーター ${def.name} の -- param: が 2 つあります（${twice.line} 行目にも）`);
@@ -345,7 +396,8 @@ const WANTS: Record<ParamType, string> = {
   boolean: "真偽（true か false）",
 };
 
-function shown(v: unknown): string {
+/** A value as a message shows it: as JSON, cut at 40 characters. */
+export function shown(v: unknown): string {
   const s = JSON.stringify(v) ?? String(v);
   if (s.length <= 40) return s;
   // not between the two halves of a surrogate pair (𠮷, emoji)
@@ -358,7 +410,9 @@ function shown(v: unknown): string {
  * finite number, `YYYY-MM-DD`, `YYYY-MM-DD HH:MM:SS[.ffffff]`, a boolean, or null (only when `optional`); an array
  * of them for a multiple-value parameter (one value is taken as a list of one). Throws Error.
  */
-export function checkValue(rel: string, def: DatasetParameter & { type: ParamType }, v: unknown): string | number | boolean | null | (string | number | boolean)[] {
+export function checkValue(rel: string, def: ActionParameter, v: unknown): string | number | boolean | null | (string | number | boolean)[] {
+  // an action's text may allow more (or fewer) characters than a dataset's
+  const maxText = def.type === "text" && def.max !== undefined ? Number(def.max) : MAX_TEXT;
   const one = (x: unknown, inList: boolean): string | number | boolean | null => {
     if (x === null) {
       if (inList) throw new Error(`${rel}: パラメーター ${def.name} の値に null は入れられません`);
@@ -369,7 +423,7 @@ export function checkValue(rel: string, def: DatasetParameter & { type: ParamTyp
     switch (def.type) {
       case "text":
         if (typeof x !== "string") throw wrong();
-        if (x.length > MAX_TEXT) throw new Error(`${rel}: パラメーター ${def.name} の文字が長すぎます（${MAX_TEXT.toLocaleString("en-US")} 文字まで）`);
+        if (x.length > maxText) throw new Error(`${rel}: パラメーター ${def.name} の文字が長すぎます（${maxText.toLocaleString("en-US")} 文字まで）`);
         return x;
       case "integer":
         if (typeof x !== "number" || !Number.isSafeInteger(x)) throw wrong();
@@ -402,4 +456,28 @@ export function checkValue(rel: string, def: DatasetParameter & { type: ParamTyp
     throw new Error(`${rel}: パラメーター ${def.name} の値が ${list.length.toLocaleString("en-US")} 個あります。1 つのパラメーターに渡せるのは ${MAX_VALUES.toLocaleString("en-US")} 個までです。候補を絞るか、すべてのときはこのパラメーターを使わない SQL にしてください`);
   }
   return list.map((x) => one(x, true) as string | number | boolean);
+}
+
+/**
+ * An action's value against its parameter's `min` and `max` (`max` of a text is checked by `checkValue`), and a value
+ * an action needs (not `optional`) that is empty text or only spaces (an `optional` one may be, whatever its `min`):
+ * `checkValue`'s result, for each value of a list.
+ * Throws Error.
+ */
+export function checkActionValue(rel: string, def: ActionParameter, checked: string | number | boolean | null | (string | number | boolean)[]): void {
+  for (const x of Array.isArray(checked) ? checked : [checked]) {
+    if (x === null || typeof x === "boolean") continue;
+    if (def.type === "text" && (x as string).trim() === "") {
+      if (!def.optional) throw new Error(`${rel}: パラメーター ${def.name} に値を入れてください（空にできるのは -- param: に optional を付けたパラメーターだけです）`);
+      // nothing entered: as null, whatever min says
+      continue;
+    }
+    const v = def.type === "text" ? (x as string).length : x;
+    if (def.min !== undefined && compareAs(def.type, v, def.min) < 0) {
+      throw new Error(`${rel}: パラメーター ${def.name} は ${def.type === "text" ? `${def.min} 文字以上` : def.type === "date" || def.type === "datetime" ? `${def.min} 以降` : `${def.min} 以上`}にしてください（${shown(x)} が来ました）`);
+    }
+    if (def.type !== "text" && def.max !== undefined && compareAs(def.type, v, def.max) > 0) {
+      throw new Error(`${rel}: パラメーター ${def.name} は ${def.type === "date" || def.type === "datetime" ? `${def.max} 以前` : `${def.max} 以下`}にしてください（${shown(x)} が来ました）`);
+    }
+  }
 }
