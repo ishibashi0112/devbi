@@ -18,6 +18,8 @@ function reads(page: Page): Record<string, unknown>[] {
 }
 
 test("lays out a week of entries, person by person, and moves by the week and the month", async ({ page }) => {
+  // a day outside the days shown: no 今日 mark, whatever day the test runs
+  await page.clock.setFixedTime(new Date("2026-11-20T10:00:00+09:00"));
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   const params = reads(page);
@@ -59,6 +61,8 @@ test("lays out a week of entries, person by person, and moves by the week and th
 });
 
 test("an entry of several days shows on each, saying until when", async ({ page }) => {
+  // a day outside the days shown: no 今日 mark, whatever day the test runs
+  await page.clock.setFixedTime(new Date("2026-11-20T10:00:00+09:00"));
   await page.goto("/#/schedule?from=2026-12-01&until=2026-12-08");
   // 伊藤 翔太: work at one place from 12/1 9:00 to 12/3 17:00.
   const first = cell(page, "伊藤 翔太", "2026-12-01").getByRole("button");
@@ -69,6 +73,8 @@ test("an entry of several days shows on each, saying until when", async ({ page 
 });
 
 test("a click on an entry shows its columns; Escape closes it and goes back to the entry", async ({ page }) => {
+  // a day outside the days shown: no 今日 mark, whatever day the test runs
+  await page.clock.setFixedTime(new Date("2026-11-20T10:00:00+09:00"));
   await page.goto("/#/schedule?from=2026-12-07&until=2026-12-14");
   const entry = cell(page, "鈴木 美咲", "2026-12-08").getByRole("button").first();
   await entry.click();
