@@ -148,6 +148,7 @@ test("from JavaScript: the list of dashboards, mount to switch, mountAll for ele
     "sales-explore",
     "sales-malloy",
     "sales-report",
+    "sales-search",
   ]);
 
   // The page's own menu calls mount() with another dashboard: the Excel one, with the JSX tile.
@@ -167,7 +168,7 @@ test("from JavaScript: the list of dashboards, mount to switch, mountAll for ele
     return devbi.mountAll();
   });
   expect(added).toBe(1);
-  await expect(page.locator("#later .devbi-error")).toHaveText("ダッシュボード nope がありません（あるのは sales, sales-daily, sales-db, sales-explore, sales-malloy, sales-report）");
+  await expect(page.locator("#later .devbi-error")).toHaveText("ダッシュボード nope がありません（あるのは sales, sales-daily, sales-db, sales-explore, sales-malloy, sales-report, sales-search）");
   await page.evaluate(() => (window as unknown as { DevBI: Devbi }).DevBI.unmount("#later"));
   await expect(page.locator("#later")).toBeEmpty();
   expect(errors).toEqual([]);

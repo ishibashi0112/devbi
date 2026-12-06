@@ -120,6 +120,7 @@ export function DevbiProvider({
   project,
   dashboard,
   params,
+  waitForApply,
   children,
 }: {
   project: Project;
@@ -130,9 +131,16 @@ export function DevbiProvider({
    * project or dashboard) starts with the values given then.
    */
   params?: Record<string, ParamValue>;
+  /**
+   * Read no dataset until 表示 is first pressed (dash.json's `onOpen: "wait"`). `<Dashboard>` sets it: its parameter
+   * bar has the button. Read when the store is made, like `params`.
+   */
+  waitForApply?: boolean;
   children: ReactNode;
 }) {
   const first = useRef(params);
+  const wait = useRef(waitForApply);
+  wait.current = waitForApply;
   first.current = params;
   const value = useMemo<DevbiContextValue>(() => {
     const selection = new DashboardSelection();
@@ -185,7 +193,7 @@ export function DevbiProvider({
       while (results.size > KEPT_RESULTS) results.delete(results.keys().next().value!);
       return p;
     };
-    const store = new DashboardParams(dashboard, project.datasets, readDataset, first.current ?? {});
+    const store = new DashboardParams(dashboard, project.datasets, readDataset, first.current ?? {}, new Date(), { wait: !!wait.current });
     return {
       project,
       dashboard,
@@ -240,6 +248,7 @@ async function runDataset(ctx: DevbiContextValue, query: Query): Promise<QueryRe
   const info = datasetOf(ctx, query.dataset!);
   const req = ctx.params.request(query, info);
   if ("missing" in req) throw new ParamsNeeded(req.missing);
+  if ("apply" in req) throw new ParamsNeeded([], ctx.params.list.some((p) => !p.hidden) ? "条件を入れて「表示」を押してください" : "「表示」を押してください");
   if ("waiting" in req) throw new ParamsWaiting();
   if ("error" in req) throw new QueryError(req.error);
   const { rows, fields, snapshot } = await ctx.readDataset(query.dataset!, req.params);

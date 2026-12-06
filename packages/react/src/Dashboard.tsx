@@ -94,8 +94,17 @@ function SnapshotNote() {
 /** 更新: read the datasets again (a dashboard with dataset tiles). */
 function RefreshButton() {
   const ctx = useDevbi();
+  useParamsVersion();
+  // Before the first 表示 (onOpen: "wait") there is nothing to read again.
+  const waiting = ctx.params.waitsForApply();
   return (
-    <button type="button" className="devbi-button" title="データベースから読み直す" onClick={() => ctx.refresh()}>
+    <button
+      type="button"
+      className="devbi-button"
+      title={waiting ? "「表示」を押すと読みます" : "データベースから読み直す"}
+      disabled={waiting}
+      onClick={() => ctx.refresh()}
+    >
       更新
     </button>
   );
@@ -109,16 +118,28 @@ function ParamsSync({
   given,
   onChange,
   onValues,
+  onApplied,
   url,
 }: {
   given: Record<string, ParamValue> | undefined;
   onChange: ((values: Record<string, ParamValue>) => void) | undefined;
   /** The values that are not their default, after each change (what a store made again starts with). */
   onValues: (values: Record<string, ParamValue>) => void;
+  /** 表示 was pressed on a store that waited for it (onOpen: "wait"): a store made again does not wait again. */
+  onApplied: () => void;
   url: string | undefined;
 }) {
   const { params: store } = useDevbi();
   const version = useParamsVersion();
+  const waiting = store.waitsForApply();
+  const onAppliedRef = useRef(onApplied);
+  onAppliedRef.current = onApplied;
+  // Only when this store stops waiting (not for one that never waited: a dashboard with onOpen: "read").
+  const before = useRef<{ store: unknown; waiting: boolean } | undefined>(undefined);
+  useEffect(() => {
+    if (before.current?.store === store && before.current.waiting && !waiting) onAppliedRef.current();
+    before.current = { store, waiting };
+  }, [store, waiting]);
   const givenKey = JSON.stringify(given ?? null);
   const firstGiven = useRef(givenKey);
   useEffect(() => {
@@ -293,8 +314,10 @@ export function Dashboard({
   });
   const [given] = useState(() => ({ ...fromUrl, ...checked?.values }));
   const givenLater = checked?.values;
-  // The values a store made again starts with (the dev server's project after a file is saved): the latest ones.
+  // The values a store made again starts with (another project object for the same place, as an app passes after
+  // reading it again): the latest ones; and the dashboard whose 表示 was pressed (onOpen: "wait" does not wait again).
   const seed = useRef(given);
+  const applied = useRef<string | undefined>(undefined);
   if (!dashboard) {
     const names = Object.keys(project.dashboards).sort();
     return (
@@ -307,8 +330,20 @@ export function Dashboard({
   const readsDatasets = datasetTiles(dashboard.tiles).length > 0;
   const kinds = exportKinds(exports);
   return (
-    <DevbiProvider key={projectKey(project)} project={project} dashboard={dashboard} params={seedFor(checked?.list, seed.current)}>
-      <ParamsSync given={givenLater} onChange={onParamsChange} onValues={(v) => (seed.current = v)} url={paramsInUrl ? name : undefined} />
+    <DevbiProvider
+      key={projectKey(project)}
+      project={project}
+      dashboard={dashboard}
+      params={seedFor(checked?.list, seed.current)}
+      waitForApply={dashboard.onOpen === "wait" && applied.current !== name}
+    >
+      <ParamsSync
+        given={givenLater}
+        onChange={onParamsChange}
+        onValues={(v) => (seed.current = v)}
+        onApplied={() => (applied.current = name)}
+        url={paramsInUrl ? name : undefined}
+      />
       <div className="devbi-root" ref={rootRef} {...root}>
         <div className="devbi-dashboard">
           {back && (

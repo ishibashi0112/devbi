@@ -283,13 +283,15 @@ function ParamField({ param: p }: { param: DashboardParam }) {
 
 /**
  * The dashboard's parameters, under its heading (SSRS's toolbar): one input each, in the order of dash.json's
- * `params` and then of the tiles. With `apply: "button"`, 表示 applies what was changed.
+ * `params` and then of the tiles. With `apply: "button"`, 表示 applies what was changed; with `onOpen: "wait"`, the
+ * first 表示 is what reads the tiles at all (also with every parameter hidden: the bar is then the button alone).
  */
 export function ParamBar() {
   const { params: store } = useDevbi();
   useParamsVersion();
   const shown = store.list.filter((p) => !p.hidden);
-  if (!shown.length && !store.problems.length) return null;
+  const waiting = store.waitsForApply();
+  if (!shown.length && !store.problems.length && !waiting) return null;
   return (
     <form
       className="devbi-params"
@@ -304,7 +306,7 @@ export function ParamBar() {
         <ParamField key={p.name} param={p} />
       ))}
       {store.apply === "button" && (
-        <button type="submit" className="devbi-button devbi-button-primary" disabled={!store.dirty()}>
+        <button type="submit" className="devbi-button devbi-button-primary" disabled={!store.dirty() && !waiting}>
           表示
         </button>
       )}
