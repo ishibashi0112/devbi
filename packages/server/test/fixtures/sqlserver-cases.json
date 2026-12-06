@@ -134,8 +134,8 @@
       "text": "/* /* 入れ子 */ SELECT 1 */ SELECT 2",
       "statements": [
         {
-          "sql": "SELECT 1 */ SELECT 2",
-          "title": "/* 入れ子",
+          "sql": "SELECT 2",
+          "title": "/* 入れ子 */ SELECT 1",
           "line": 1
         }
       ]

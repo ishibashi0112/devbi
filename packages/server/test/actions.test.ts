@@ -78,6 +78,24 @@ describe("writeStatement: what an action may hold", () => {
     expect(ok("UPDATE t SET a$q$ = 1 WHERE id = 1", "postgres")).toEqual({ kind: "update" });
   });
 
+  it("SQL Server: a second statement without a ; (SET, SELECT, IF, WAITFOR …), nested comments", () => {
+    const m = (sql: string) => ok(sql, "mssql");
+    expect(m("UPDATE t SET a = 1 WHERE id = 1 SET XACT_ABORT OFF").problem).toEqual({ code: "late", word: "SET" });
+    expect(m("UPDATE t SET a = 1 WHERE id = 1 SELECT * FROM secret").problem).toEqual({ code: "late", word: "SELECT" });
+    expect(m("DELETE FROM t WHERE id = 1 WAITFOR DELAY '00:00:10'").problem).toEqual({ code: "late", word: "WAITFOR" });
+    expect(m("UPDATE t SET a = 1 WHERE id = 1 IF 1 = 1 PRINT 'x'").problem).toEqual({ code: "late", word: "IF" });
+    expect(m("EXEC dbo.p @a = 1 DISABLE TRIGGER tr ON t").problem).toEqual({ code: "late", word: "TRIGGER" });
+    expect(m("INSERT INTO t (a) VALUES (1) SET IDENTITY_INSERT t ON").problem).toEqual({ code: "late", word: "SET" });
+    // their own SET and SELECT are fine
+    expect(m("UPDATE t SET a = (SELECT MAX(b) FROM u), c = 2 WHERE id = 1")).toEqual({ kind: "update" });
+    expect(m("INSERT INTO t (a) SELECT a FROM u UNION ALL SELECT b FROM v")).toEqual({ kind: "insert" });
+    expect(m("INSERT INTO t (a) SELECT a FROM u ORDER BY a OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY")).toEqual({ kind: "insert" });
+    expect(m("MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET a = s.a WHEN NOT MATCHED THEN INSERT (id) VALUES (s.id)")).toEqual({ kind: "merge" });
+    // SQL Server nests comments, as PostgreSQL does
+    expect(m("UPDATE t SET a = 1 /* old /* note */ WHERE id = 1 */").problem).toEqual({ code: "no-where", word: "UPDATE" });
+    expect(m("UPDATE t SET a = 1 /* /* */ ' */ WHERE id = 1 DELETE FROM t WHERE 1 = 1 -- '").problem).toEqual({ code: "late", word: "DELETE" });
+  });
+
   it("a lock on the rows a subquery reads is not a second statement; EXECUTE AS is refused", () => {
     expect(ok("UPDATE t SET a = 1 WHERE id IN (SELECT id FROM t WHERE a = 0 LIMIT 5 FOR UPDATE SKIP LOCKED)", "postgres")).toEqual({ kind: "update" });
     expect(ok("DELETE FROM t WHERE id IN (SELECT id FROM t FOR NO KEY UPDATE)", "postgres")).toEqual({ kind: "delete" });
@@ -356,6 +374,7 @@ describe.skipIf(!pgUrl)("PostgreSQL", () => {
         "DROP TRIGGER IF EXISTS wb_ng ON wb_visits",
         "CREATE TRIGGER wb_ng BEFORE INSERT ON wb_visits FOR EACH ROW EXECUTE FUNCTION wb_ng()",
       ],
+      merge: "MERGE INTO wb_results t USING (SELECT CAST(:code AS text) AS code) s ON t.code = s.code\nWHEN NOT MATCHED THEN INSERT (code) VALUES (s.code)",
       procedure: {
         create: ["CREATE OR REPLACE PROCEDURE wb_close(p_id bigint) LANGUAGE sql AS $$ UPDATE wb_visits SET status = '完了' WHERE id = p_id $$"],
         call: "CALL wb_close(:id)",

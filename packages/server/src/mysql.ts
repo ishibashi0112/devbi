@@ -74,8 +74,16 @@ function readRows(conn: PoolConnection, sql: string, params: unknown[], maxRows:
   });
 }
 
-/** mysql://user:password@host:3306/database — MariaDB too (mariadb://). */
-export async function connectMysql(url: URL): Promise<Connection> {
+/**
+ * The pool of connections for a mysql:// or mariadb:// URL (at most 4): `take` gives one that is alive, `kill` stops
+ * the statement a connection runs (KILL QUERY), and `mariadb` says which server it is.
+ */
+export async function openMysqlPool(url: URL): Promise<{
+  pool: import("mysql2/promise").Pool;
+  take: () => Promise<PoolConnection>;
+  kill: (threadId: number) => Promise<void>;
+  mariadb: boolean;
+}> {
   const mysql = await loadDriver<Mysql>("mysql2/promise", "MySQL");
   const uri = new URL(url.href);
   uri.protocol = "mysql:";
@@ -124,6 +132,17 @@ export async function connectMysql(url: URL): Promise<Connection> {
   } finally {
     first.release();
   }
+  return { pool, take, kill, mariadb };
+}
+
+/** The id the server gives a connection (for KILL QUERY). */
+export function threadIdOf(conn: PoolConnection): number | undefined {
+  return (conn as unknown as { threadId?: number }).threadId ?? (conn as unknown as { connection?: { threadId?: number } }).connection?.threadId;
+}
+
+/** mysql://user:password@host:3306/database — MariaDB too (mariadb://). */
+export async function connectMysql(url: URL): Promise<Connection> {
+  const { pool, take, kill, mariadb } = await openMysqlPool(url);
   const limitTime = (ms: number) => (mariadb ? `max_statement_time = ${ms / 1000}` : `max_execution_time = ${Math.max(1, Math.round(ms))}`);
 
   const typeOf = (f: Field): ColumnType => {
@@ -162,7 +181,7 @@ export async function connectMysql(url: URL): Promise<Connection> {
       // The request went away: the server stops the statement, and the connection is not used again (a KILL that
       // comes late must not stop the next statement on it).
       let aborted = false;
-      const threadId = (conn as unknown as { threadId?: number; connection?: { threadId?: number } }).threadId ?? (conn as unknown as { connection?: { threadId?: number } }).connection?.threadId;
+      const threadId = threadIdOf(conn);
       const abort = () => {
         aborted = true;
         reusable = false;

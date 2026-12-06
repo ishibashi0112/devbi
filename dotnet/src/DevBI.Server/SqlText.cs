@@ -197,8 +197,24 @@ namespace DevBI.Server
             }
             if (i + 1 < src.Length && src[i] == '/' && src[i + 1] == '*')
             {
-                var end = src.IndexOf("*/", i + 2, StringComparison.Ordinal);
-                return end < 0 ? src.Length : end + 2;
+                // SQL Server nests comments: /* /* */ */ is one comment, and the outer one ends at its own */
+                var depth = 1;
+                var j = i + 2;
+                while (j < src.Length)
+                {
+                    if (src[j] == '*' && j + 1 < src.Length && src[j + 1] == '/')
+                    {
+                        j += 2;
+                        if (--depth == 0) return j;
+                    }
+                    else if (src[j] == '/' && j + 1 < src.Length && src[j + 1] == '*')
+                    {
+                        j += 2;
+                        depth++;
+                    }
+                    else j++;
+                }
+                return src.Length;
             }
             return i;
         }

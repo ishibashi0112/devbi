@@ -27,7 +27,7 @@ interface Syntax {
   dollar: boolean;
   /** Oracle: q'[...]', q'{...}', q'!...!'. */
   qQuote: boolean;
-  /** PostgreSQL: a `/* *\/` inside a `/* *\/` comment is nested, and the outer one ends at its own `*\/`. */
+  /** PostgreSQL, SQL Server: a `/* *\/` inside a `/* *\/` comment is nested, and the outer one ends at its own `*\/`. */
   nested: boolean;
 }
 
@@ -41,8 +41,7 @@ const PLAIN: Syntax = { backslash: false, mysqlComments: false, brackets: false,
 function syntaxes(dialect?: string): Syntax[] {
   switch (dialect) {
     case "mssql":
-      // SQL Server nests comments too: read so with the C# reference, with SQL Server's write-back (not yet)
-      return [{ ...PLAIN, brackets: true }];
+      return [{ ...PLAIN, brackets: true, nested: true }];
     case "sqlite":
       return [{ ...PLAIN, brackets: true }];
     case "oracle":
@@ -493,6 +492,15 @@ const WRITE_REFUSED = new Set([
 const WRITE_REFUSED_NAMES = new Set(["SP_EXECUTESQL", "OPENROWSET", "OPENDATASOURCE", "OPENQUERY"]);
 /** Words that start a statement: past the first word, only where the first one's own syntax has them. */
 const STATEMENT_WORDS = new Set(["INSERT", "UPDATE", "DELETE", "MERGE", "CALL", "EXEC", "EXECUTE"]);
+/**
+ * SQL Server: words that start a statement of their own (T-SQL needs no `;` between statements), refused past the first
+ * word outside parentheses. `FETCH` after `OFFSET … ROWS` is not one.
+ */
+const TSQL_STATEMENT_WORDS = new Set([
+  "IF", "WHILE", "WAITFOR", "PRINT", "RAISERROR", "GOTO", "RETURN", "BREAK", "CONTINUE", "REVERT", "OPEN", "FETCH", "CLOSE",
+  "DEALLOCATE", "CHECKPOINT", "READTEXT", "WRITETEXT", "UPDATETEXT", "BULK", "TRIGGER", "SAVE", "TRAN", "TRANSACTION", "SEND",
+  "RECEIVE",
+]);
 /** Words after which an INSERT's or MERGE's INTO is not the table it writes (`INSERT … SELECT … INTO`). */
 const PAST_TARGET = new Set(["SELECT", "FROM", "VALUES", "SET", "WHERE", "RETURNING", "OUTPUT", "USING", "ON", "DEFAULT"]);
 
@@ -521,6 +529,8 @@ export function writeStatement(sql: string, dialect?: string): { kind?: WriteKin
     let intoSeen = false;
     let pastTarget = false;
     let where = false;
+    let setSeen = false;
+    let selectSeen = false;
     for (let i = 1; i < toks.length; i++) {
       const t = toks[i]!;
       if (t.kind !== "word") continue;
@@ -544,6 +554,21 @@ export function writeStatement(sql: string, dialect?: string): { kind?: WriteKin
       }
       if (PAST_TARGET.has(w)) pastTarget = true;
       if (w === "WHERE" && t.depth === 0) where = true;
+      // SQL Server runs every statement of the text, with or without a `;` between them: a second one may start with
+      // SET or SELECT too. Outside parentheses, SET is UPDATE's own (its first SET, or right after UPDATE in a MERGE),
+      // and SELECT is an INSERT's (its first, or after UNION, EXCEPT, INTERSECT).
+      if (dialect === "mssql" && t.depth === 0) {
+        const before = prev.kind === "word" ? prev.upper : "";
+        if (TSQL_STATEMENT_WORDS.has(w) && !(w === "FETCH" && (before === "ROWS" || before === "ROW"))) return { kind, problem: { code: "late", word: w } };
+        if (w === "SET") {
+          if (!(before === "UPDATE" || (k === "update" && !setSeen))) return { kind, problem: { code: "late", word: w } };
+          setSeen = true;
+        }
+        if (w === "SELECT") {
+          if (!(k === "insert" && (!selectSeen || ["UNION", "ALL", "EXCEPT", "INTERSECT"].includes(before)))) return { kind, problem: { code: "late", word: w } };
+          selectSeen = true;
+        }
+      }
     }
     if ((k === "update" || k === "delete") && !where) return { kind, problem: { code: "no-where", word: first!.upper } };
   }

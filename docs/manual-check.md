@@ -599,6 +599,49 @@ cd -
 | 314 | `/tmp/devbi-wb/actions/visit_result.sql` の `-- expect: 1` の下に `-- log: no-values` を足し、304 の `"version":0` を `"version":"x0"` にして送る。`tail -1 /tmp/devbi-wb/actions.jsonl`。足した行を消す | 答えは `{"error":"actions/visit_result.sql: パラメーター version には整数を渡してください（\"x0\" が来ました）"}`（送った人には値が見える）。記録の行は `"names":["id","version","result"]` で、`"error":"actions/visit_result.sql: パラメーター version の値が合いません（-- log: no-values なので、値は記録しません）"`（`x0` がどこにもない） |
 | 315 | ほかのプロセスに SQLite を 3 秒つかませる: `node --input-type=module -e 'import { DatabaseSync } from "node:sqlite"; const db = new DatabaseSync("/tmp/devbi-wb/work.sqlite"); db.exec("BEGIN IMMEDIATE"); setTimeout(() => db.exec("COMMIT"), 3000)' &`。すぐに、304 を版を合わせて送り（別のターミナル）、そのあいだに 309 の読み取りも送る。次に `3000` を `8000` にして、もう一度 | 3 秒: 読み取りはすぐに答え（書き込みを待つあいだもサーバーは止まらない）、書き込みは 3 秒ほどで `{"rows":1}`。8 秒: 5 秒ほどで `{"error":"ほかの書き込みが終わらないので、書けませんでした。少し待ってから、もう一度してください"}`（`503`。何も変わらない。記録にも `503` の行） |
 
+### 書き戻し（SQL Server）
+
+同じ書き戻しを SQL Server で確かめます。Oracle・MySQL・MariaDB は、同じ確かめを CI のデータベースで自動のテストが行います。手元の SQL Server を使うか、なければ docker で動かします（`docker run -d --name devbi-wb-mssql -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD=DevBI_test1 -p 1433:1433 mcr.microsoft.com/mssql/server:2022-latest`）。`pnpm build` のあと、下のコマンドで、データベース `devbi_wb` と、試しのプロジェクト `/tmp/devbi-wb-ms` を作ります（ユーザー名とパスワードは、手元の SQL Server に合わせて直します）。
+
+```sh
+mkdir -p /tmp/devbi-wb-ms/api /tmp/devbi-wb-ms/actions /tmp/devbi-wb-ms/access /tmp/devbi-wb-ms/dist
+echo '<!doctype html><title>wb</title>' > /tmp/devbi-wb-ms/dist/index.html
+cd examples/sales
+node --input-type=module -e '
+import mssql from "mssql";
+const cfg = (database) => ({ server: "127.0.0.1", port: 1433, user: "sa", password: "DevBI_test1", database, options: { encrypt: false, trustServerCertificate: true } });
+let pool = await new mssql.ConnectionPool(cfg("master")).connect();
+await pool.request().batch("IF DB_ID(\x27devbi_wb\x27) IS NULL CREATE DATABASE devbi_wb");
+await pool.close();
+pool = await new mssql.ConnectionPool(cfg("devbi_wb")).connect();
+await pool.request().batch(`DROP TABLE IF EXISTS visits; DROP TABLE IF EXISTS results;
+  CREATE TABLE visits (id int PRIMARY KEY, owner nvarchar(20) NOT NULL, result nvarchar(40), note nvarchar(40), version int NOT NULL);
+  INSERT INTO visits VALUES (1, N\x27sato\x27, NULL, NULL, 0), (2, N\x27suzuki\x27, NULL, NULL, 0);
+  CREATE TABLE results (code nvarchar(40) PRIMARY KEY); INSERT INTO results VALUES (N\x27受注見込み\x27), (N\x27不在\x27);`);
+await pool.request().batch(`CREATE OR ALTER TRIGGER visits_ng ON visits AFTER UPDATE AS IF EXISTS (SELECT 1 FROM inserted WHERE note = N\x27ng\x27) THROW 50001, N\x27この日はもう予約があります\x27, 1;`);
+await pool.close();'
+cd -
+cd /tmp/devbi-wb-ms
+printf -- '-- access: all\nSELECT code FROM results\n' > api/results.sql
+printf -- '-- access: all\nSELECT id, owner, result, note, version FROM visits\n' > api/visits.sql
+printf -- "SELECT N'営業' AS roles WHERE :user.id IN ('sato', 'suzuki')\n" > access/user.sql
+printf -- '-- 訪問の結果を入れる。担当の本人だけ。\n-- param: id integer hidden\n-- param: version integer hidden\n-- param: result text label=結果 values=results\n-- param: note text label=メモ optional max=40\n-- roles: 営業\n-- expect: 1\nUPDATE visits SET result = :result, note = :note, version = version + 1 WHERE id = :id AND version = :version AND owner = :user.id\n' > actions/visit_result.sql
+printf -- '-- 結果の候補を足す（もうあれば何もしない）\n-- param: code text max=40\n-- roles: 営業\n-- expect: 0-1\nMERGE INTO results AS t USING (SELECT CAST(:code AS nvarchar(40)) AS code) AS s ON t.code = s.code\nWHEN NOT MATCHED THEN INSERT (code) VALUES (s.code)\n' > actions/result_add.sql
+printf 'DEVBI_DB=mssql://sa:DevBI_test1@127.0.0.1:1433/devbi_wb\nDEVBI_WRITE_DB=mssql://sa:DevBI_test1@127.0.0.1:1433/devbi_wb\n' > .env
+cd -
+```
+
+そのあと、`examples/sales` のフォルダで `pnpm exec devbi-serve --dir /tmp/devbi-wb-ms --user-header X-DevBI-User --timeout 3` を動かし、別のターミナルで curl を送ります（`A='-H Content-Type:application/json'`、`P=http://127.0.0.1:8080/api/action`）。
+
+| # | すること | 期待する結果 |
+| --- | --- | --- |
+| 316 | 起動したときのターミナル | 「書き戻し: actions/ の 2 個の操作（書き込み用の接続先 DEVBI_WRITE_DB）。記録はこのログ」 |
+| 317 | `curl -s $A -H 'X-DevBI-User: sato' -d '{"name":"visit_result","params":{"id":1,"version":0,"result":"受注見込み"}}' $P` を 2 回 | 1 回目は `{"rows":1}`、2 回目は `409` の「ほかの人が先に直したか、…（変わる行が 0 行で、…）」と `"rows":0` |
+| 318 | `"version":1,"result":"不在","note":"ng"` にして送る | `{"error":"この日はもう予約があります"}`（トリガーの `THROW 50001` の文。`422`）。309 と同じように `api/query` で `visits` を読むと、id 1 は `version` 1 のまま |
+| 319 | `-d '{"name":"result_add","params":{"code":"成約"}}'` を 2 回。次に 317 を `"version":1,"result":"成約"` で送る | `{"rows":1}`、`{"rows":0}`（MERGE。終わりの `;` は DevBI が足す）。そのあと `{"rows":1}`（足した候補が使える） |
+| 320 | `/tmp/devbi-wb-ms/actions/visit_result.sql` の最後の行の終わりに ` SET XACT_ABORT OFF` を足して、317 を `"version":2,"result":"不在"` で送る。足したものを消す | `{"error":"actions/visit_result.sql: SET は文の最初にだけ書けます（…）"}`（SQL Server は `;` なしで続けた 2 つ目の文も実行するので断る） |
+| 321 | 別のターミナルで、10 秒のあいだ行をつかむ: `examples/sales` で `node --input-type=module -e 'import mssql from "mssql"; const p = await new mssql.ConnectionPool({ server: "127.0.0.1", user: "sa", password: "DevBI_test1", database: "devbi_wb", options: { encrypt: false, trustServerCertificate: true } }).connect(); await p.request().batch("BEGIN TRAN; UPDATE visits SET note = note WHERE id = 1; WAITFOR DELAY \x2700:00:10\x27; ROLLBACK"); await p.close();'`。すぐに 320 の最後の curl を送る。10 秒たったら、もう一度 | 3 秒ほどで `{"error":"actions/visit_result.sql を実行できませんでした（くわしくはサーバーのログにあります）"}`（`500`）。サーバーのログに「3 秒を過ぎたので止めました」。10 秒のあとは `{"rows":1}`（止めた書き込みは何も残っていない） |
+
 ### ファイル出力の CSV
 
 `pnpm example:serve` で <http://localhost:8080/#/sales>（売上ダッシュボード）を開きます。CSV は、ほかのプログラムに読ませるための、表示形式のない値です（[リファレンス](reference.md#csv)）。
