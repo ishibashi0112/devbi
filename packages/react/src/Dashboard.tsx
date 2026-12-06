@@ -331,8 +331,12 @@ export function Dashboard({
   // reading it again): the latest ones; and the dashboard whose 表示 was pressed (onOpen: "wait" does not wait again).
   const seed = useRef(given);
   const applied = useRef<string | undefined>(undefined);
-  // Opened from another dashboard's cell, or read before at this place in the history (戻る): no waiting.
-  const [readNow] = useState(() => readAtOnce ?? (!!paramsInUrl && readHere(name)));
+  // Opened from another dashboard's cell, or read before at this place in the history (戻る): no waiting. Decided
+  // when the dashboard opens (another name: opened again).
+  const readFor = () => ({ name, now: readAtOnce ?? (!!paramsInUrl && readHere(name)) });
+  const [read, setRead] = useState(readFor);
+  if (read.name !== name) setRead(readFor());
+  const readNow = read.name === name ? read.now : readFor().now;
   const open = onOpenDashboard ?? (paramsInUrl ? (target: string, values: Record<string, ParamValue>) => openInAddress(project, target, values) : undefined);
   if (!dashboard) {
     const names = Object.keys(project.dashboards).sort();

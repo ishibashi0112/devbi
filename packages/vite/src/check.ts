@@ -809,11 +809,11 @@ async function checkOnce(dir: string, options: CheckOptions, as?: { name: string
                 continue;
               }
               const list = dashboardParams(other, datasetFiles.datasets).params;
-              const unknown = Object.keys(c.open.params).filter((n) => !list.some((p) => p.name === n));
+              const unknown = Object.keys(c.open.params).filter((n) => !list.some((p) => p.name.toLowerCase() === n.toLowerCase()));
               if (unknown.length) fail(`${at}: ダッシュボード ${other.name} にパラメーター ${unknown.join("・")} がありません${list.length ? `（あるのは ${list.map((p) => p.name).join("・")}）` : ""}`);
               const here = Object.values(c.open.params).flatMap((v) => (typeof v === "object" && "param" in v && !bar.some((p) => p.name.toLowerCase() === v.param.toLowerCase()) ? [v.param] : []));
               if (here.length) fail(`${at}: このダッシュボードにパラメーター ${here.join("・")} がありません`);
-              const written = Object.fromEntries(Object.entries(c.open.params).flatMap(([n, v]) => (typeof v === "object" && "value" in v && list.some((p) => p.name === n) ? [[n, v.value]] : [])));
+              const written = Object.fromEntries(Object.entries(c.open.params).flatMap(([n, v]) => (typeof v === "object" && "value" in v && list.some((p) => p.name.toLowerCase() === n.toLowerCase()) ? [[n, v.value]] : [])));
               for (const p of checkParamValues(list, written).problems) fail(`${at}: ${p}`);
             }
           }

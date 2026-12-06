@@ -1630,10 +1630,10 @@ SSRS のドリルスルー（テキスト ボックスの「アクション」�
 | --- | --- |
 | `"受注番号"`（列の名前） | クリックした行の、その列の値。`columns` に出していない列（`hidden` の列や、書いていない列）でもよい |
 | `{ "param": "開始日" }` | このダッシュボードのパラメーターの、今読んでいる値（「表示」を押したあとの値） |
-| `{ "value": 1 }` | 書いた値（`1`、`"関東"`、`true`、日付は `"2026-04-01"`、複数の値は `["関東", "近畿"]`） |
+| `{ "value": 1 }` | 書いた値（`1`、`"関東"`、`true`、日付は `"2026-04-01"`）。文字で書いても、開くダッシュボードのパラメーターの型で読む（`"1"` は `integer` なら 1） |
 
-- 書かなかったパラメーターは、開いたダッシュボードの既定値です。値は開くダッシュボードのパラメーターの型に直して渡します（`click` と同じく、`integer` のパラメーターに `"5"` の列は `5`、複数の値のパラメーターに列の値はその 1 つだけ）。型に合わない値は渡しません。
-- リンクになるのは、値のあるセルだけです（空や NULL のセルは開きません）。Enter か Space でも開きます。Shift・Ctrl（⌘）を押しながらのクリックは、コピーのためのセルの選択だけです。`click` もある表でも、リンクのセルのクリックは開くだけで、パラメーターに値は入れません（ほかのセルは `click` のとおり）。
+- 書かなかったパラメーターは、開いたダッシュボードの既定値です。値は開くダッシュボードのパラメーターの型に直して渡します（`integer` のパラメーターに `"5"` の列は `5`、`text` のパラメーターに数の列は `"1001"`、複数の値のパラメーターに列の値はその 1 つだけ）。`{ "param": … }` と `{ "value": … }` の値が型に合わないときは、そのパラメーターを既定値にします。
+- リンクになるのは、値のあるセルで、その行に渡す列の値がそろっているものだけです。渡す列の値が空・NULL か、型に合わない行（`integer` のパラメーターに `"A-1"` など）のセルは、リンクにしません（既定値で開くと、その行のものより多くを読んでしまうため）。Enter か Space でも開きます（Shift などを押しながらでは開きません）。Shift・Ctrl（⌘）を押しながらのクリックは、コピーのためのセルの選択だけです。`click` もある表でも、リンクのセルのクリックは開くだけで、パラメーターに値は入れません（ほかのセルは `click` のとおり）。
 - アプリ（`<DevbiApp>`）では、`#/受注明細?受注番号=J1001` に移ります。ブラウザの履歴に残るので、「戻る」で元のダッシュボードに元の値のまま戻ります。開いたダッシュボードは、`"onOpen": "wait"` でも「表示」を待たずにすぐ読みます（「戻る」「進む」でも同じ）。そのアドレスをリンクとして送って開いたときと、ページを読み込み直したとき（ブラウザがタブを開き直したときも）は、ふつうどおり「表示」を待ちます。
 - 埋め込みと React の部品では、どこに開くかを置いたページが決めます。`mount(要素, { onOpenDashboard })`（[JavaScript から使う](#3-javascript-から使う)）か `<Dashboard onOpenDashboard={…}>`（[@devbi/react](#devbireact)）に、ダッシュボードの名前と値を受け取る関数を渡します。渡さなければ、セルはリンクになりません。同じ要素に開くときは、こう書きます:
 
@@ -1641,6 +1641,8 @@ SSRS のドリルスルー（テキスト ボックスの「アクション」�
   const open = (dashboard, params) => DevBI.mount("#report", { dashboard, params, readAtOnce: true, onOpenDashboard: open });
   DevBI.mount("#report", { dashboard: "受注一覧", onOpenDashboard: open });
   ```
+
+  `readAtOnce: true` の `mount` は、同じダッシュボードを出していても新しく出し直します（値は渡したものと既定値）。React の `<Dashboard>` で同じものを開き直すときは、開くたびに `key` を変えます。
 
 - 開くダッシュボードがまだないとき（SSRS から 1 つずつ移していて、開く先を移す前など）は、表はそのまま出し、その列のセルをリンクにしません（開発者ツールのコンソールと [`devbi-check`](#ファイルを確かめるdevbi-check) に注意が出ます）。開くダッシュボードにないパラメーターを書いたときと、`{ "param": … }` のパラメーターがこのダッシュボードにないときは、表の代わりに「options.columns の「受注番号」の open: ダッシュボード 受注明細 にパラメーター 番号 がありません（あるのは 受注番号）」のように出します。`devbi-check` でも、これらと `{ "value": … }` の値の型を確かめます（エラー）。
 - 渡した値は、開いたダッシュボードの欄の値になるだけです。見てよい行の制限には使えません（人によって見てはいけない行は `:user.` で絞ります）。
@@ -1777,7 +1779,7 @@ $ npx devbi-ssrs reports/ --connection 販売DB=
 | 既定値 | 値（複数の値も）。`=Today()` → `today`、`=DateAdd("d", -7, Today())`・`=Today.AddDays(-7)` → `today-7`、`=DateSerial(Year(Today()), Month(Today()), 1)` → `month_start`（`Month(Today()) - 1` は `previous_month_start`、`+ 1` は `next_month_start`、日が `0` なら前の日 `month_start-1`）、`=DateSerial(Year(Today()), 1, 1)` → `year_start`。`="2025/04/01"` のような式の中の値も。`=Nothing` は既定値なし。候補と同じデータセットの全部を選ぶ既定値 → `all` |
 | 使用できる値 | クエリから取るもの → `values=<名前>.<データセット>`（そのデータセットの 1 列目が値、2 列目が表示名になる並びのとき）。値を書いた一覧 → その一覧を返す `api/<名前>.<パラメーター>_values.sql`（そのパラメーターを読むデータセットと同じ接続） |
 | 表（Tablix、2005 形式の Table） | 表のタイル（`"type": "table"`）1 つ。見出しの行の文字 → `label`、明細の行の `=Fields!列.Value` → `columns`（列はクエリの列の名前）、書式 `N0`・`C0`・`P1`・`F2`・`E2`・`#,##0`・`#,##0 kg` など → `format`（日付の書式は使わず、いつも `2026/4/1`。`d`・`f` は、フィールドの型が書いていないと日付か数字か分からないので使わない）、行のグループ → `groupBy`、グループと合計の行の `Sum`・`Avg`・`Min`・`Max`・`Count`・`CountRows` → `agg`、合計の行 → `totals`（明細の上にあった合計の行も、DevBI では表のいちばん下）、非表示の列 → `hidden`。表の名前がタイルの `id`。セルに画像やインジケーターのある表も表にし、そのセルだけを手で直すことに出す |
-| ドリルスルー（明細の行のセルの「アクション」の「レポートに移動」） | その列の [`open`](#セルのクリックで別のダッシュボードを開くopen)。レポートの名前（パスの最後）→ `dashboard`、パラメーターの値の `=Fields!列.Value` → 列の名前、`=Parameters!X.Value` → `{ "param": "X" }`、決まった値 → `{ "value": … }`。「省略」にしたパラメーターは渡さない。開く先のレポートも devbi-ssrs で移す（同じフォルダにあれば一緒に移る） |
+| ドリルスルー（明細の行のセルの「アクション」の「レポートに移動」） | その列の [`open`](#セルのクリックで別のダッシュボードを開くopen)。レポートの名前（パスの最後。`.rdl` は除き、大文字と小文字は区別しない）→ `dashboard`、パラメーターの値の `=Fields!列.Value` → 列の名前、`=Parameters!X.Value` → `{ "param": "X" }`、決まった値 → `{ "value": "…" }`（文字で。日付は `2024-04-01` の形）。「省略」にしたパラメーターと、開く先のダッシュボードに欄のないパラメーター（そのレポートのデータセットが使っていないもの）は渡さない。開く先のレポートも devbi-ssrs で移す（同じフォルダにあれば一緒に移る。前に移したものはプロジェクトから読む） |
 | 「レポートの表示」のボタン | dash.json の `"apply": "button"`（既定値がそろっていれば、開いたときに読む。押すまで読まないなら `"onOpen": "wait"` を足す） |
 
 `C`（通貨）の記号は、レポートの言語が日本語（`ja-JP`）か書いていなければ `¥`、`en-US` なら `$` です。
@@ -1789,7 +1791,7 @@ $ npx devbi-ssrs reports/ --connection 販売DB=
 - 式の値のクエリのパラメーター、上にない式の既定値、データセットから取る既定値（`all` のほか）、値と表示名の列の並びが違う候補。
 - 計算フィールドの列と、`=Fields!…` だけでない式の列（SQL の列にします）。データセット・表・グループのフィルター（SQL の WHERE にします）。式で出し入れする列。
 - マトリックス（列のグループのある表。データセットの列をそのまま並べた表にします）、グラフ・ゲージ・地図・サブレポート・一覧（リスト: 明細が四角形 1 つの Tablix）、表のセルの中の画像・インジケーター・データバー（列の `style` の `"bar"`・`"scale"` で近い形にできます）、ハイパーリンク（URL を開くアクション）、独自のコード（`Code.…`）。
-- ドリルスルーのうち、開くレポートが式のもの、パラメーターの値が式のもの（SQL の列にすれば、列の名前で渡せます）、1 つのセルに 2 つ以上あるもの、グループと合計の行のセルのもの（DevBI で開けるのは明細の行のセルから）。開く先のレポートをまだ移していないもの（そのレポートも devbi-ssrs で移します）。このレポートの欄にないパラメーターの値を渡していたもの。
+- ドリルスルーのうち、開くレポートが式のもの、パラメーターの値が式のもの（SQL の列にすれば、列の名前で渡せます）、1 つのセルに 2 つ以上あるもの、グループと合計の行のセルのもの、SQL の列をそのまま出すのでないセル（「詳細」のような決まった文字、式、計算フィールドのセル）のもの、マトリックス・一覧（リスト）・グラフの中のもの（DevBI で開けるのは、表の明細の行の、SQL の列のセルから）。開く先のレポートをまだ移していないもの（そのレポートも devbi-ssrs で移します）。このレポートの欄にないパラメーターの値を渡していたもの、開く先に欄のないパラメーターに渡していたもの、「省略」が式のもの（DevBI ではいつも渡します）。
 - `=User!UserID` で絞るデータセット: `:user.id` にしたので、プロジェクトが[行レベルのモード](#行レベルのモード絞り忘れを止める)になります。ホストからログインした人を渡し、ほかの `api/*.sql` にも `:user.` か `-- access: all` を書きます。SSRS の「内部」のパラメーターは `hidden` になりますが、URL や埋め込みから値を変えられます。
 - 接続名に日本語があるとき（`DEVBI_DB_<名前>` は英数字だけを残すので、ほかの名前と重なることがあります）。`--connection 基幹DB=kikan` のように英数字の名前を付けて書き出し直します。
 
@@ -2052,7 +2054,7 @@ export default { base: "./", plugins: [react(), devbi({ embed: true })] };
 | 名前 | 中身 |
 | --- | --- |
 | `dashboards` | ダッシュボードの一覧（`name`、`title`、`description`）。画面のメニューを作るとき |
-| `mount(要素かセレクタ, { dashboard?, theme?, apiUrl?, fetch?, isolate?, exports?, params?, onParamsChange?, onOpenDashboard?, readAtOnce? })` | ダッシュボードを出す。`params` はパラメーターの値（同じ要素にもう一度呼ぶと、ほかはそのままで値だけ変わる）、`onParamsChange` は値が変わったときに全部の値で呼ばれる関数（[レポート](#url埋め込みreact-から値を渡す)）。`onOpenDashboard(名前, 値)` は表のセルの [`open`](#セルのクリックで別のダッシュボードを開くopen) で別のダッシュボードを開くときに呼ばれる関数（渡さなければセルはリンクにならない）、`readAtOnce: true` は `"onOpen": "wait"` のダッシュボードでも「表示」を待たずに読む（`onOpenDashboard` から開くとき）。書かなかったものは要素の `data-devbi…` 属性から取る。`isolate: false` で、ページの CSS を打ち消さない（既定は `true`）。`exports: false` で「ファイル出力」のメニューを出さない（`["xlsx", "pdf"]` のように種類を並べると、それだけ）。同じ要素にもう一度呼ぶと切り替わる（ダッシュボード・API・`fetch` が変わると最初から、`theme` だけなら絞り込みはそのまま）。戻り値の `unmount()` は、そのあと同じ要素に `mount` し直していたら何もしない。`fetch` は API を呼ぶときに使う関数（ヘッダーを足すとき） |
+| `mount(要素かセレクタ, { dashboard?, theme?, apiUrl?, fetch?, isolate?, exports?, params?, onParamsChange?, onOpenDashboard?, readAtOnce? })` | ダッシュボードを出す。`params` はパラメーターの値（同じ要素にもう一度呼ぶと、ほかはそのままで値だけ変わる）、`onParamsChange` は値が変わったときに全部の値で呼ばれる関数（[レポート](#url埋め込みreact-から値を渡す)）。`onOpenDashboard(名前, 値)` は表のセルの [`open`](#セルのクリックで別のダッシュボードを開くopen) で別のダッシュボードを開くときに呼ばれる関数（渡さなければセルはリンクにならない）、`readAtOnce: true` は `"onOpen": "wait"` のダッシュボードでも「表示」を待たずに読み、同じダッシュボードでも新しく出し直す（`onOpenDashboard` から開くとき）。書かなかったものは要素の `data-devbi…` 属性から取る。`isolate: false` で、ページの CSS を打ち消さない（既定は `true`）。`exports: false` で「ファイル出力」のメニューを出さない（`["xlsx", "pdf"]` のように種類を並べると、それだけ）。同じ要素にもう一度呼ぶと切り替わる（ダッシュボード・API・`fetch` が変わると最初から、`theme` だけなら絞り込みはそのまま）。戻り値の `unmount()` は、そのあと同じ要素に `mount` し直していたら何もしない。`fetch` は API を呼ぶときに使う関数（ヘッダーを足すとき） |
 | `mountAll(root?)` | `data-devbi` の付いた要素のうち、まだ出していないものに出す。ページから消えた要素のものは片付ける。`unmount` で消した要素には出さない。ページにほかのプロジェクトの `devbi-embed.js` があれば、そちらのダッシュボードもそちらが出す。戻り値は新しく出した数 |
 | `unmount(要素かセレクタ)` | ダッシュボードを消す（ページのどの `devbi-embed.js` が出したものでも）。もう一度出すときは `mount` |
 
@@ -2300,7 +2302,7 @@ C:\inetpub\catalog\index.html: プロジェクト 3、ダッシュボード 8、
 | 名前 | 中身 |
 | --- | --- |
 | `<DevbiApp project={…} theme? exports? />` | アプリ全体。`#/<名前>` でダッシュボード、複数あれば一覧を出す。開発サーバーで `@devbi/editor` が入っていると、「編集」と「＋ 新しいダッシュボード」を出す（[GUI エディタ](#gui-エディタdevbieditor)）。`exports={false}` で「ファイル出力」のメニューを出さない（`exports={["xlsx", "pdf"]}` でそれだけ） |
-| `<Dashboard project={…} name="sales" back?="#/" theme? isolate? exports? actions? params? onParamsChange? paramsInUrl? onOpenDashboard? readAtOnce? via? />` | ダッシュボード 1 つ。`params` と `onParamsChange` は[パラメーターの値](#url埋め込みreact-から値を渡す)を渡す口と聞く口。`paramsInUrl` で値を URL（`#/<名前>?from=…`）に読み書きする（`<DevbiApp>` が付ける。表のセルの `open` は `#/<名前>?…` に移る）。`onOpenDashboard(name, params)` は表のセルの [`open`](#セルのクリックで別のダッシュボードを開くopen) で別のダッシュボードを開く関数（`paramsInUrl` がなく、これもなければ、セルはリンクにならない）。`readAtOnce` で、`"onOpen": "wait"` でも「表示」を待たずに読む（そうして開いた `<Dashboard>` に付ける）。見出しの右に「ファイル出力」のメニュー（[ファイル出力](#ファイル出力)。`exports={false}` で出さない、`exports={["xlsx", "pdf"]}` でそれだけ）。`actions` はその右に置くボタンなど。`project` は `loadProject()` の戻り値で、毎回同じものを渡す（別のものだと最初から）。`theme` は `"auto"`（既定。OS の設定）、`"light"`、`"dark"`。`isolate` で、ページの CSS の要素の名前だけの指定を打ち消す（[埋め込み](#2-画面に-2-行を足す)と同じ）。幅が 720px より狭いとタイルを 1 列に並べる。`via` は[閲覧数](#閲覧数views)の「開かれた場所」（`"react"` が既定。`<DevbiApp>` は `"app"`、`mountDashboard` は `"embed"` を付ける） |
+| `<Dashboard project={…} name="sales" back?="#/" theme? isolate? exports? actions? params? onParamsChange? paramsInUrl? onOpenDashboard? readAtOnce? via? />` | ダッシュボード 1 つ。`params` と `onParamsChange` は[パラメーターの値](#url埋め込みreact-から値を渡す)を渡す口と聞く口。`paramsInUrl` で値を URL（`#/<名前>?from=…`）に読み書きする（`<DevbiApp>` が付ける。表のセルの `open` は `#/<名前>?…` に移る）。`onOpenDashboard(name, params)` は表のセルの [`open`](#セルのクリックで別のダッシュボードを開くopen) で別のダッシュボードを開く関数（`paramsInUrl` がなく、これもなければ、セルはリンクにならない）。`readAtOnce` で、`"onOpen": "wait"` でも「表示」を待たずに読む（そうして開いた `<Dashboard>` に付ける。開いたときに決まるので、同じダッシュボードを開き直すときは `key` を変える）。見出しの右に「ファイル出力」のメニュー（[ファイル出力](#ファイル出力)。`exports={false}` で出さない、`exports={["xlsx", "pdf"]}` でそれだけ）。`actions` はその右に置くボタンなど。`project` は `loadProject()` の戻り値で、毎回同じものを渡す（別のものだと最初から）。`theme` は `"auto"`（既定。OS の設定）、`"light"`、`"dark"`。`isolate` で、ページの CSS の要素の名前だけの指定を打ち消す（[埋め込み](#2-画面に-2-行を足す)と同じ）。幅が 720px より狭いとタイルを 1 列に並べる。`via` は[閲覧数](#閲覧数views)の「開かれた場所」（`"react"` が既定。`<DevbiApp>` は `"app"`、`mountDashboard` は `"embed"` を付ける） |
 | `mountDashboard(要素, project, { dashboard?, theme?, apiUrl?, fetch?, isolate?, exports?, params?, onParamsChange?, onOpenDashboard?, readAtOnce? })` / `unmountDashboard(要素)` | React を使っていないページの要素に、ダッシュボードを出す / 消す。`devbi-embed.js` の `mount` の中身 |
 | `startEmbed(input, { auto?, global? })` | `devbi-embed.js` の中身。`data-devbi` の要素に出し（`auto: false` で出さない）、`window.DevBI` を作って `devbi:ready` を出す（`global: false` でしない）。ふつうは `@devbi/vite` の `embed` が使う |
 | `loadProject(input)` | `virtual:devbi` の中身（`ProjectInput`）を検証して `Project` にする。`<DevbiApp>` は中でこれを呼ぶ。`ProjectInput.snapshots` は、`-- snapshot:` の行がある SQL の名前と時刻（`@devbi/vite` が入れる）。`ProjectInput.datasets` は、`api/*.sql` ごとのパラメーターと `-- key:`（`{ parameters, key? }`。`@devbi/vite` が入れる）。`ProjectInput.perspective` は Perspective の WebAssembly の URL（`{ server, client }`。`explore` が使う。`@devbi/vite` が入れる）。`ProjectInput.views` は閲覧数のためのプロジェクトの場所（`{ project }`。`views: true` のビルドで `@devbi/vite` が入れる。[閲覧数](#閲覧数views)）。`ProjectInput.dev` は開発サーバーでだけ `@devbi/vite` が入れる（GUI エディタ、ファイルの変更の知らせ、ページを開いたあとに書き出した自作タイルを読む `importTile(path)`、`devUsers` の一覧 `users`（`{ name, note? }[]`。`<DevbiApp>` の「表示する利用者」）。型は `DevServer`） |

@@ -32,7 +32,10 @@ export interface MountOptions {
    * `{ dashboard: name, params, readAtOnce: true }`, here or elsewhere. Without it, such cells are not links.
    */
   onOpenDashboard?: (name: string, params: Record<string, ParamValue>) => void;
-  /** Read at once even with `"onOpen": "wait"` (opened from another dashboard's cell, with values). */
+  /**
+   * Read at once even with `"onOpen": "wait"` (opened from another dashboard's cell, with values). The dashboard
+   * starts anew each time (its values are those given and the defaults), even when it is the one shown.
+   */
   readAtOnce?: boolean;
 }
 
@@ -42,6 +45,8 @@ export interface MountedDashboard {
 }
 
 const roots = new WeakMap<Element, { root: Root; mount: object }>();
+/** Mounts with `readAtOnce`: each starts the dashboard anew. */
+let opened = 0;
 
 // The same project object for the same API and fetch, so mounting again with only another theme keeps the
 // dashboard as it is (selections too).
@@ -89,7 +94,7 @@ export function mountDashboard(element: Element, project: Project, options: Moun
   if (!entry) roots.set(element, (entry = { root: createRoot(element), mount: {} }));
   const mount = {};
   entry.mount = mount;
-  const key = `${name}\n${options.apiUrl ?? ""}\n${fetchId(options.fetch)}`;
+  const key = `${name}\n${options.apiUrl ?? ""}\n${fetchId(options.fetch)}${options.readAtOnce ? `\n${++opened}` : ""}`;
   entry.root.render(
     <Dashboard
       key={key}

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync, symlinkSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseDataset } from "@devbi/server";
@@ -450,7 +450,7 @@ describe("convertReport", () => {
     expect(columns[0]).toEqual({
       field: "a",
       label: "A",
-      open: { dashboard: "明細", params: { a: "a", from: { param: "From" }, kind: { value: 1 }, flag: { value: true }, text: { value: "01" }, user_: "b" } },
+      open: { dashboard: "明細", params: { a: "a", from: { param: "From" }, kind: { value: "1" }, flag: { value: "true" }, text: { value: "01" }, user_: "b" } },
     });
     expect(columns[1]).toEqual({ field: "b", label: "B" });
     expect(() => defineDashboard(dash(c), "r")).not.toThrow();
@@ -462,6 +462,75 @@ describe("convertReport", () => {
       `表 Tablix1 の「B」の列: クリックで開くレポートが式（=IIf(true, "x", "y")）でした。移していません。`,
       "パラメーター Hidden は、表のデータセットとその候補のクエリで使われていないので、欄を作っていません（表の絞り込みや式で使っていたなら、SQL の WHERE に書いてください）。",
       "表 Tablix1 の「A」の列: クリックでレポート 明細 を開くとき、パラメーター Hidden の値を hidden に渡していました。Hidden はこのダッシュボードの欄にないので、渡していません。",
+    ]);
+  });
+
+  it("drill-throughs: the other report's name as its file is named, only the parameters it has, dates as text; those with no cell to open from in the notes", () => {
+    const action = (report: string, params: string) => `<Action><Drillthrough><ReportName>${report}</ReportName><Parameters>${params}</Parameters></Drillthrough></Action>`;
+    const actions = (...a: string[]) => `<ActionInfo><Actions>${a.join("")}</Actions></ActionInfo>`;
+    const p = (name: string, value: string, omit = "") => `<Parameter Name="${name}"><Value>${esc(value)}</Value>${omit}</Parameter>`;
+    const passed = [p("NO", "=Fields!a.Value"), p("day", `="2024/4/1"`), p("Unused", "=Fields!b.Value"), p("maybe", "=Fields!b.Value", "<Omit>=Fields!b.Value = 0</Omit>")].join("");
+    const xml = report({
+      dataSets: [{ name: "D", sql: "SELECT a, b FROM t", fields: ["a", "b"] }],
+      items: [
+        tablix({
+          dataSet: "D",
+          header: ["A", "B", "詳細"],
+          detail: [
+            // SharePoint mode names the report with its .rdl; SSRS ignores case.
+            { value: "=Fields!a.Value", extra: actions(action("http://sp/reports/MEISAI.rdl", passed)) },
+            "=Fields!b.Value",
+            // a fixed text as a link: no column of the SQL to open from
+            { value: "詳細", extra: actions(action("/明細", p("no", "=Fields!a.Value"))) },
+          ],
+        }),
+        tablix({ name: "M1", dataSet: "D", header: ["A"], detail: [{ value: "=Fields!a.Value", extra: actions(action("/明細", "")) }], columnGroup: true, top: "2in" }),
+      ].join(""),
+    });
+    const c = convertReport(readRdl(enc(xml)), {
+      name: "r",
+      source: "r.rdl",
+      connections: { Sales: "" },
+      dashboards: new Set(["r", "明細", "Meisai"]),
+      targetParams: (d) => (d === "Meisai" ? ["no", "day", "maybe"] : undefined),
+    });
+    const columns = dash(c).tiles[0].options.columns;
+    expect(columns[0]).toEqual({ field: "a", label: "A", open: { dashboard: "Meisai", params: { no: "a", day: { value: "2024-04-01" }, maybe: "b" } } });
+    expect(columns).toHaveLength(2);
+    expect(todos(c)).toEqual([
+      "表 Tablix1 の「A」の列: クリックで開くレポート http://sp/reports/MEISAI.rdl にパラメーター Unused を渡していました。ダッシュボード Meisai にはその欄がない（そのレポートのデータセットが使っていない）ので、渡していません。",
+      "表 Tablix1 の「A」の列: クリックで開くレポートのパラメーター maybe を渡すかどうかが式（=Fields!b.Value = 0）でした。DevBI ではいつも渡します。",
+      "表 Tablix1 の「詳細」の列: クリックでレポート /明細 を開いていました。DevBI でクリックで開けるのは SQL の列をそのまま出すセルなので、移していません（開くときに渡す値の列の open に書きます）。",
+      "マトリックス M1（列のグループのある表）は、DevBI の表では同じ形にできないので、データセットの列をそのまま並べました。列で分けて見るなら、指標ファイルの表かピボット（探索のタイル）にします。セルのクリックで開いていたレポート（/明細）も移していません。",
+    ]);
+  });
+
+  it("devbi-ssrs on a folder: a drill-through passes only what the other report's dashboard has a field for", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "devbi-ssrs-"));
+    const action = `<ActionInfo><Actions><Action><Drillthrough><ReportName>/B</ReportName><Parameters><Parameter Name="id"><Value>=Fields!a.Value</Value></Parameter><Parameter Name="note"><Value>x</Value></Parameter></Parameters></Drillthrough></Action></Actions></ActionInfo>`;
+    mkdirSync(path.join(dir, "reports"));
+    writeFileSync(path.join(dir, "reports/A.rdl"), report({ dataSets: [{ name: "D", sql: "SELECT a FROM t", fields: ["a"] }], items: tablix({ dataSet: "D", header: ["A"], detail: [{ value: "=Fields!a.Value", extra: action }] }) }));
+    writeFileSync(
+      path.join(dir, "reports/B.rdl"),
+      report({
+        dataSets: [{ name: "L", sql: "SELECT x FROM u WHERE id = @id", params: { "@id": "=Parameters!id.Value" }, fields: ["x"] }],
+        params: [param("id", "<DataType>Integer</DataType>"), param("note", "<DataType>String</DataType>")].join(""),
+        items: tablix({ dataSet: "L", header: ["X"], detail: ["=Fields!x.Value"] }),
+      }),
+    );
+    const r = await importSsrs({ dir, inputs: ["reports"], cwd: dir, connections: { Sales: "" } });
+    const a = JSON.parse(readFileSync(path.join(dir, "dashboards/A.dash.json"), "utf8"));
+    expect(a.tiles[0].options.columns[0]).toEqual({ field: "a", label: "A", open: { dashboard: "B", params: { id: "a" } } });
+    expect(r.converted.find((x) => x.name === "A")!.notes.filter((n) => n.level === "todo").map((n) => n.text)).toEqual([
+      "表 Tablix1 の「A」の列: クリックで開くレポート /B にパラメーター note を渡していました。ダッシュボード B にはその欄がない（そのレポートのデータセットが使っていない）ので、渡していません。",
+    ]);
+    // Moved before: B is read from the project.
+    rmSync(path.join(dir, "dashboards/A.dash.json"));
+    rmSync(path.join(dir, "ssrs/A.md"));
+    rmSync(path.join(dir, "api/A.D.sql"));
+    const again = await importSsrs({ dir, inputs: ["reports/A.rdl"], cwd: dir, connections: { Sales: "" } });
+    expect(again.converted[0]!.notes.filter((n) => n.level === "todo").map((n) => n.text)).toEqual([
+      "表 Tablix1 の「A」の列: クリックで開くレポート /B にパラメーター note を渡していました。ダッシュボード B にはその欄がない（そのレポートのデータセットが使っていない）ので、渡していません。",
     ]);
   });
 
