@@ -756,7 +756,7 @@ createRoot(document.getElementById("root")!).render(<DevbiApp project={project} 
 - 開発サーバーでは、npm から入れた `@devbi/editor`・`devbi`・`@devbi/react` を、Vite の `optimizeDeps.include` に足して先にまとめます（エディタを開いたときや、「コードにする」で書き出したファイルを読んだときに、Vite が新しい依存を見つけてページを読み込み直さないように）。DuckDB-wasm も、ほかと同じく先にまとめます（`optimizeDeps.exclude` に入れると、npm で入れたときは集計が動かず、pnpm で入れたときは開けません）。
 - 開発サーバーとビルドの開始時、metrics.yaml と `api/` の SQL を保存したときに `.devbi/` を書き直します（[エディタでの補完と型](#エディタでの補完と型pnpm-gen)）。開発サーバーは、データセットの列もデータベースに裏で聞きます（[データセットの行の型](#データセットの行の型)）。
 - コマンド `devbi-gen` と、同じことをする関数 `generate(dir, { check?, describe?, api?, env? })` も入っています（`describe` は `"all"`・`"changed"`・`false`。結果の `unasked` に、列を聞けなかったデータセットとわけ）。
-- コマンド [`devbi-check`](#ファイルを確かめるdevbi-check) と [`devbi-inspect`](#データの中を見るdevbi-inspect) も入っています（DuckDB-wasm を Node で動かすので、`@duckdb/duckdb-wasm` と `apache-arrow` に依存します）。SSRS のレポートを書き出す [`devbi-ssrs`](#ssrs-のレポートを移すdevbi-ssrs) も。
+- コマンド [`devbi-check`](#ファイルを確かめるdevbi-check) と [`devbi-inspect`](#データの中を見るdevbi-inspect) も入っています（DuckDB-wasm を Node で動かすので、`@duckdb/duckdb-wasm` と `apache-arrow` に依存します）。SSRS のレポートを書き出す [`devbi-ssrs`](#ssrs-のレポートを移すdevbi-ssrs) と、レポートサーバーからまとめて取り出す [`devbi-ssrs-pull`](#レポートサーバーからまとめて取り出すdevbi-ssrs-pull) も。
 - ビルドでは、`model` が読むデータのファイルを `dist/` にコピーします。`base: "./"` にしておくと、`dist/` をどのフォルダに置いても動きます。`api/` の SQL はコピーしません。
 - `api/` があると、開発サーバーと `vite preview` に読み取り API を付けます（[データベースから読む](#データベースから読むdevbiserver)）。`snapshots/` の下の `.arrows`（`devbi-serve` が `dist/snapshots/` に作ったものなど）は、API からだけ返し、静的なファイルとしては配りません。`api/` は起動したときにあるかを見るので、あとから作ったときは起動し直します。接続先は環境変数か、Vite のやり方で読む `.env` ファイル（Vite の `envDir`、ふつうは root の `.env`、`.env.local`、`.env.[mode]`）の `DEVBI_DB…` から読みます。
 - `api/` の SQL の先頭の `-- snapshot:` の行を読み、どの SQL を[スナップショット](#毎朝のスナップショット)から読むかを `virtual:devbi` に入れます（SQL の中身は入れません）。開発サーバーと `vite preview` は、スナップショットのファイルを保存せず、聞かれるたびにデータベースから読んで返します。
@@ -1043,16 +1043,17 @@ model: SELECT * FROM read_api('orders', from = '2024-04-01')
 | --- | --- | --- |
 | SQLite | `sqlite:db/sales.sqlite` | 相対パスはプロジェクトのフォルダから。読み取り専用で開く。Node 22.16 以上。時間の上限はなく、重い SQL のあいだはほかのリクエストも待つ（手元や小さいデータ向け） |
 | PostgreSQL | `postgres://user:pass@host:5432/db` | `pg` を入れる（`npm install pg`）。毎回 `BEGIN READ ONLY` の中で実行する。日付はデータベースの `DateStyle` によらず読める |
-| SQL Server | `mssql://user:pass@host:1433/db` | `mssql` を入れる（`npm install mssql`）。SQL Server 認証。名前付きインスタンスは `?instance=SQLEXPRESS`（ポートを書かなければ SQL Browser で探す）、暗号化は `?encrypt=true`（サーバーの証明書も確かめるときは `&trustServerCertificate=false`。書かなければ確かめない）、Always On の読み取り用のセカンダリは `?applicationIntent=ReadOnly`。読み取り専用のトランザクションがないので、毎回トランザクションの中で実行して、必ずロールバックする |
+| SQL Server | `mssql://user:pass@host:1433/db` | `mssql` を入れる（`npm install mssql`）。SQL Server 認証（Windows のアカウントは `?domain=`。下）。名前付きインスタンスは `?instance=SQLEXPRESS`（ポートを書かなければ SQL Browser で探す）、暗号化は `?encrypt=true`（サーバーの証明書も確かめるときは `&trustServerCertificate=false`。書かなければ確かめない）、Always On の読み取り用のセカンダリは `?applicationIntent=ReadOnly`。読み取り専用のトランザクションがないので、毎回トランザクションの中で実行して、必ずロールバックする |
 | Oracle | `oracle://user:pass@host:1521/サービス名` | `oracledb` を入れる（`npm install oracledb`）。Thin モードで、Oracle Instant Client は要らない。11g、古い形式のパスワード、ネットワークの暗号化が必須のサーバーは `?client=thick`（Instant Client が要る。場所は `&libDir=`）。ほかのユーザーの表を名前だけで読むときは `?schema=OWNER`。毎回 `SET TRANSACTION READ ONLY` の中で実行する（データの書き換えは止まるが、表を作る・消すなどの DDL はこのトランザクションの外で確定するので止まらない） |
 | MySQL / MariaDB | `mysql://user:pass@host:3306/db`（`mariadb://` も可） | `mysql2` を入れる（`npm install mysql2`）。毎回、読み取り専用のセッション（`SET SESSION TRANSACTION READ ONLY`）で実行する。データの書き換えも DDL も、データベースが断る。終わるたびに接続をリセットする（ユーザー変数や `GET_LOCK()` のロックは残らない） |
 
 - SQLite のほかは、時間の上限（`--timeout`、既定 60 秒）を過ぎるとデータベースに止めさせ、「60 秒を過ぎたので止めました」と返します。時間は、行を受け取り終えるまでの全体で数えます。行の上限（`--max-rows`）を超えた分は、データベースから読みません（SQL に `LIMIT 1000` や `TOP 1000` のような、もっと大きい上限が書いてあっても）。
 
+- SQL Server に Windows のアカウントでつなぐときは、`mssql://taro:パスワード@dbserver/Sales?domain=CORP` のように、ドメインの名前を `?domain=` に書きます（NTLM。そのアカウントのパスワードが要ります）。ログインしている Windows のアカウントのまま（パスワードを書かずに）はつなげません。
 - データベースのユーザーは SELECT の権限だけにしてください。いちばん確かな守りはこの権限です。DevBI の守り（SELECT か WITH で始まる文だけ通す、読み取り専用のトランザクション）は、その手前の守りです。たとえば Oracle では、`PRAGMA AUTONOMOUS_TRANSACTION` で書き込む関数を SELECT から呼ぶと、その書き込みは確定します。
 - パスワードに `@` や `:` が入るときは、`%40`、`%3A` のように書きます。
 - PostgreSQL の `timestamptz` は、接続のタイムゾーンでの時刻になります。変えるときは URL に `?options=-c%20TimeZone%3DAsia%2FTokyo` を足します。
-- `devbi-serve` は、SQL Server の Windows 認証（統合認証）にはまだつなげません。SELECT の権限だけの SQL Server 認証のユーザーを作ってください。Windows 認証でつなぐときは、[ASP.NET（C#）の見本](#windows-認証で-sql-server-につなぐ)を使います。
+- `devbi-serve` は、SQL Server の統合認証（ログインしている Windows のアカウントのまま、パスワードなしでつなぐ）にはまだつなげません。SELECT の権限だけの SQL Server 認証のユーザーを作るか、`?domain=` で Windows のアカウントとそのパスワードを書いてください。統合認証でつなぐときは、[ASP.NET（C#）の見本](#windows-認証で-sql-server-につなぐ)を使います。
 - Oracle では、引用符で囲まない列名や別名は大文字になります（`AS amount` は `AMOUNT`）。metrics.yaml の SQL（DuckDB）は大文字と小文字を区別しないので、`amount` のまま書けます。`AS 金額` のような日本語の別名は、そのままです。
 - Oracle は、接続ごとに日付の書き方（`NLS_DATE_FORMAT`）を `YYYY-MM-DD HH24:MI:SS` にします。`WHERE order_date >= :from` に `'2024-04-01'` を渡せます。
 - Oracle の SQL には（23ai より前は）真偽がないので、パラメーターの `true` / `false` は `1` / `0` で渡します。
@@ -1750,7 +1751,7 @@ $ npx devbi-ssrs reports/ --connection 販売DB=
 次に: devbi-check で SQL をデータベースに流して確かめ、ssrs/ のメモの「手で直すこと」を片付けます。
 ```
 
-- `.rdl` は、SSRS 2012 までのレポート マネージャーなら、レポートの ▾ のメニューの「ダウンロード」（またはレポートの「プロパティ」の「ダウンロード」）、2016 以降の Web ポータルなら「…」の「ダウンロード」で取り出します。Report Builder や Visual Studio のプロジェクトにある `.rdl` もそのまま読めます。2005・2008・2010（SSRS 2008 R2〜2014）・2016（SSRS 2016 以降）のどの形式も読みます。文字コードは UTF-8 と UTF-16、ほかのツールで保存し直したファイルなら XML の宣言にある文字コード（Shift_JIS など）。
+- `.rdl` は、レポートが多ければ [`devbi-ssrs-pull`](#レポートサーバーからまとめて取り出すdevbi-ssrs-pull) でレポートサーバーからまとめて取り出します。1 つずつなら、SSRS 2012 までのレポート マネージャーなら、レポートの ▾ のメニューの「ダウンロード」（またはレポートの「プロパティ」の「ダウンロード」）、2016 以降の Web ポータルなら「…」の「ダウンロード」で取り出します。Report Builder や Visual Studio のプロジェクトにある `.rdl` もそのまま読めます。2005・2008・2010（SSRS 2008 R2〜2014）・2016（SSRS 2016 以降）のどの形式も読みます。文字コードは UTF-8 と UTF-16、ほかのツールで保存し直したファイルなら XML の宣言にある文字コード（Shift_JIS など）。
 - フォルダを渡すと、その中（下のフォルダも）の `.rdl` を全部書き出します。読めないファイルがあっても、ほかのレポートは書き出します（読めなかったファイルと理由を出し、終了コード 1）。ファイルは PC の外に出ません（データベースにもつなぎません）。
 - 名前は `.rdl` のファイル名です（空白や `/`・`.`・`?` などは `_` に）。`dashboards/<名前>.dash.json`（`#/<名前>`）、データセットごとの `api/<名前>.<データセット>.sql`、メモの `ssrs/<名前>.md` を書きます。
 - 書き出す先にもうファイルがあると、何も書かずに止まります（終了コード 1）。`--force` で書き直しますが、手で直したところも消えるので、直し始めたあとは使いません。書き出す先がシンボリックリンクのときは、`--force` でも何も書きません（リンクの先のファイルを書き換えないため）。
@@ -1796,6 +1797,49 @@ $ npx devbi-ssrs reports/ --connection 販売DB=
 - 接続名に日本語があるとき（`DEVBI_DB_<名前>` は英数字だけを残すので、ほかの名前と重なることがあります）。`--connection 基幹DB=kikan` のように英数字の名前を付けて書き出し直します。
 
 移さないもの（メモにも出しません）: 表の外の文字（表題など。ダッシュボードの見出しはレポートの名前）、ページのヘッダーとフッター、印刷の形（ページ切り・用紙）、色や罫線、表の並べ替え（最初の並びは SQL の `ORDER BY`）、グループを閉じた形で始めること。
+
+#### レポートサーバーからまとめて取り出す（devbi-ssrs-pull）
+
+レポートが多いときは、1 つずつダウンロードする代わりに、レポートサーバーのデータベース（`ReportServer`）から、全部の `.rdl` と棚卸しの表をまとめて取り出します。どれから移すか（よく使われているもの、もう使われていないもの、手で直すことが少ないもの）を決めるのに使います。コマンドは `@devbi/vite` に入っています。データベースは読むだけで（SELECT だけ）、サーバーのものは何も変えません。
+
+```
+$ npx devbi-ssrs-pull --db "mssql://devbi_ssrs:…@dbserver/ReportServer"
+ReportServer のレポート 120 個（ほかに リンク レポート 5、共有データセット 3）
+  実行ログ（2026-10-07 から。サーバーは 60 日分を残す）: 開かれたもの 48 個、開かれていないもの 77 個
+  購読: 3 個のレポートに 4 個（メール 3、ファイル共有 1）
+  devbi-ssrs で手で直すこと: 0 件 30 個、1〜3 件 55 個、4 件以上 33 個、読めない 2 個
+
+ssrs/rdl に 123 個のファイルと、棚卸しの ssrs/rdl/inventory.csv（Excel で開けます）を書きました。
+
+次に: 移すレポートを選んで、devbi-ssrs ssrs/rdl/<フォルダか .rdl> で書き出します。
+```
+
+- レポートは、サーバーのフォルダのとおりに `ssrs/rdl/販売/受注一覧.rdl` のように書きます（共有データセットは `.rsd`）。ファイル名に使えない文字は `_` に。中身はサーバーにあるそのままです。
+- `inventory.csv`（UTF-8、Excel でそのまま開けます）は、1 行に 1 つのレポートで、パス、種類（レポート・リンク レポート・共有データセット）、最後に開かれた日時、開かれた回数、開いた人の数、うち購読での実行、1 回で読んだいちばん多い行数、購読の数と配信（メール・ファイル共有など）、devbi-ssrs で書き出したときの「手で直すこと」の数、非表示、リンク レポートの元、ファイル、更新日時と更新した人、作成日時と作成した人、メモ（読めないレポート、ほかのフォルダにある同じ名前のレポート、リンク レポートの移し方）。
+- 開かれた回数は SSRS の実行ログ（`ExecutionLogStorage`。SSRS 2008 までは `ExecutionLog`）から数えます。サーバーが残すのは既定で 60 日分なので、それより前に使われたかは分かりません（いつからのログかを最初の行に出します）。ログを読めないときは、回数を出さずに、そう出します。
+- 書き出す先にもうファイルがあると、何も書かずに止まります（終了コード 1）。サーバーの新しい中身で書き直すときは `--force`。リンクには書きません。
+
+`devbi-ssrs-pull [オプション]`:
+
+| オプション | 中身 |
+| --- | --- |
+| `--db` | レポートサーバーのデータベースの URL（`mssql://ユーザー:パスワード@サーバー/ReportServer`。書き方は[接続先](#接続先)の SQL Server と同じ）。書かなければ、環境変数か今のフォルダの `.env.local` の `DEVBI_SSRS_DB` |
+| `--out` | 書き出すフォルダ。既定は `ssrs/rdl` |
+| `--force` | もうあるファイルを書き直す |
+
+データベースのユーザーには、次の表を読む権限だけを付けます（`ReportServer` は、データベースの名前に合わせて読み替えます）。SQL Server 認証のユーザーか、Windows のアカウント（URL に `?domain=` とそのパスワードを書く）でつなぎます。
+
+```sql
+USE ReportServer;
+CREATE USER devbi_ssrs FOR LOGIN devbi_ssrs;
+GRANT SELECT ON dbo.Catalog TO devbi_ssrs;
+GRANT SELECT ON dbo.Users TO devbi_ssrs;
+GRANT SELECT ON dbo.ExecutionLogStorage TO devbi_ssrs;
+GRANT SELECT ON dbo.Subscriptions TO devbi_ssrs;
+GRANT SELECT ON dbo.ConfigurationInfo TO devbi_ssrs;
+```
+
+- `Catalog` の中身には、レポートのクエリ（SQL）と、レポートに埋め込んだデータソースの接続文字列が入っています（保存した資格情報は SSRS が別の表に暗号化して持つので入りませんが、接続文字列に直接パスワードを書いたレポートは、そのまま入ります）。取り出したフォルダは、レポートと同じように社内だけで扱います。`inventory.csv` には、レポートを作った人・更新した人のアカウント名も入ります。
 
 ## ASP.NET（C#）で API を出す
 

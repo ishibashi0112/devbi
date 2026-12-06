@@ -58,7 +58,8 @@
     "devbi-check": "./bin/devbi-check.js",
     "devbi-gen": "./bin/devbi-gen.js",
     "devbi-inspect": "./bin/devbi-inspect.js",
-    "devbi-ssrs": "./bin/devbi-ssrs.js"
+    "devbi-ssrs": "./bin/devbi-ssrs.js",
+    "devbi-ssrs-pull": "./bin/devbi-ssrs-pull.js"
   },
   "publishConfig": {
     "access": "public"

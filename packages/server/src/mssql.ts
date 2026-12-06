@@ -25,18 +25,19 @@ const timeOnly = (d: Date) => d.getTime() >= 0 && d.getTime() < 86_400_000;
 /**
  * mssql://user:password@host:1433/database — SQL Server authentication. In the query string: `instance=` (a named
  * instance, through SQL Browser), `encrypt=true`, `trustServerCertificate=false`, `applicationIntent=ReadOnly`
- * (an Always On readable secondary).
+ * (an Always On readable secondary), `domain=` (a Windows account: its user name and password, by NTLM).
  */
-export async function connectMssql(url: URL): Promise<Connection> {
-  const mssql = await loadDriver<Mssql>("mssql", "SQL Server");
+export function mssqlConfig(url: URL): Record<string, unknown> {
   const params = url.searchParams;
   const instance = params.get("instance") ?? undefined;
-  const pool = new mssql.ConnectionPool({
+  const domain = params.get("domain") ?? undefined;
+  return {
     server: url.hostname,
     // a named instance's port comes from SQL Browser unless the URL gives one
     ...(url.port || !instance ? { port: url.port ? Number(url.port) : 1433 } : {}),
     user: decodeURIComponent(url.username) || undefined,
     password: decodeURIComponent(url.password) || undefined,
+    ...(domain ? { domain } : {}),
     database: decodeURIComponent(url.pathname.replace(/^\//, "")) || undefined,
     // DevBI stops a query itself after its time limit (query below); none from the driver.
     requestTimeout: 0,
@@ -49,7 +50,12 @@ export async function connectMssql(url: URL): Promise<Connection> {
       // Date and time columns as Dates holding the stored wall-clock time in UTC: written back as that text.
       useUTC: true,
     },
-  });
+  };
+}
+
+export async function connectMssql(url: URL): Promise<Connection> {
+  const mssql = await loadDriver<Mssql>("mssql", "SQL Server");
+  const pool = new mssql.ConnectionPool(mssqlConfig(url) as unknown as import("mssql").config);
   // Without a listener, a connection the server closes would crash the process.
   pool.on("error", () => undefined);
   await pool.connect();
