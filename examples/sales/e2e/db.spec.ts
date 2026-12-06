@@ -54,6 +54,19 @@ test("the API lists its SQL files and answers in Japanese when something is wron
     { name: "orders", description: expect.stringContaining("受注の明細"), params: ["from"], parameters: [from], connection: "DEVBI_DB" },
     { name: "regions", description: expect.stringContaining("地域の一覧"), params: [], parameters: [], connection: "DEVBI_DB", snapshot: ["06:00"] },
     { name: "sales_daily", description: expect.stringContaining("日・地域・商品分類"), params: ["from"], parameters: [from], connection: "DEVBI_DB", snapshot: ["06:00"] },
+    // What devbi-ssrs wrote from ssrs/受注一覧.rdl (an SSRS report): its prompts, defaults and choices.
+    {
+      name: "受注一覧.受注",
+      description: "「受注一覧」（SSRS）のデータセット 受注。",
+      params: ["開始日", "終了日", "地域"],
+      parameters: [
+        { name: "開始日", type: "date", label: "受注日（から）", default: "2025-04-01" },
+        { name: "終了日", type: "date", label: "受注日（まで）", default: "today" },
+        { name: "地域", type: "text", multiple: true, default: "all", values: "受注一覧.地域一覧" },
+      ],
+      connection: "DEVBI_DB",
+    },
+    { name: "受注一覧.地域一覧", description: "「受注一覧」（SSRS）のデータセット 地域一覧。", params: [], parameters: [], connection: "DEVBI_DB" },
   ]);
   // The snapshots, and when each was made (devbi-serve makes a missing one when it starts, or when it is asked for):
   // the read_api of models/, and the choices of a dashboard's parameter (sales-report's regions).

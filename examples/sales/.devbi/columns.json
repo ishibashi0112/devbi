@@ -62,5 +62,24 @@
       { "name": "数量" },
       { "name": "明細数" }
     ]
+  },
+  "受注一覧.受注": {
+    "sql": "68e49de7c6d8006c",
+    "columns": [
+      { "name": "受注日" },
+      { "name": "受注番号", "type": "string" },
+      { "name": "地域", "type": "string" },
+      { "name": "顧客", "type": "string" },
+      { "name": "商品", "type": "string" },
+      { "name": "数量", "type": "int" },
+      { "name": "単価", "type": "int" },
+      { "name": "金額" }
+    ]
+  },
+  "受注一覧.地域一覧": {
+    "sql": "606316a6be2557d0",
+    "columns": [
+      { "name": "地域", "type": "string" }
+    ]
   }
 }

@@ -1,0 +1,241 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Report xmlns:rd="http://schemas.microsoft.com/SQLServer/reporting/reportdesigner" xmlns="http://schemas.microsoft.com/sqlserver/reporting/2010/01/reportdefinition">
+  <!-- devbi-ssrs の見本: SSRS 2012 のレポート定義（2010/01）。データベースはサンプルの受注の表。 -->
+  <Body>
+    <ReportItems>
+      <Textbox Name="Title">
+        <CanGrow>true</CanGrow>
+        <KeepTogether>true</KeepTogether>
+        <Paragraphs>
+          <Paragraph>
+            <TextRuns>
+              <TextRun>
+                <Value>受注一覧</Value>
+                <Style>
+                  <FontSize>14pt</FontSize>
+                </Style>
+              </TextRun>
+            </TextRuns>
+          </Paragraph>
+        </Paragraphs>
+        <Top>0in</Top>
+        <Left>0in</Left>
+        <Height>0.4in</Height>
+        <Width>4in</Width>
+      </Textbox>
+      <Tablix Name="受注の表">
+        <TablixBody>
+          <TablixColumns>
+            <TablixColumn><Width>1in</Width></TablixColumn>
+            <TablixColumn><Width>1in</Width></TablixColumn>
+            <TablixColumn><Width>1.5in</Width></TablixColumn>
+            <TablixColumn><Width>1.5in</Width></TablixColumn>
+            <TablixColumn><Width>0.8in</Width></TablixColumn>
+            <TablixColumn><Width>1in</Width></TablixColumn>
+            <TablixColumn><Width>1in</Width></TablixColumn>
+            <TablixColumn><Width>1in</Width></TablixColumn>
+          </TablixColumns>
+          <TablixRows>
+            <TablixRow>
+              <Height>0.25in</Height>
+              <TablixCells>
+                <TablixCell><CellContents><Textbox Name="h受注日"><Paragraphs><Paragraph><TextRuns><TextRun><Value>受注日</Value></TextRun></TextRuns></Paragraph></Paragraphs></Textbox></CellContents></TablixCell>
+                <TablixCell><CellContents><Textbox Name="h受注番号"><Paragraphs><Paragraph><TextRuns><TextRun><Value>受注番号</Value></TextRun></TextRuns></Paragraph></Paragraphs></Textbox></CellContents></TablixCell>
+                <TablixCell><CellContents><Textbox Name="h顧客"><Paragraphs><Paragraph><TextRuns><TextRun><Value>顧客名</Value></TextRun></TextRuns></Paragraph></Paragraphs></Textbox></CellContents></TablixCell>
+                <TablixCell><CellContents><Textbox Name="h商品"><Paragraphs><Paragraph><TextRuns><TextRun><Value>商品</Value></TextRun></TextRuns></Paragraph></Paragraphs></Textbox></CellContents></TablixCell>
+                <TablixCell><CellContents><Textbox Name="h数量"><Paragraphs><Paragraph><TextRuns><TextRun><Value>数量</Value></TextRun></TextRuns></Paragraph></Paragraphs></Textbox></CellContents></TablixCell>
+                <TablixCell><CellContents><Textbox Name="h単価"><Paragraphs><Paragraph><TextRuns><TextRun><Value>単価</Value></TextRun></TextRuns></Paragraph></Paragraphs></Textbox></CellContents></TablixCell>
+                <TablixCell><CellContents><Textbox Name="h金額"><Paragraphs><Paragraph><TextRuns><TextRun><Value>金額</Value></TextRun></TextRuns></Paragraph></Paragraphs></Textbox></CellContents></TablixCell>
+                <TablixCell><CellContents><Textbox Name="h税込"><Paragraphs><Paragraph><TextRuns><TextRun><Value>税込金額</Value></TextRun></TextRuns></Paragraph></Paragraphs></Textbox></CellContents></TablixCell>
+              </TablixCells>
+            </TablixRow>
+            <TablixRow>
+              <Height>0.25in</Height>
+              <TablixCells>
+                <TablixCell><CellContents><Textbox Name="受注日"><Paragraphs><Paragraph><TextRuns><TextRun><Value>=Fields!受注日.Value</Value><Style><Format>yyyy/MM/dd</Format></Style></TextRun></TextRuns></Paragraph></Paragraphs></Textbox></CellContents></TablixCell>
+                <TablixCell>
+                  <CellContents>
+                    <Textbox Name="受注番号">
+                      <Paragraphs><Paragraph><TextRuns><TextRun><Value>=Fields!受注番号.Value</Value></TextRun></TextRuns></Paragraph></Paragraphs>
+                      <ActionInfo>
+                        <Actions>
+                          <Action>
+                            <Drillthrough>
+                              <ReportName>受注明細</ReportName>
+                              <Parameters>
+                                <Parameter Name="受注番号"><Value>=Fields!受注番号.Value</Value></Parameter>
+                              </Parameters>
+                            </Drillthrough>
+                          </Action>
+                        </Actions>
+                      </ActionInfo>
+                    </Textbox>
+                  </CellContents>
+                </TablixCell>
+                <TablixCell><CellContents><Textbox Name="顧客"><Paragraphs><Paragraph><TextRuns><TextRun><Value>=Fields!顧客.Value</Value></TextRun></TextRuns></Paragraph></Paragraphs></Textbox></CellContents></TablixCell>
+                <TablixCell><CellContents><Textbox Name="商品"><Paragraphs><Paragraph><TextRuns><TextRun><Value>=Fields!商品.Value</Value></TextRun></TextRuns></Paragraph></Paragraphs></Textbox></CellContents></TablixCell>
+                <TablixCell><CellContents><Textbox Name="数量"><Paragraphs><Paragraph><TextRuns><TextRun><Value>=Fields!数量.Value</Value><Style><Format>N0</Format></Style></TextRun></TextRuns></Paragraph></Paragraphs></Textbox></CellContents></TablixCell>
+                <TablixCell><CellContents><Textbox Name="単価"><Paragraphs><Paragraph><TextRuns><TextRun><Value>=Fields!単価.Value</Value><Style><Format>C0</Format></Style></TextRun></TextRuns></Paragraph></Paragraphs></Textbox></CellContents></TablixCell>
+                <TablixCell><CellContents><Textbox Name="金額"><Paragraphs><Paragraph><TextRuns><TextRun><Value>=Fields!金額.Value</Value><Style><Format>C0</Format></Style></TextRun></TextRuns></Paragraph></Paragraphs></Textbox></CellContents></TablixCell>
+                <TablixCell><CellContents><Textbox Name="税込金額"><Paragraphs><Paragraph><TextRuns><TextRun><Value>=Fields!税込金額.Value</Value><Style><Format>#,##0</Format></Style></TextRun></TextRuns></Paragraph></Paragraphs></Textbox></CellContents></TablixCell>
+              </TablixCells>
+            </TablixRow>
+            <TablixRow>
+              <Height>0.25in</Height>
+              <TablixCells>
+                <TablixCell><CellContents><Textbox Name="t合計"><Paragraphs><Paragraph><TextRuns><TextRun><Value>合計</Value></TextRun></TextRuns></Paragraph></Paragraphs></Textbox><ColSpan>4</ColSpan></CellContents></TablixCell>
+                <TablixCell />
+                <TablixCell />
+                <TablixCell />
+                <TablixCell><CellContents><Textbox Name="t数量"><Paragraphs><Paragraph><TextRuns><TextRun><Value>=Sum(Fields!数量.Value)</Value><Style><Format>N0</Format></Style></TextRun></TextRuns></Paragraph></Paragraphs></Textbox></CellContents></TablixCell>
+                <TablixCell><CellContents><Textbox Name="t単価"><Paragraphs><Paragraph><TextRuns><TextRun><Value /></TextRun></TextRuns></Paragraph></Paragraphs></Textbox></CellContents></TablixCell>
+                <TablixCell><CellContents><Textbox Name="t金額"><Paragraphs><Paragraph><TextRuns><TextRun><Value>=Sum(Fields!金額.Value)</Value><Style><Format>C0</Format></Style></TextRun></TextRuns></Paragraph></Paragraphs></Textbox></CellContents></TablixCell>
+                <TablixCell><CellContents><Textbox Name="t税込"><Paragraphs><Paragraph><TextRuns><TextRun><Value>=Sum(Fields!税込金額.Value)</Value></TextRun></TextRuns></Paragraph></Paragraphs></Textbox></CellContents></TablixCell>
+              </TablixCells>
+            </TablixRow>
+          </TablixRows>
+        </TablixBody>
+        <TablixColumnHierarchy>
+          <TablixMembers>
+            <TablixMember /><TablixMember /><TablixMember /><TablixMember /><TablixMember /><TablixMember /><TablixMember /><TablixMember />
+          </TablixMembers>
+        </TablixColumnHierarchy>
+        <TablixRowHierarchy>
+          <TablixMembers>
+            <TablixMember>
+              <TablixHeader>
+                <Size>1in</Size>
+                <CellContents><Textbox Name="h地域"><Paragraphs><Paragraph><TextRuns><TextRun><Value>地域</Value></TextRun></TextRuns></Paragraph></Paragraphs></Textbox></CellContents>
+              </TablixHeader>
+              <KeepWithGroup>After</KeepWithGroup>
+              <RepeatOnNewPage>true</RepeatOnNewPage>
+            </TablixMember>
+            <TablixMember>
+              <Group Name="地域">
+                <GroupExpressions>
+                  <GroupExpression>=Fields!地域.Value</GroupExpression>
+                </GroupExpressions>
+              </Group>
+              <SortExpressions>
+                <SortExpression><Value>=Fields!地域.Value</Value></SortExpression>
+              </SortExpressions>
+              <TablixHeader>
+                <Size>1in</Size>
+                <CellContents><Textbox Name="地域"><Paragraphs><Paragraph><TextRuns><TextRun><Value>=Fields!地域.Value</Value></TextRun></TextRuns></Paragraph></Paragraphs></Textbox></CellContents>
+              </TablixHeader>
+              <TablixMembers>
+                <TablixMember>
+                  <Group Name="Details" />
+                </TablixMember>
+              </TablixMembers>
+            </TablixMember>
+            <TablixMember>
+              <TablixHeader>
+                <Size>1in</Size>
+                <CellContents><Textbox Name="t地域"><Paragraphs><Paragraph><TextRuns><TextRun><Value /></TextRun></TextRuns></Paragraph></Paragraphs></Textbox></CellContents>
+              </TablixHeader>
+              <KeepWithGroup>Before</KeepWithGroup>
+            </TablixMember>
+          </TablixMembers>
+        </TablixRowHierarchy>
+        <DataSetName>受注</DataSetName>
+        <Top>0.5in</Top>
+        <Left>0in</Left>
+        <Height>0.75in</Height>
+        <Width>9.8in</Width>
+      </Tablix>
+      <Chart Name="地域別の金額">
+        <DataSetName>受注</DataSetName>
+        <Top>1.5in</Top>
+        <Left>0in</Left>
+        <Height>3in</Height>
+        <Width>6in</Width>
+      </Chart>
+    </ReportItems>
+    <Height>4.6in</Height>
+  </Body>
+  <Width>9.8in</Width>
+  <Page>
+    <PageHeight>8.27in</PageHeight>
+    <PageWidth>11.69in</PageWidth>
+  </Page>
+  <DataSources>
+    <DataSource Name="販売DB">
+      <ConnectionProperties>
+        <DataProvider>SQL</DataProvider>
+        <ConnectString>Data Source=dbserver;Initial Catalog=Sales</ConnectString>
+        <IntegratedSecurity>true</IntegratedSecurity>
+      </ConnectionProperties>
+      <rd:SecurityType>Integrated</rd:SecurityType>
+    </DataSource>
+  </DataSources>
+  <DataSets>
+    <DataSet Name="受注">
+      <Query>
+        <DataSourceName>販売DB</DataSourceName>
+        <QueryParameters>
+          <QueryParameter Name="@開始日"><Value>=Parameters!開始日.Value</Value></QueryParameter>
+          <QueryParameter Name="@終了日"><Value>=Parameters!終了日.Value</Value></QueryParameter>
+          <QueryParameter Name="@地域"><Value>=Parameters!地域.Value</Value></QueryParameter>
+        </QueryParameters>
+        <CommandText>SELECT o.order_date AS 受注日, o.order_no AS 受注番号, c.region AS 地域, c.name AS 顧客, p.name AS 商品,
+       l.qty AS 数量, l.unit_price AS 単価, l.qty * l.unit_price AS 金額
+  FROM orders o
+  JOIN order_lines l ON l.order_no = o.order_no
+  JOIN customers c ON c.id = o.customer_id
+  JOIN products p ON p.id = l.product_id
+ WHERE o.order_date &gt;= @開始日
+   AND o.order_date &lt;= @終了日
+   AND c.region IN (@地域)
+ ORDER BY o.order_date, o.order_no, l.line_no</CommandText>
+      </Query>
+      <Fields>
+        <Field Name="受注日"><DataField>受注日</DataField><rd:TypeName>System.DateTime</rd:TypeName></Field>
+        <Field Name="受注番号"><DataField>受注番号</DataField><rd:TypeName>System.String</rd:TypeName></Field>
+        <Field Name="地域"><DataField>地域</DataField><rd:TypeName>System.String</rd:TypeName></Field>
+        <Field Name="顧客"><DataField>顧客</DataField><rd:TypeName>System.String</rd:TypeName></Field>
+        <Field Name="商品"><DataField>商品</DataField><rd:TypeName>System.String</rd:TypeName></Field>
+        <Field Name="数量"><DataField>数量</DataField><rd:TypeName>System.Int32</rd:TypeName></Field>
+        <Field Name="単価"><DataField>単価</DataField><rd:TypeName>System.Int32</rd:TypeName></Field>
+        <Field Name="金額"><DataField>金額</DataField><rd:TypeName>System.Int64</rd:TypeName></Field>
+        <Field Name="税込金額"><Value>=Fields!金額.Value * 1.1</Value></Field>
+      </Fields>
+    </DataSet>
+    <DataSet Name="地域一覧">
+      <Query>
+        <DataSourceName>販売DB</DataSourceName>
+        <CommandText>SELECT DISTINCT region AS 地域 FROM customers ORDER BY region</CommandText>
+      </Query>
+      <Fields>
+        <Field Name="地域"><DataField>地域</DataField><rd:TypeName>System.String</rd:TypeName></Field>
+      </Fields>
+    </DataSet>
+  </DataSets>
+  <ReportParameters>
+    <ReportParameter Name="開始日">
+      <DataType>DateTime</DataType>
+      <DefaultValue><Values><Value>2025-04-01T00:00:00</Value></Values></DefaultValue>
+      <Prompt>受注日（から）</Prompt>
+    </ReportParameter>
+    <ReportParameter Name="終了日">
+      <DataType>DateTime</DataType>
+      <DefaultValue><Values><Value>=Today()</Value></Values></DefaultValue>
+      <Prompt>受注日（まで）</Prompt>
+    </ReportParameter>
+    <ReportParameter Name="地域">
+      <DataType>String</DataType>
+      <DefaultValue>
+        <DataSetReference><DataSetName>地域一覧</DataSetName><ValueField>地域</ValueField></DataSetReference>
+      </DefaultValue>
+      <Prompt>地域</Prompt>
+      <ValidValues>
+        <DataSetReference><DataSetName>地域一覧</DataSetName><ValueField>地域</ValueField><LabelField>地域</LabelField></DataSetReference>
+      </ValidValues>
+      <MultiValue>true</MultiValue>
+    </ReportParameter>
+  </ReportParameters>
+  <Language>ja-JP</Language>
+  <ConsumeContainerWhitespace>true</ConsumeContainerWhitespace>
+  <rd:ReportUnitType>Inch</rd:ReportUnitType>
+  <rd:ReportID>8f3c1f0e-5d2b-4f7a-9a51-0c4f1b2d3e01</rd:ReportID>
+</Report>
