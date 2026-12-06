@@ -40,8 +40,9 @@ test("lays out a week of entries, person by person, and moves by the week and th
   await tile(page).getByRole("button", { name: "次の期間" }).click();
   await expect(period(page)).toHaveText("2026年12月14日（月）〜20日（日）");
   await expect(page).toHaveURL(/#\/schedule\?from=2026-12-14&until=2026-12-21$/);
+  // (the period and the URL change before the request goes out: wait for it)
+  await expect.poll(() => params.at(-1)).toEqual({ from: "2026-12-14", until: "2026-12-21", section: null });
   await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
-  expect(params.at(-1)).toEqual({ from: "2026-12-14", until: "2026-12-21", section: null });
   await expect(tile(page).locator('tbody td[data-day="2026-12-14"] button').first()).toBeVisible();
 
   // 2週, then 月: a calendar month; ‹ moves by a month.
@@ -50,7 +51,7 @@ test("lays out a week of entries, person by person, and moves by the week and th
   await tile(page).getByRole("button", { name: "月", exact: true }).click();
   await expect(period(page)).toHaveText("2026年12月");
   await expect(tile(page).locator("thead th")).toHaveCount(32);
-  expect(params.at(-1)).toEqual({ from: "2026-12-01", until: "2027-01-01", section: null });
+  await expect.poll(() => params.at(-1)).toEqual({ from: "2026-12-01", until: "2027-01-01", section: null });
   await tile(page).getByRole("button", { name: "前の期間" }).click();
   await expect(period(page)).toHaveText("2026年11月");
   await expect(tile(page).locator("thead th")).toHaveCount(31);
@@ -100,7 +101,7 @@ test("the bar's parameter narrows the people; 今日 goes back to the days from 
   // Opened without days: the SQL's defaults (today, and today + 7 for until).
   await expect(period(page)).toHaveText("2026年12月9日（水）〜15日（火）");
   await expect(tile(page).locator("thead th[aria-current=date]")).toHaveText("12/9（水）");
-  expect(params[0]).toEqual({ from: "2026-12-09", until: "2026-12-16", section: null });
+  await expect.poll(() => params[0]).toEqual({ from: "2026-12-09", until: "2026-12-16", section: null });
   await page.getByLabel("課").selectOption("サービス");
   await expect(tile(page).getByRole("rowheader")).toHaveText(["伊藤 翔太", "渡辺 由美", "山本 拓也", "中村 彩", "小林 誠"]);
   await tile(page).getByRole("button", { name: "月", exact: true }).click();
