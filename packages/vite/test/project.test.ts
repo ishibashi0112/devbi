@@ -41,23 +41,26 @@ describe("datasets", () => {
 });
 
 describe("the dev server", () => {
-  it("does not hand out the API's SQL, access/ or the SQLite database", async () => {
+  it("does not hand out the API's SQL, write-back's SQL, access/ or the SQLite databases", async () => {
     const { createServer } = await import("vite");
     const devbi = (await import("../src/index.js")).default;
     // Through a link, as on macOS (where the temporary folder /var/… is really /private/var/…).
     const real = mkdtempSync(path.join(tmpdir(), "devbi-dev-"));
     const dir = `${real}-link`;
     symlinkSync(real, dir, "junction");
-    for (const d of ["api", "db", "data", "access", "dist/snapshots", "snapshots"]) mkdirSync(path.join(dir, d), { recursive: true });
+    for (const d of ["api", "actions/sub", "db", "data", "access", "dist/snapshots", "snapshots"]) mkdirSync(path.join(dir, d), { recursive: true });
     // devbi-serve's snapshots (everyone's rows of an older build): only its API answers these
     writeFileSync(path.join(dir, "dist", "snapshots", "orders.arrows"), "everyone's rows");
     writeFileSync(path.join(dir, "snapshots", "orders.arrows"), "everyone's rows");
     writeFileSync(path.join(dir, "api", "orders.sql"), "SELECT 1 AS one");
     writeFileSync(path.join(dir, "access", "user.sql"), "SELECT region FROM devbi_users WHERE login = :user.id");
+    writeFileSync(path.join(dir, "actions", "visit.sql"), "-- roles: *\nINSERT INTO visits (owner) VALUES (:user.id)");
+    writeFileSync(path.join(dir, "actions", "sub", "other.sql"), "-- roles: *\nINSERT INTO visits (owner) VALUES (:user.id)");
+    writeFileSync(path.join(dir, "db", "work.data"), "not for the browser");
     writeFileSync(path.join(dir, "db", "shop.data"), "not for the browser");
     writeFileSync(path.join(dir, "db", "other.sqlite"), "not for the browser");
     writeFileSync(path.join(dir, "data", "sales.csv"), "a\n1\n");
-    writeFileSync(path.join(dir, ".env"), "DEVBI_DB=sqlite:db/shop.data\n");
+    writeFileSync(path.join(dir, ".env"), "DEVBI_DB=sqlite:db/shop.data\nDEVBI_WRITE_DB_WORK=sqlite:db/work.data\n");
     const server = await createServer({ root: dir, configFile: false, logLevel: "silent", plugins: [devbi()], server: { port: 0 } });
     await server.listen();
     try {
@@ -68,6 +71,10 @@ describe("the dev server", () => {
       expect(await status("api/orders.sql?raw")).toBe(403);
       expect(await status("access/user.sql")).toBe(403);
       expect(await status("access/user.sql?raw")).toBe(403);
+      expect(await status("actions/visit.sql")).toBe(403);
+      expect(await status("actions/visit.sql?raw")).toBe(403);
+      expect(await status("actions/sub/other.sql")).toBe(403);
+      expect(await status("db/work.data")).toBe(403);
       expect(await status("db/shop.data")).toBe(403);
       expect(await status("db/other.sqlite")).toBe(403);
       expect(await status(".env")).toBe(403);

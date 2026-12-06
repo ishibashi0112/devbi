@@ -404,9 +404,13 @@ function devUserList(users: Record<string, DevUser> | undefined): { name: string
 
 /** Vite's server.fs.deny when a project sets none (it is replaced, not added to, when one is given). */
 const VITE_DENY = [".env", ".env.*", "*.{crt,pem}", "**/.git/**"];
-/** Files the read-only API reads, which the browser must not get from the dev server (access/: row-level security). */
+/**
+ * Files the API reads, which the browser must not get from the dev server (access/: row-level security; actions/:
+ * write-back's SQL).
+ */
 const SERVER_ONLY = [
   "**/api/**/*.sql",
+  "**/actions/**/*.sql",
   "**/access/**",
   "*.{sqlite,sqlite3,db}",
   "*.{sqlite,sqlite3,db}-{wal,shm,journal}",
@@ -494,7 +498,7 @@ export default function devbi(options: DevbiOptions = {}): Plugin {
    * come from DEVBI_DB… in the environment or Vite's .env files. Database errors are shown as they are (local use).
    */
   const mountApi = (middlewares: Connect.Server, httpServer: { once(event: "close", fn: () => void): unknown } | null, preview: boolean) => {
-    if (!existsSync(path.join(dir, "api"))) return;
+    if (!existsSync(path.join(dir, "api")) && !existsSync(path.join(dir, "actions"))) return;
     const env = { ...process.env, ...loadEnv(config.mode, config.envDir || config.root, "DEVBI_") };
     const handler = import("@devbi/server").then((m) =>
       // api/describe (a dataset's columns, for the GUI editor) on the dev server only
@@ -559,7 +563,7 @@ export default function devbi(options: DevbiOptions = {}): Plugin {
       const env = { ...process.env, ...loadEnv(mode, user.envDir ? path.resolve(root, user.envDir) : root, "DEVBI_") };
       // Vite compares the file's real path (macOS's /var is /private/var): deny both that and the path as written.
       const sqliteFiles = Object.entries(env)
-        .filter(([k, v]) => /^DEVBI_DB(_|$)/.test(k) && v?.trim().startsWith("sqlite:"))
+        .filter(([k, v]) => /^DEVBI_(WRITE_)?DB(_|$)/.test(k) && v?.trim().startsWith("sqlite:"))
         .flatMap(([, v]) => {
           const file = path.resolve(root, options.dir ?? ".", v!.trim().slice("sqlite:".length).replace(/^\/\//, ""));
           return [...new Set([file, realPath(file)])].map((f) => posix(f).replace(/[*?{}()[\]!+@]/g, "\\$&"));

@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 // devbi-serve [--dir <project>] [--static <dir>] [--port 8080] [--host 127.0.0.1] [--allowed-hosts a,b] [--max-rows N] [--timeout <seconds>] [--debug]
 //             [--user-header X-DevBI-User] [--trusted-proxy 127.0.0.1,::1] [--proxy-secret-file <file>] [--user-lowercase] [--user-cache <seconds>] [--require-user]
-// Serves the built site (dist/) and the read-only API (api/*.sql) from one process.
-import { readFileSync } from "node:fs";
+//             [--action-log <file>] [--no-actions] [--allowed-origin https://portal.example.local]
+// Serves the built site (dist/), the read-only API (api/*.sql) and write-back (actions/*.sql) from one process.
+import { closeSync, createWriteStream, openSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { listActions, writeVariable } from "./actions.js";
+import { connectionOf } from "./datasets.js";
 import { loadEnv } from "./env.js";
 import { serve } from "./serve.js";
 
@@ -16,7 +19,9 @@ const usage = (message?: string): never => {
       "                    [--allowed-hosts reports.example.local] [--max-rows 1000000] [--timeout 60] [--debug]",
       "                    [--user-header X-DevBI-User] [--trusted-proxy 127.0.0.1,::1] [--proxy-secret-file <ファイル>]",
       "                    [--user-lowercase] [--user-cache 60] [--require-user]",
+      "                    [--action-log <ファイル>] [--no-actions] [--allowed-origin https://portal.example.local]",
       "接続先は環境変数 DEVBI_DB（名前つきは DEVBI_DB_<名前>）か、プロジェクトの .env / .env.local に書きます。",
+      "書き戻し（actions/*.sql）の接続先は DEVBI_WRITE_DB（名前つきは DEVBI_WRITE_DB_<名前>）です。",
     ].join("\n"),
   );
   process.exit(2);
@@ -40,6 +45,9 @@ try {
       "user-lowercase": { type: "boolean", default: false },
       "user-cache": { type: "string" },
       "require-user": { type: "boolean", default: false },
+      "action-log": { type: "string" },
+      "no-actions": { type: "boolean", default: false },
+      "allowed-origin": { type: "string" },
       help: { type: "boolean", short: "h", default: false },
     },
     strict: true,
@@ -77,6 +85,25 @@ if (values!["proxy-secret-file"] !== undefined) {
   if (!proxySecret) usage(`--proxy-secret-file の ${values!["proxy-secret-file"]} が空です`);
 }
 const userCache = number(values!["user-cache"], "user-cache");
+// Write-back: each action's record as one JSON line, appended to the file.
+if (values!["action-log"] !== undefined && !values!["action-log"].trim()) usage("--action-log のあとに記録のファイルを書いてください");
+if (values!["action-log"] !== undefined && values!["no-actions"]) usage("--action-log と --no-actions は一緒に使えません");
+const allowedOrigins = values!["allowed-origin"]?.split(",").map((o) => o.trim()).filter(Boolean);
+if (allowedOrigins && !allowedOrigins.length) usage("--allowed-origin のあとにオリジンを書いてください（https://portal.example.local）");
+let actionLog: ((entry: unknown) => void) | undefined;
+if (values!["action-log"] !== undefined) {
+  const file = path.resolve(values!["action-log"]);
+  try {
+    // Opened now, so a folder that is not there or cannot be written stops the start, not the first action.
+    closeSync(openSync(file, "a"));
+  } catch (e) {
+    usage(`--action-log の ${file} に書けません: ${(e as Error).message}`);
+  }
+  const out = createWriteStream(file, { flags: "a" });
+  out.on("error", (e) => console.error(`${new Date().toISOString()} --action-log の ${file} に書けません: ${e.message}`));
+  actionLog = (entry) => out.write(`${JSON.stringify(entry)}\n`);
+}
+const env = loadEnv(dir);
 try {
   const running = await serve({
     dir,
@@ -84,7 +111,7 @@ try {
     port: number(values!.port, "port")!,
     host: values!.host!,
     ...(allowedHosts !== undefined ? { allowedHosts } : {}),
-    env: loadEnv(dir),
+    env,
     ...(maxRows !== undefined ? { maxRows } : {}),
     ...(timeout !== undefined ? { timeoutMs: timeout * 1000 } : {}),
     exposeErrors: values!.debug,
@@ -94,6 +121,9 @@ try {
     ...(values!["user-lowercase"] ? { userLowercase: true } : {}),
     ...(userCache !== undefined ? { userCacheMs: userCache * 1000 } : {}),
     ...(values!["require-user"] ? { requireUser: true } : {}),
+    ...(values!["no-actions"] ? { actions: false } : {}),
+    ...(actionLog ? { actionLog } : {}),
+    ...(allowedOrigins ? { allowedOrigins } : {}),
     log: (line) => console.log(`${new Date().toISOString()} ${line}`),
   });
   console.log(`DevBI: ${running.url} で開いています（止めるときは Ctrl+C）`);
@@ -102,6 +132,17 @@ try {
     console.log(`ログインした人: ${from} からのリクエストの ${userHeader}${proxySecret !== undefined ? "（合言葉つき）" : ""}${values!["user-lowercase"] ? "、小文字にそろえる" : ""}。行レベルのモードです`);
   } else if (values!["require-user"]) {
     console.log("行レベルのモードです（--require-user）。--user-header がないので、どのリクエストもログインしていない人です");
+  }
+  const actions = values!["no-actions"] ? [] : await listActions(dir);
+  if (actions.length) {
+    const { readFile } = await import("node:fs/promises");
+    const variables = new Set<string>();
+    for (const name of actions) variables.add(writeVariable(connectionOf(await readFile(path.join(dir, "actions", `${name}.sql`), "utf8").catch(() => ""))));
+    const missing = [...variables].filter((v) => !env[v]?.trim());
+    console.log(
+      `書き戻し: actions/ の ${actions.length} 個の操作（書き込み用の接続先 ${[...variables].join("・")}${missing.length ? `。${missing.join("・")} がないので、その接続先の操作は使えません` : ""}）。記録は${values!["action-log"] !== undefined ? ` ${path.resolve(values!["action-log"])}` : "このログ"}`,
+    );
+    if (!userHeader) console.log("書き戻しには、ログインした人が要ります（--user-header）。今はだれも書き込めません（401）");
   }
   const stop = () => {
     void running.close().then(() => process.exit(0));

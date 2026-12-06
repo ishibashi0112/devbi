@@ -351,7 +351,11 @@ export interface Token {
 
 /** The statement's pieces in order, with the dialect's quoting rules (comments and spaces left out). */
 export function tokens(sql: string, dialect?: string): Token[] {
-  const syntax = syntaxes(dialect)[0]!;
+  return tokensWith(sql, syntaxes(dialect)[0]!, dialect === "mysql");
+}
+
+/** `tokens` with one way of reading quotes and comments. `mysql`: `"x"` is a string, not a name. */
+function tokensWith(sql: string, syntax: Syntax, mysql: boolean): Token[] {
   const out: Token[] = [];
   let depth = 0;
   let i = 0;
@@ -375,7 +379,7 @@ export function tokens(sql: string, dialect?: string): Token[] {
     const close = quoteEnd(sql, prefixed ? i + 1 : i, syntax);
     if (close > (prefixed ? i + 1 : i)) {
       const q = sql[prefixed ? i + 1 : i]!;
-      const name = q === "`" || q === "[" || (q === '"' && dialect !== "mysql");
+      const name = q === "`" || q === "[" || (q === '"' && !mysql);
       push(name ? "name" : "string", i, close);
       i = close;
       continue;
@@ -415,4 +419,108 @@ export function tokens(sql: string, dialect?: string): Token[] {
     i++;
   }
   return out;
+}
+
+/** The statements an `actions/*.sql` file may hold (docs/design/write-back.md 5.2), by their first word. */
+export type WriteKind = "insert" | "update" | "delete" | "merge" | "call" | "exec";
+
+/**
+ * Why a statement may not be an action. `code`: `not-write` (its first word is not one of those that write),
+ * `dialect` (the database has no such statement), `several` (a `;` is left: maybe two statements), `refused` (a word
+ * that changes tables or rights, runs its own transaction, builds SQL from text or reaches outside the database),
+ * `late` (a word that starts a statement, past the first: maybe two statements), `into` (`SELECT … INTO`,
+ * `RETURNING … INTO`), `no-where` (UPDATE or DELETE without WHERE), `dynamic` (`EXEC ('…')`: SQL from text).
+ */
+export interface WriteProblem {
+  code: "not-write" | "dialect" | "several" | "refused" | "late" | "into" | "no-where" | "dynamic";
+  /** The word that was found. */
+  word?: string;
+}
+
+const WRITE_FIRST: Record<string, WriteKind> = { INSERT: "insert", UPDATE: "update", DELETE: "delete", MERGE: "merge", CALL: "call", EXEC: "exec", EXECUTE: "exec" };
+/** The databases that have each kind (the others have every database). */
+const WRITE_DIALECTS: Partial<Record<WriteKind, string[]>> = { merge: ["mssql", "oracle", "postgres"], call: ["postgres", "oracle", "mysql"], exec: ["mssql"] };
+/** Words an action may not hold (outside quotes and comments; a name after a dot, `o.backup`, is a column). */
+const WRITE_REFUSED = new Set([
+  "CREATE", "ALTER", "DROP", "TRUNCATE", "RENAME", "GRANT", "REVOKE", "DENY", "BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT",
+  "PREPARE", "DECLARE", "USE", "SHUTDOWN", "KILL", "BACKUP", "RESTORE", "DBCC", "ATTACH", "DETACH", "PRAGMA", "LOCK",
+  "UNLOCK", "VACUUM", "RECONFIGURE", "SETUSER",
+]);
+/** Names refused after a dot too (`master.dbo.xp_cmdshell`): they run SQL from text or reach outside the database. */
+const WRITE_REFUSED_NAMES = new Set(["SP_EXECUTESQL", "OPENROWSET", "OPENDATASOURCE", "OPENQUERY"]);
+/** Words that start a statement: past the first word, only where the first one's own syntax has them. */
+const STATEMENT_WORDS = new Set(["INSERT", "UPDATE", "DELETE", "MERGE", "CALL", "EXEC", "EXECUTE"]);
+/** Words after which an INSERT's or MERGE's INTO is not the table it writes (`INSERT … SELECT … INTO`). */
+const PAST_TARGET = new Set(["SELECT", "FROM", "VALUES", "SET", "WHERE", "RETURNING", "OUTPUT", "USING", "ON", "DEFAULT"]);
+
+/**
+ * Whether a statement may be an action, and its kind: one INSERT, UPDATE (with WHERE), DELETE (with WHERE), MERGE,
+ * CALL or EXEC, without the words `WRITE_REFUSED` lists. A check against mistakes: the write user's rights in the
+ * database are the guard (docs/design/write-back.md 6.1). Read with every way of quoting the dialect has (all of
+ * them when it is unknown).
+ */
+export function writeStatement(sql: string, dialect?: string): { kind?: WriteKind; problem?: WriteProblem } {
+  let kind: WriteKind | undefined;
+  for (const syntax of syntaxes(dialect)) {
+    const toks = tokensWith(sql, syntax, dialect === "mysql");
+    const first = toks[0];
+    const k = first?.kind === "word" ? WRITE_FIRST[first.upper] : undefined;
+    if (!k) return { problem: { code: "not-write", ...(first ? { word: first.kind === "word" ? first.upper : first.text } : {}) } };
+    kind = k;
+    if (dialect && WRITE_DIALECTS[k] && !WRITE_DIALECTS[k].includes(dialect)) return { kind, problem: { code: "dialect", word: first!.upper } };
+    if (toks.some((t) => t.kind === "char" && t.text === ";")) return { kind, problem: { code: "several" } };
+    if (k === "call" || k === "exec") {
+      const next = toks[1];
+      if (!next || (next.kind !== "word" && next.kind !== "name")) return { kind, problem: { code: "dynamic", word: first!.upper } };
+    }
+    let intoSeen = false;
+    let pastTarget = false;
+    let where = false;
+    for (let i = 1; i < toks.length; i++) {
+      const t = toks[i]!;
+      if (t.kind !== "word") continue;
+      const w = t.upper;
+      if (WRITE_REFUSED_NAMES.has(w) || w.startsWith("XP_")) return { kind, problem: { code: "refused", word: t.text } };
+      const prev = toks[i - 1]!;
+      if (prev.kind === "char" && prev.text === ".") continue;
+      if (WRITE_REFUSED.has(w)) return { kind, problem: { code: "refused", word: w } };
+      if (STATEMENT_WORDS.has(w)) {
+        const before = prev.kind === "word" ? prev.upper : "";
+        const ok =
+          (k === "merge" && (before === "THEN" || (w === "DELETE" && toks[i + 1]?.upper === "WHERE"))) ||
+          (k === "insert" && w === "UPDATE" && (before === "DO" || before === "KEY"));
+        if (!ok) return { kind, problem: { code: "late", word: w } };
+      }
+      if (w === "INTO") {
+        if ((k !== "insert" && k !== "merge") || intoSeen || pastTarget) return { kind, problem: { code: "into", word: w } };
+        intoSeen = true;
+      }
+      if (PAST_TARGET.has(w)) pastTarget = true;
+      if (w === "WHERE" && t.depth === 0) where = true;
+    }
+    if ((k === "update" || k === "delete") && !where) return { kind, problem: { code: "no-where", word: first!.upper } };
+  }
+  return { kind };
+}
+
+/**
+ * Whether an INSERT writes exactly one row whatever the data: `INSERT … VALUES (…)` with one row (or `DEFAULT VALUES`,
+ * MySQL's `INSERT … SET`), without `ON CONFLICT` / `ON DUPLICATE KEY` (they may change a row instead), `OR …` / `IGNORE`
+ * (it may write none) or a SELECT. Its `-- expect:` is then 1 when the file does not say.
+ */
+export function insertsOneRow(sql: string, dialect?: string): boolean {
+  const toks = tokens(sql, dialect).filter((t) => t.depth === 0);
+  let values = -1;
+  let set = false;
+  for (let i = 1; i < toks.length; i++) {
+    const t = toks[i]!;
+    if (t.kind !== "word") continue;
+    if (["SELECT", "WITH", "ON", "OR", "IGNORE", "EXEC", "EXECUTE"].includes(t.upper)) return false;
+    if (t.upper === "VALUES" && values < 0) values = i;
+    if (t.upper === "SET" && values < 0) set = true;
+  }
+  if (values < 0) return set;
+  // after VALUES: one (…) and no comma between rows (`DEFAULT VALUES`: none)
+  const rest = toks.slice(values + 1);
+  return rest.filter((t) => t.kind === "char" && t.text === "(").length <= 1 && !rest.some((t) => t.kind === "char" && t.text === ",");
 }
