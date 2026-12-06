@@ -9,6 +9,7 @@ import { bindMssql, mssqlConfig } from "./mssql.js";
 import { openMysqlPool, threadIdOf } from "./mysql.js";
 import { openOraclePool } from "./oracle.js";
 import { loadDriver, timeoutMessage, type Dialect } from "./result.js";
+import { tokens } from "./sqltext.js";
 
 export interface WriteOptions {
   /** Give up after this long (the database stops the statement where it can). */
@@ -267,10 +268,21 @@ function mssqlRefusal(e: unknown): unknown {
     if (typeof n !== "number") continue;
     if (n >= 50000) return new ActionRefused(message, message);
     if (n === 2627 || n === 2601) return new ActionRefused(SAME_KEY, message);
-    // the same number for a foreign key and a CHECK; the word stays in English in every language
-    if (n === 547) return new ActionRefused(/\bCHECK\b/.test(message) ? CHECK : NO_RELATED, message);
+    // the same number for a foreign key and a CHECK; the words stay in English in every language (a constraint's name
+    // may hold one of them too, so the foreign key's are looked for first)
+    if (n === 547) return new ActionRefused(/\b(FOREIGN KEY|REFERENCE)\b/.test(message) ? NO_RELATED : /\bCHECK\b/.test(message) ? CHECK : NO_RELATED, message);
   }
   return e;
+}
+
+/**
+ * How many result sets a SQL Server action may give: one for an OUTPUT clause (outside parentheses), none otherwise, any
+ * for EXEC (a procedure's own). More means a second statement ran (`… WHERE id = 1 (SELECT …)`): nothing is committed.
+ */
+function mssqlResultSets(sql: string): number {
+  const top = tokens(sql, "mssql").filter((t) => t.depth === 0);
+  if (top[0]?.kind === "word" && (top[0].upper === "EXEC" || top[0].upper === "EXECUTE")) return Infinity;
+  return top.some((t, i) => t.kind === "word" && t.upper === "OUTPUT" && top[i - 1]?.text !== ".") ? 1 : 0;
 }
 
 async function connectMssqlWrite(url: URL): Promise<WriteConnection> {
@@ -297,10 +309,17 @@ async function connectMssqlWrite(url: URL): Promise<WriteConnection> {
       try {
         // Any error ends the whole transaction (also inside a procedure, and on a time-out); the counts come back.
         await new mssql.Request(tx).batch("SET XACT_ABORT ON; SET NOCOUNT OFF");
+        if (timedOut) throw new Error("timed out");
         req = new mssql.Request(tx);
         bindMssql(mssql, req, params);
         // MERGE must end with a ; (on a line of its own: the statement may end in a -- comment)
         const res = await req.query(`${sql}\n;`);
+        if (timer) clearTimeout(timer);
+        // told to stop: never committed, even when the statement ended first
+        if (timedOut) throw new Error("timed out");
+        if ((res.recordsets as unknown[]).length > mssqlResultSets(sql)) {
+          throw new Error("SQL が、書き込みのほかに結果の行を返しました（; のない 2 つ目の文か、行を返すトリガーがあるかもしれません）。何も書いていません");
+        }
         // A trigger's own counts come first: the statement's is the last.
         const rows = res.rowsAffected.length ? res.rowsAffected[res.rowsAffected.length - 1] : undefined;
         if (options?.accept && !options.accept(rows)) {
@@ -342,37 +361,82 @@ function oracleRefusal(e: unknown): unknown {
 /** How long an Oracle statement told to stop (break) may take to stop before it is left to finish on its own. */
 const ORACLE_BREAK_WAIT_MS = 2000;
 
+/** node-oracledb's errors for a pool that gave no connection in time: all of its connections are in use. */
+const ORACLE_POOL_BUSY = /^NJS-0(40|76)\b/;
+
 async function connectOracleWrite(url: URL): Promise<WriteConnection> {
   const { pool } = await openOraclePool(url);
+  /** A connection from the pool, waiting at most `waitMs` (the action's time limit): 503 when none is free by then. */
+  const take = async (waitMs: number | undefined): Promise<import("oracledb").Connection> => {
+    const getting = pool.getConnection();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<"late">((resolve) => {
+      if (waitMs) timer = setTimeout(() => resolve("late"), waitMs);
+    });
+    try {
+      const got = await Promise.race([getting, late]);
+      if (got === "late") {
+        // it goes back to the pool when it comes
+        void getting.then((c) => c.close()).catch(() => undefined);
+        throw new WriteBusy();
+      }
+      return got;
+    } catch (e) {
+      if (ORACLE_POOL_BUSY.test((e as Error).message ?? "")) throw new WriteBusy();
+      throw e;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
   return {
     dialect: "oracle",
     async write(sql, params, options) {
-      const conn = await pool.getConnection();
+      const startedAt = Date.now();
+      const conn = await take(options?.timeoutMs);
       // Oracle's SQL has no booleans before 23ai: 1 and 0
       const binds = Object.fromEntries(params.map((v, i) => [`p${i + 1}`, typeof v === "boolean" ? (v ? 1 : 0) : v])) as import("oracledb").BindParameters;
       // A transaction starts with the statement and lasts until commit or rollback (autoCommit is off).
       const running = conn.execute(sql, binds, { autoCommit: false });
-      // The time limit: break() tells the database to stop (ORA-01013). A statement waiting for another's lock may not
-      // hear it (where the break can't go out of band): then it is left to finish, rolled back, and its connection dropped.
+      // The time limit (what is left of it after the wait for a connection): break() tells the database to stop
+      // (ORA-01013). A statement waiting for another's lock may not hear it (where the break can't go out of band): then
+      // it is left to finish, rolled back, and its connection dropped. Once the statement has ended, neither timer acts.
+      let settled = false;
       let timedOut = false;
       let left = false;
       let breakTimer: ReturnType<typeof setTimeout> | undefined;
       let leaveTimer: ReturnType<typeof setTimeout> | undefined;
       const leave = new Promise<never>((_, reject) => {
         if (!options?.timeoutMs) return;
-        breakTimer = setTimeout(() => {
-          timedOut = true;
-          conn.break().catch(() => undefined);
-          leaveTimer = setTimeout(() => {
-            left = true;
-            reject(new Error(timeoutMessage(options.timeoutMs!)));
-          }, ORACLE_BREAK_WAIT_MS);
-        }, options.timeoutMs);
+        breakTimer = setTimeout(
+          () => {
+            if (settled) return;
+            timedOut = true;
+            conn.break().catch(() => undefined);
+            leaveTimer = setTimeout(() => {
+              if (settled) return;
+              left = true;
+              reject(new Error(timeoutMessage(options.timeoutMs!)));
+            }, ORACLE_BREAK_WAIT_MS);
+          },
+          Math.max(0, options.timeoutMs - (Date.now() - startedAt)),
+        );
       });
       leave.catch(() => undefined);
+      const stopTimers = () => {
+        settled = true;
+        if (breakTimer) clearTimeout(breakTimer);
+        if (leaveTimer) clearTimeout(leaveTimer);
+      };
       let drop = false;
       try {
-        const res = await Promise.race([running, leave]);
+        let res: import("oracledb").Result<unknown>;
+        try {
+          res = await Promise.race([running, leave]);
+        } finally {
+          stopTimers();
+        }
+        // told to stop: never committed, even when the statement ended first (the break may still come)
+        if (timedOut) throw new Error("timed out");
         const rows = res.rowsAffected;
         if (options?.accept && !options.accept(rows)) {
           await conn.rollback();
@@ -399,8 +463,7 @@ async function connectOracleWrite(url: URL): Promise<WriteConnection> {
         }
         throw oracleRefusal(e);
       } finally {
-        if (breakTimer) clearTimeout(breakTimer);
-        if (leaveTimer) clearTimeout(leaveTimer);
+        stopTimers();
         if (!left) await conn.close({ drop: drop || !conn.isHealthy() }).catch(() => undefined);
       }
     },
@@ -411,13 +474,15 @@ async function connectOracleWrite(url: URL): Promise<WriteConnection> {
 }
 
 /**
- * MySQL's and MariaDB's error numbers: SIGNAL (1644), and the rules of a table (MySQL's CHECK is 3819, MariaDB's 4025).
+ * MySQL's and MariaDB's error numbers: SIGNAL (1644, or SQLSTATE 45000 with its own number), and the rules of a table
+ * (MySQL's CHECK is 3819, MariaDB's 4025).
  */
 function mysqlRefusal(e: unknown): unknown {
   const n = (e as { errno?: unknown }).errno;
   const message = (e as { sqlMessage?: string }).sqlMessage ?? (e as Error).message;
   if (typeof n !== "number") return e;
-  if (n === 1644) return new ActionRefused(message, message);
+  // SIGNAL SQLSTATE '45000' (1644, or the MYSQL_ERRNO it sets)
+  if (n === 1644 || (e as { sqlState?: unknown }).sqlState === "45000") return new ActionRefused(message, message);
   if (n === 1062) return new ActionRefused(SAME_KEY, message);
   if (n === 1451 || n === 1452) return new ActionRefused(NO_RELATED, message);
   if (n === 3819 || n === 4025) return new ActionRefused(CHECK, message);
@@ -446,6 +511,9 @@ async function connectMysqlWrite(url: URL): Promise<WriteConnection> {
         // never does. The affected rows count the rows found (FOUND_ROWS), as other databases do: an UPDATE that sets
         // the values a row already has still counts it.
         const [res] = await conn.execute(sql, params as never[]);
+        if (timer) clearTimeout(timer);
+        // told to stop: never committed, even when the statement ended first (the KILL may still come)
+        if (timedOut) throw new Error("timed out");
         const rows = Array.isArray(res) ? undefined : (res as { affectedRows?: number }).affectedRows;
         if (options?.accept && !options.accept(rows)) {
           await conn.query("ROLLBACK");

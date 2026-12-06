@@ -641,6 +641,7 @@ cd -
 | 319 | `-d '{"name":"result_add","params":{"code":"成約"}}'` を 2 回。次に 317 を `"version":1,"result":"成約"` で送る | `{"rows":1}`、`{"rows":0}`（MERGE。終わりの `;` は DevBI が足す）。そのあと `{"rows":1}`（足した候補が使える） |
 | 320 | `/tmp/devbi-wb-ms/actions/visit_result.sql` の最後の行の終わりに ` SET XACT_ABORT OFF` を足して、317 を `"version":2,"result":"不在"` で送る。足したものを消す | `{"error":"actions/visit_result.sql: SET は文の最初にだけ書けます（…）"}`（SQL Server は `;` なしで続けた 2 つ目の文も実行するので断る） |
 | 321 | 別のターミナルで、10 秒のあいだ行をつかむ: `examples/sales` で `node --input-type=module -e 'import mssql from "mssql"; const p = await new mssql.ConnectionPool({ server: "127.0.0.1", user: "sa", password: "DevBI_test1", database: "devbi_wb", options: { encrypt: false, trustServerCertificate: true } }).connect(); await p.request().batch("BEGIN TRAN; UPDATE visits SET note = note WHERE id = 1; WAITFOR DELAY \x2700:00:10\x27; ROLLBACK"); await p.close();'`。すぐに 320 の最後の curl を送る。10 秒たったら、もう一度 | 3 秒ほどで `{"error":"actions/visit_result.sql を実行できませんでした（くわしくはサーバーのログにあります）"}`（`500`）。サーバーのログに「3 秒を過ぎたので止めました」。10 秒のあとは `{"rows":1}`（止めた書き込みは何も残っていない） |
+| 322 | 320 と同じように、最後の行の終わりに ` (SELECT 1)` を足して送る。次に、` (SELECT 1)` のかわりに、`:user.id` のすぐあとに続けて `1DELETE FROM visits WHERE 1 = 1` を足して（`:user.id1DELETE` ではなく ` AND 1 = 1DELETE FROM visits WHERE 1 = 1`）送る。足したものを消す | 1 つ目は `{"error":"actions/visit_result.sql: この (SELECT …) は 2 つ目の文になります（…）"}`、2 つ目は `DELETE は文の最初にだけ書けます（…）`（SQL Server は、文が終わったあとの `(SELECT …)` と、数にくっつけた `1DELETE` の DELETE を、別の文として実行するので断る） |
 
 ### ファイル出力の CSV
 

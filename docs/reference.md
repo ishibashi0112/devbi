@@ -1412,10 +1412,12 @@ POST …/api/action
 
 - 表の形と権限を変える言葉: `CREATE`、`ALTER`、`DROP`、`TRUNCATE`、`RENAME`、`GRANT`、`REVOKE`、`DENY`
 - トランザクションを自分で動かす言葉: `BEGIN`、`COMMIT`、`ROLLBACK`、`SAVEPOINT`（DevBI が始めて、確定します）
-- 文字から SQL を作って実行するもの: `EXEC (…)`・`EXEC '…'`、`sp_executesql`、`EXECUTE IMMEDIATE`、`PREPARE`
-- 外に出るもの、サーバーを動かすもの: `OPENROWSET`、`OPENDATASOURCE`、`OPENQUERY`、`xp_` で始まる名前、`USE`、`SHUTDOWN`、`KILL`、`BACKUP`、`RESTORE`、`DBCC`、`ATTACH`、`PRAGMA`、`LOCK`、`DECLARE` など
-- `SELECT … INTO`、`RETURNING … INTO`、2 つ目の文（`;` のあとの文や、SQL Server の `;` なしで続けた `UPDATE … DELETE …`。`INSERT`・`UPDATE`・`DELETE`・`MERGE`・`CALL`・`EXEC` は文の最初にだけ書けます。MERGE の `THEN UPDATE` や `ON CONFLICT DO UPDATE` は別です）
-- SQL Server では、括弧の外の `SET`（UPDATE の最初の `SET` と、MERGE の `UPDATE SET` は別）、`SELECT`（`INSERT … SELECT` の最初と、`UNION` などのあとは別）、`IF`・`WHILE`・`WAITFOR`・`PRINT`・`RAISERROR`・`RETURN`・`TRIGGER` などの文を始める言葉も断ります。SQL Server は `;` がなくても、続けて書いた文をすべて実行するためです
+- 文字から SQL を作って実行するもの: `EXEC (…)`・`EXEC '…'`、`sp_executesql`・`sp_execute`・`sp_prepexec` などと `sp_cursor`・`sp_MSforeach` で始まる名前、`EXECUTE IMMEDIATE`、`PREPARE`
+- 外に出るもの、サーバーを動かすもの: `OPENROWSET`、`OPENDATASOURCE`、`OPENQUERY`、`xp_`・`sp_OA` で始まる名前、`sp_configure`、`sp_start_job`、`sp_addlinkedserver` など、`USE`、`SHUTDOWN`、`KILL`、`BACKUP`、`RESTORE`、`DBCC`、`ATTACH`、`PRAGMA`、`LOCK`、`DECLARE` など。名前は、`master.dbo.xp_cmdshell` のように点のあとでも、`[sp_executesql]` のように引用符で囲んでも断ります
+- `SELECT … INTO`、`RETURNING … INTO`、2 つ目の文（`;` のあとの文や、SQL Server の `;` なしで続けた `UPDATE … DELETE …`。`INSERT`・`UPDATE`・`DELETE`・`MERGE`・`CALL`・`EXEC` は文の最初にだけ書けます。MERGE の `THEN UPDATE` や `ON CONFLICT DO UPDATE` は別です。`INSERT … EXEC` も断ります）
+- SQL Server では、括弧の外の `SET`（UPDATE の最初の `SET` と、MERGE の `UPDATE SET` は別）、`SELECT`（`INSERT … SELECT` の最初と、`UNION` などのあとは別。`INSERT … VALUES (…)` のあとは別の文です）、`IF`・`WHILE`・`WAITFOR`・`PRINT`・`RAISERROR`・`RETURN`・`TRIGGER`・`ADD`・`END CONVERSATION` などの文を始める言葉も断ります。`SEND`・`RECEIVE` は、`SET`・`WHERE`・`,`・`=` などのあと（列の名前）でなければ断ります。SQL Server は `;` がなくても、続けて書いた文をすべて実行するためです
+- SQL Server では、文が終わりうるところのあとの `(SELECT …)` も 2 つ目の文として断ります（`… WHERE id = 1 (SELECT …)`。数、文字、パラメーター、`[名前]`、`)`、`NULL`、`END`、`DEFAULT` などのあと）。`= (SELECT …)`、`IN (SELECT …)`、`ISNULL((SELECT …), 0)` のような副問い合わせと関数の引数、`INSERT INTO t (a, b) (SELECT …)` は書けます
+- SQL Server が読むとおりに区切って確かめます: 数のすぐあとの言葉（`1DROP` は 1 と DROP、`1e1SELECT` は 1e1 と SELECT、`0xTRUNCATE` は 0x と TRUNCATE）、お金の記号のあと（`$1DELETE`、`¥DELETE`）、SQL Server が空白と読む U+0085・U+200B（見えない空白）のあとの言葉も 1 つの言葉です。読み取りの確かめ（`api/*.sql`）も同じです
 - `WHERE` のない `UPDATE`・`DELETE`（全部の行を変えたいときも `WHERE 1 = 1` とわざと書きます）
 
 込み入った処理（2 つ以上の表を順に変える、在庫を引き当てる）は、データベースの側のストアドプロシージャに書いて、`CALL` か `EXEC` で呼びます。
@@ -1460,6 +1462,9 @@ POST …/api/action
 
 表の決まりに合わないときも `422` で、決まった文にします: 同じキーの 2 つ目は「同じものがもうあります」、外部キーは「関係するデータと合いません（ないものを指しているか、ほかのデータから使われています）」、`CHECK` は「値がデータベースの決まりに合いません」（データベースの文はサーバーのログに）。SQLite の外部キーは、書き込み用の接続で確かめます。
 
+- MySQL の `SIGNAL` は、`SET MYSQL_ERRNO = 5001` のように番号を決めても、SQLSTATE が `45000` なら `422` です。
+- 番号だけで見分けるので、データベースやそのパッケージが出す、その番号の範囲のエラー（SQL Server の 50000 以上、Oracle の -20000〜-20999）も、その文のまま見せます。
+
 #### 接続先（`DEVBI_WRITE_DB`）
 
 | 接続 | 変数 | データベースのユーザーに与える権限 |
@@ -1478,11 +1483,13 @@ POST …/api/action
 | SQLite | `BEGIN IMMEDIATE`。同じサーバーの中の書き込みは 1 つずつ順に | ほかのプロセスの書き込みが終わるのを 5 秒まで待ち（そのあいだもサーバーはほかのリクエストに答えます）、終わらなければ何も書かずに `503` |
 | PostgreSQL | `BEGIN` と `SET LOCAL statement_timeout` | 読み取りと同じ（`--timeout`） |
 | SQL Server | `SET XACT_ABORT ON` で始め、どこかでエラーになれば全部を取り消す。`MERGE` の終わりの `;` は DevBI が足す | `--timeout` で止めて取り消す |
-| Oracle | 文から確定（か取り消し）まで（`autoCommit` は使わない） | `--timeout` で止めて取り消す。ほかの人のロックを待っている文が止まらないとき（ネットワークによる）は、2 秒あとに答えを返し、文が終わったときに取り消して、接続を捨てる |
+| Oracle | 文から確定（か取り消し）まで（`autoCommit` は使わない） | `--timeout` で止めて取り消す。ほかの人のロックを待っている文が止まらないとき（ネットワークによる）は、2 秒あとに答えを返し、文が終わったときに取り消して、接続を捨てる。接続が空くのを待つのも上限のうちで、空かなければ何も書かずに `503` |
 | MySQL・MariaDB | `START TRANSACTION`。表は InnoDB が要る（MyISAM は取り消せません） | `--timeout` で止めて（`KILL QUERY`）取り消す |
 
-- 文は 1 つだけ送ります。PostgreSQL には 2 つ目の文を断る形（拡張問い合わせ。`pg` は 8.12 以降が要ります）で、MySQL にはプリペアドステートメントで送ります。Oracle も 1 つの文しか実行しません。SQL Server は続けて書いた文をすべて実行するので、上の「断るもの」で止めます。
-- 変わった行の数は、条件に合った行の数です（MySQL も、同じ値に変えた行を数えます）。SQL Server では、トリガーが変えた行は数えません。
+- 止めると決めたあとは、文がちょうど終わっていても確定しません（取り消して、時間切れのエラー）。
+- 書き込みの接続は、接続先ごとに 4 本までです。同時に 5 つ目の書き込みが来ると、どれかが終わるまで待ちます。Oracle で止まらない文が 4 つ残ると、その文が終わるまで、ほかの書き込みは `503` です。
+- 文は 1 つだけ送ります。PostgreSQL には 2 つ目の文を断る形（拡張問い合わせ。`pg` は 8.12 以降が要ります）で、MySQL にはプリペアドステートメントで送ります。Oracle も 1 つの文しか実行しません。SQL Server は続けて書いた文をすべて実行するので、上の「断るもの」で止めます。そのうえで、SQL Server の文が結果の行を返したら（`OUTPUT` 句の 1 つと、`EXEC` のプロシージャの結果は別）、2 つ目の文があったとみて、取り消してエラーにします。行を返すトリガー（SQL Server では古い書き方）があっても、このエラーになります。
+- 変わった行の数は、条件に合った行の数です（MySQL も、同じ値に変えた行を数えます）。トリガーが変えた行は数えません。
 - ブラウザが途中でやめても、書き込みは最後まで行って確定（か取り消し）します。
 
 #### 利用者と役割

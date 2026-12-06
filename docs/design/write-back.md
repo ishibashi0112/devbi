@@ -424,6 +424,11 @@ await run({ id: r.id, version: r.version, result: "受注見込み" }); // → {
    - MySQL・MariaDB は `START TRANSACTION` とプリペアドステートメント（2 つ目の文は送れない）。`SIGNAL`（1644）はそのまま見せる、1062 は同じキー、1451・1452 は外部キー、3819（MySQL）・4025（MariaDB）は `CHECK`。変わった行は「合った行」の数（`FOUND_ROWS`。同じ値に変えた行も数える。ほかのデータベースと同じ）。
    - 外部キーの文は、両方の向き（ないものを指した、ほかから使われている行を消そうとした）に合う「関係するデータと合いません（ないものを指しているか、ほかのデータから使われています）」に変えた。データベースによって向きがわからないため。
    - `CALL`・`EXEC` の答えは、ドライバーが数を返しても `{}`（プロシージャの中の行の数ではないため）。
+   - 別の目のレビューのあと（2026-12-06）: SQL Server が言葉をどこで区切るかを、SQL Server 2022 で BMP の全文字について確かめ、TypeScript と C# の読み方を合わせた（読み取りの確かめも）。数のすぐあとの言葉（`1DROP`、`1e1SELECT`、`1eSET`、`0xTRUNCATE`。SQL Server は `1e` も数と読む）、お金の記号のあと（`$1`、`¥` など通貨の記号 33 字）、SQL Server が空白と読む U+0085・U+200B のあとは、別の言葉。Oracle の `1f`・`1d`（`1fFOR UPDATE`）も数と読む。名前の中に続く文字は、空白と通貨の記号のほかの非 ASCII 文字（変えていない）。
+   - SQL Server でさらに断るもの: 引用符で囲んだ名前（`[sp_executesql]`、`[master].[sys].[xp_cmdshell]`）と、`sp_execute`・`sp_prepexec`・`sp_cursor…`・`sp_MSforeach…`・`sp_OA…`・`sp_configure`・`sp_start_job` など。`INSERT … VALUES (…)` のあとの `SELECT`。文が終わりうるところ（数、文字、パラメーター、`[名前]`、`)`、`.*`、`NULL`・`END`・`DEFAULT`・`CURRENT_TIMESTAMP`・`@@…` など）のあとの `(SELECT …)`（実際に 2 つ目の文として動くことを確かめた。ふつうの言葉のあとの `(` は関数の呼び出しで、エラーになる）。`ADD`、`END CONVERSATION`。`SEND`・`RECEIVE` は予約語でないので、名前が来るところ（`SET`・`WHERE`・`,` などのあと）では断らない。
+   - そのうえで、SQL Server の文が結果の行を返したら（`OUTPUT` 句の 1 つと `EXEC` は別）取り消してエラーにする。言葉の確かめで漏れた 2 つ目の文が `-- expect:` の数をごまかすのを止めるため（行の数は最後の文のものなので）。
+   - 時間の上限で止めると決めたあとは、文がちょうど終わっていても確定しない（SQL Server の取り消し、MySQL の `KILL QUERY` が、確定の最中に届かないように）。Oracle は、文が終わった時点で 2 つのタイマーを止める（確定の最中に「2 秒あと」が来て接続が戻らない、を防ぐ）。Oracle の接続が空くのを待つのも上限のうちで、空かなければ `503`（止まらない文が 4 つ残っても、5 つ目が 60 秒待って `500` にならない）。
+   - MySQL の `SIGNAL` で `MYSQL_ERRNO` を決めたもの（SQLSTATE `45000`）も `422`。SQL Server の 547 は、外部キーの言葉（`FOREIGN KEY`・`REFERENCE`）を先に見る（制約の名前に `CHECK` が入っていても間違えない）。
 4. **画面**: 表の行のボタン、入力のタイル、実行のあとの読み直し、`useDevbiAction`、`onAction`、開発サーバー（書き込み先の表示、`devUsers`）、`examples/sales` の見本と e2e。
 5. **表の中で直す**（spreadsheet-grid の編集、行ごとの実行、貼り付け）。
 6. **C#**: `api/action`、偽造防止トークン、パリティのテスト。

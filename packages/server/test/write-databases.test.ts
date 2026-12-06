@@ -6,10 +6,19 @@
 //   DEVBI_TEST_ORACLE=oracle://<user>:<password>@127.0.0.1:1521/FREEPDB1
 import { describe, expect, it } from "vitest";
 import { connectWrite } from "../src/index.js";
+import { ActionRefused } from "../src/write.js";
 import { writeBackTests, type WriteDatabase as Shared } from "./write-cases.js";
 
-/** With `hold`: run a statement in a transaction left open (its locks held) until the function it gives is called. */
-type WriteDatabase = Shared & { hold?: (sql: string) => Promise<() => Promise<void>> };
+/**
+ * `hold`: run a statement in a transaction left open (its locks held) until the function it gives is called. `audit`: a
+ * table wb_log and a trigger that adds two rows to it for each row of wb_visits updated. `refusing`: a statement that
+ * fails with the database's own way of refusing (RAISERROR, SIGNAL with its own number) and the message 締め済みです.
+ */
+type WriteDatabase = Shared & {
+  hold?: (sql: string) => Promise<() => Promise<void>>;
+  audit: string[];
+  refusing?: { create: string[]; sql: string };
+};
 
 const TABLES = {
   visits: "wb_visits (id INTEGER PRIMARY KEY, owner VARCHAR(20) NOT NULL, result VARCHAR(40), note VARCHAR(40), status VARCHAR(20) NOT NULL, version INTEGER NOT NULL CHECK (version >= 0), updated_by VARCHAR(20), visit_on DATE)",
@@ -56,6 +65,12 @@ async function mssqlDatabase(url: string): Promise<WriteDatabase> {
       create: ["CREATE OR ALTER PROCEDURE wb_close @id int AS UPDATE wb_visits SET status = '完了' WHERE id = @id"],
       call: "EXEC wb_close @id = :id",
     },
+    audit: [
+      "DROP TABLE IF EXISTS wb_log",
+      "CREATE TABLE wb_log (n INT)",
+      "CREATE OR ALTER TRIGGER wb_audit ON wb_visits AFTER UPDATE AS INSERT INTO wb_log (n) SELECT 1 UNION ALL SELECT 2",
+    ],
+    refusing: { create: ["CREATE OR ALTER PROCEDURE wb_refuse AS RAISERROR(N'締め済みです', 16, 1)"], sql: "EXEC wb_refuse" },
     async hold(sql) {
       const tx = new mssql.Transaction(pool);
       await tx.begin();
@@ -88,6 +103,18 @@ async function mysqlDatabase(url: string): Promise<WriteDatabase> {
     procedure: {
       create: ["DROP PROCEDURE IF EXISTS wb_close", "CREATE PROCEDURE wb_close(IN p_id INT) UPDATE wb_visits SET status = '完了' WHERE id = p_id"],
       call: "CALL wb_close(:id)",
+    },
+    audit: [
+      "DROP TABLE IF EXISTS wb_log",
+      "CREATE TABLE wb_log (n INT) ENGINE = InnoDB",
+      "CREATE TRIGGER wb_audit AFTER UPDATE ON wb_visits FOR EACH ROW INSERT INTO wb_log (n) VALUES (1), (2)",
+    ],
+    refusing: {
+      create: [
+        "DROP PROCEDURE IF EXISTS wb_refuse",
+        "CREATE PROCEDURE wb_refuse() SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = '締め済みです', MYSQL_ERRNO = 5001",
+      ],
+      sql: "CALL wb_refuse()",
     },
     async hold(sql) {
       const other = await mysql.createConnection({ uri: u.href, charset: "utf8mb4" });
@@ -135,6 +162,11 @@ async function oracleDatabase(url: string): Promise<WriteDatabase> {
       create: ["CREATE OR REPLACE PROCEDURE wb_close(p_id NUMBER) AS BEGIN UPDATE wb_visits SET status = '完了' WHERE id = p_id; END;"],
       call: "CALL wb_close(:id)",
     },
+    audit: [
+      "BEGIN EXECUTE IMMEDIATE 'DROP TABLE wb_log'; EXCEPTION WHEN OTHERS THEN NULL; END;",
+      "CREATE TABLE wb_log (n NUMBER(10))",
+      "CREATE OR REPLACE TRIGGER wb_audit AFTER UPDATE ON wb_visits FOR EACH ROW BEGIN INSERT INTO wb_log (n) VALUES (1); INSERT INTO wb_log (n) VALUES (2); END;",
+    ],
     async hold(sql) {
       const other = await oracledb.getConnection({
         user: decodeURIComponent(u.username),
@@ -180,5 +212,63 @@ for (const c of CASES) {
         await db.close();
       }
     }, 30_000);
+
+    it("more writes stopped by the time limit than the pool has connections: each ends in time, and it writes again", async () => {
+      const db = await c.open(c.url!);
+      const conn = await connectWrite(db.write);
+      try {
+        await db.exec("INSERT INTO wb_visits (id, owner, status, version) VALUES (1, 'sato', '未入力', 0)");
+        const release = await db.hold!("UPDATE wb_visits SET version = 5 WHERE id = 1");
+        const started = Date.now();
+        // (four connections each)
+        const writes = await Promise.allSettled(Array.from({ length: 6 }, () => conn.write("UPDATE wb_visits SET status = 'x' WHERE id = 1", [], { timeoutMs: 1000 })));
+        for (const w of writes) {
+          expect(w.status).toBe("rejected");
+          expect(String((w as PromiseRejectedResult).reason?.message)).toMatch(/1 秒を過ぎたので止めました|ほかの書き込みが終わらない/);
+        }
+        expect(Date.now() - started).toBeLessThan(10_000);
+        await release();
+        expect(await conn.write("UPDATE wb_visits SET status = 'y' WHERE id = 1", [], { timeoutMs: 10_000 })).toEqual({ rows: 1, committed: true });
+        expect(await db.rows("SELECT status, version FROM wb_visits")).toEqual([["y", 0]]);
+      } finally {
+        await conn.close();
+        await db.close();
+      }
+    }, 40_000);
+
+    it("a trigger's own changes are not counted; the database's own refusals are 422", async () => {
+      const db = await c.open(c.url!);
+      const conn = await connectWrite(db.write);
+      try {
+        for (const sql of db.audit) await db.exec(sql);
+        await db.exec("INSERT INTO wb_visits (id, owner, status, version) VALUES (1, 'sato', '未入力', 0)");
+        expect(await conn.write("UPDATE wb_visits SET status = 'x' WHERE id = 1", [], { accept: (rows) => rows === 1 })).toEqual({ rows: 1, committed: true });
+        expect(await db.rows("SELECT COUNT(*) FROM wb_log")).toEqual([[2]]);
+        if (db.refusing) {
+          for (const sql of db.refusing.create) await db.exec(sql);
+          const refused = await conn.write(db.refusing.sql, []).catch((e: unknown) => e);
+          expect(refused).toBeInstanceOf(ActionRefused);
+          expect((refused as Error).message).toBe("締め済みです");
+        }
+      } finally {
+        await conn.close();
+        await db.close();
+      }
+    });
+
+    it.skipIf(c.name !== "SQL Server")("SQL Server: a second statement that gives rows is rolled back", async () => {
+      const db = await c.open(c.url!);
+      const conn = await connectWrite(db.write);
+      try {
+        await db.exec("INSERT INTO wb_visits (id, owner, status, version) VALUES (1, 'sato', '未入力', 0)");
+        await expect(conn.write("UPDATE wb_visits SET status = 'x' WHERE id = 1 (SELECT 1 AS n)", [])).rejects.toThrow(/結果の行を返しました/);
+        expect(await db.rows("SELECT status FROM wb_visits")).toEqual([["未入力"]]);
+        // an OUTPUT clause's rows are its own
+        expect(await conn.write("UPDATE wb_visits SET status = 'y' OUTPUT inserted.id WHERE id = 1", [])).toEqual({ rows: 1, committed: true });
+      } finally {
+        await conn.close();
+        await db.close();
+      }
+    });
   });
 }

@@ -163,6 +163,7 @@ function writeProblemText(problem: WriteProblem): string {
     case "refused":
       return `${word} は書き戻しの SQL では使えません（表の形や権限を変える言葉、トランザクションを動かす言葉、文字から SQL を作るもの、データベースの外に出るものは書けません。列名なら引用符で囲みます）`;
     case "late":
+      if (word === "(SELECT") return "この (SELECT …) は 2 つ目の文になります（SQL Server は、文が終わりうるところのあとの (SELECT …) を別の文として実行します。副問い合わせは = や IN のあとに書きます）";
       return `${word} は文の最初にだけ書けます（1 つのファイルに書ける文は 1 つだけです。込み入った処理はストアドプロシージャに書きます）`;
     case "into":
       return "SELECT … INTO と RETURNING … INTO は使えません（書き戻しは、変わった行の数だけを返します）";

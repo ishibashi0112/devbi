@@ -83,6 +83,27 @@ const sqls = [
   "SELECT :ｕｓｅｒ.x, :uſer.x, :user.ſ, :user, :user.region::text, ::user.x FROM t -- :user.c",
   `SELECT :user.${"a".repeat(130)}, :${"u".repeat(125)}ser.x FROM t`,
   "SELECT :user.update, :user.into, :user.delete FROM t",
+  // SQL Server reads a word glued to a number, to money or after U+200B / U+0085 as its own word (a second statement)
+  "SELECT 1DROP TABLE t",
+  "SELECT 1e1SELECT 2",
+  "SELECT 1eSET NOCOUNT ON",
+  "SELECT 1e+DELETE FROM t",
+  "SELECT 0xTRUNCATE TABLE t",
+  "SELECT 0xDEDROP FROM t",
+  "SELECT 0xADD FROM t",
+  "SELECT $1DROP TABLE t",
+  "SELECT 1-¥DELETE FROM t",
+  "SELECT 1.DROP TABLE t",
+  "SELECT 1. DROP TABLE t",
+  "SELECT .5DROP TABLE t",
+  "SELECT 1\u200bDROP TABLE t",
+  "SELECT 1\u0085DROP TABLE t",
+  "SELECT 1\u200b:a, x\u200b:b FROM t",
+  "SELECT 受注DROP, 受注\u200bDROP FROM t",
+  "SELECT a1DROP, _1DROP, @x#DROP, #t1DROP, $IDENTITY FROM t",
+  "SELECT t.1DROP FROM t",
+  "SELECT ¥:a, 1:b, $:c FROM t",
+  `SELECT ${"a".repeat(300)}DROP FROM t`,
 ];
 
 const datasets: { name: string; text: string }[] = [
@@ -417,6 +438,11 @@ const wraps = [
   "SELECT a FROM t ORDER BY a,",
   "SELECT a FROM t ORDER BY NULL",
   "SELECT a FROM (SELECT TOP 3 a FROM t ORDER BY a) x ORDER BY a",
+  "SELECT a FROM t ORDER BY 1DESC, 2ASC",
+  "SELECT a FROM t ORDER BY a\u200bDESC\u0085OFFSET 1 ROWS",
+  "SELECT 0x1F AS b, 1e AS f, $1 AS m, ¥2 AS y FROM t ORDER BY 1e1",
+  "SELECT @@ROWCOUNT AS n, #t.a FROM #t ORDER BY #t.a",
+  `SELECT ${"a".repeat(300)} FROM t ORDER BY ${"a".repeat(300)}`,
 ];
 
 const SS_COLUMNS: ColumnInfo[] = [
