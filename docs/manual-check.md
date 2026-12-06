@@ -410,6 +410,26 @@ ASP.NET（C#）の見本（55）でも、アドレスを `http://127.0.0.1:4179/
 | 241 | 「表示」を押す | `order_lines` を 1 回読み、2024/4/1 からの関東の明細が出る。「表示」は押せなくなり、「更新」が押せる |
 | 242 | 「受注日（まで）」を 2024/04/30 にし、「表示」を押す。そのあとページを読み込み直す | 「表示」を押したときだけ読み直す。読み込み直すと、欄はアドレスの値（から 2024/04/01、まで 2024/04/30、関東）のまま、表はまた「条件を入れて「表示」を押してください」で、押すと読む |
 
+#### サーバーで絞る表の口（api/rows・api/values・api/aggregate）
+
+大きな結果を、データベースで絞り込み・並べ替えて、見えている範囲だけ読む口です（[リファレンス](reference.md#api-の形)）。`pnpm example:serve` を動かしたまま、別のターミナルで試します。先に、送るパラメーターを変数に入れておきます。
+
+```sh
+P='"name":"order_lines","params":{"from":"2024-04-01","to":null,"regions":["関東","近畿","中部","九州・沖縄","中国・四国","北海道・東北"],"customer":null}'
+post() { local what=$1 body=$2; shift 2; curl -s -D - -X POST -H "Content-Type: application/json" -d "{$P,$body}" "$@" "http://localhost:8080/api/$what"; echo; }
+```
+
+| # | すること | 期待する結果 |
+| --- | --- | --- |
+| 243 | `post rows '"start":0,"end":100,"count":true' \| grep -i x-devbi` | `X-DevBI-Rows: 100` と `X-DevBI-Total-Rows: 6044`。`pnpm example:serve` のターミナルに `api/order_lines.sql 0–100: 100 行（全部で 6,044 行）、… ms` |
+| 244 | `post rows '"start":0,"end":3,"count":true,"columnFilters":{"地域":{"kind":"textSet","set":{"mode":"include","values":["関東"]}},"商品":{"kind":"textSet","condition":{"mode":"contains","value":"グリス"}}}' \| grep -i x-devbi` | `X-DevBI-Rows: 3` と `X-DevBI-Total-Rows: 237`（関東のグリスの明細） |
+| 245 | `post values '"column":"地域"'`、続けて `post values '"column":"商品","search":"ベア"'` | 最後の行が `{"values":["中国・四国","中部","九州・沖縄","北海道・東北","近畿","関東"],"truncated":false}`（並びは DB の照合順序）と `{"values":["ベアリング A","ベアリング B"],"truncated":false}` |
+| 246 | `post aggregate '"columnFilters":{"地域":{"kind":"textSet","set":{"values":["関東"]}}},"aggs":{"金額":["sum","max"],"数量":["sum"]}'` | 最後の行が `{"金額":{"sum":72393280,"max":118260},"数量":{"sum":22946}}` |
+| 247 | `post query '"columnFilters":{"地域":{"kind":"textSet","set":{"values":["関東"]}}},"sort":[{"columnKey":"金額","direction":"desc"}]' -o /dev/null \| grep -i x-devbi-rows` | `X-DevBI-Rows: 2322`（関東の明細を全部。Excel への書き出しに使う形）。ターミナルに `api/order_lines.sql query: 2,322 行（表の絞り込み付き）、… ms` |
+| 248 | `post rows '"start":0,"end":10,"columnFilters":{"金額":{"kind":"numberSet","condition":{"mode":"comparison","operator":">","value":"1; DROP TABLE orders"}}}'` | `400` と `{"error":"api/order_lines.sql: 列 金額 の条件: \"1; DROP TABLE orders\" は数ではありません"}`。値は SQL に入らない |
+| 249 | `post rows '"start":0,"end":10,"columnFilters":{"受注日":{"kind":"dateSet","condition":{"mode":"preset","preset":"today"}}}'`、`post rows '"start":0,"end":1001'`、`post rows '"start":0,"end":10,"sort":[{"columnKey":"顧客名","direction":"asc"}]'` | どれも `400`。「今日・今月などは、ブラウザで日付の範囲にしてから送ってください」、「一度に読めるのは 1,000 行までです（end - start）」、「並べ替えの列 "顧客名" は結果の列にありません（列: 受注日, 受注番号, …）」 |
+| 250 | `curl -s -X POST -H "Content-Type: application/json" -d '{"name":"regions","start":0,"end":10}' http://localhost:8080/api/rows` | `{"error":"api/regions.sql: サーバーで絞る表には -- key: の行が要ります（どの行も同じ順に並べるため）"}` |
+
 #### 表の options（列・グループ・合計・クリック）
 
 <http://localhost:8080/#/sales-report?from=2024-04-01> を開きます（全期間。「顧客別」は 40 顧客、「受注明細」は 6,044 行）。表の書き方は[リファレンス](reference.md#表の-options)にあります。

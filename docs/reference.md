@@ -1429,8 +1429,69 @@ npx devbi-serve --dir .     # http://127.0.0.1:8080/
 - 名前が `user.` で始まるパラメーターは、いつも `400` です（ログインした人の値のために取ってあります）。行レベルのモードでは、名前が `user` そのもののパラメーターも `400` です。
 
 - 成功: `200`、`Content-Type: application/vnd.apache.arrow.stream`（Arrow IPC のストリーム）。8 KB を超えて `Accept-Encoding: gzip` なら gzip で返す。行数は `X-DevBI-Rows` ヘッダー。
-- 失敗: `{ "error": "日本語のメッセージ" }` と、`400`（パラメーターや SQL の決まり違反）、`401`（ログインしていない。`"access": 1` も付く）、`403`（その SQL を読む役割がない、`:user.` の属性がない）、`404`（その名前の SQL がない）、`405`、`413`、`415`（JSON 以外）、`422`（行が多すぎる）、`500`（データベースのエラー、接続先がない）。ブラウザはこのメッセージをタイルに出します。
+- 失敗: `{ "error": "日本語のメッセージ" }` と、`400`（パラメーターや SQL の決まり違反）、`401`（ログインしていない。`"access": 1` も付く）、`403`（その SQL を読む役割がない、`:user.` の属性がない）、`404`（その名前の SQL がない）、`405`、`413`、`415`（JSON 以外）、`422`（行が多すぎる）、`500`（データベースのエラー、接続先がない）、`503`（データベースが混んでいて、`queueTimeoutMs` のあいだ空かなかった）。ブラウザはこのメッセージをタイルに出します。
 - `Content-Type: application/json` 以外は受け付けません。ほかのサイトのページから、ブラウザに確かめさせずに送ることができないようにするためです。
+
+`POST <場所>/api/rows`（`Content-Type: application/json`）
+
+```json
+{ "name": "order_lines", "params": { "from": "2024-04-01", "to": null, "regions": ["関東", "近畿"], "customer": null },
+  "start": 0, "end": 100, "count": true,
+  "columnFilters": {
+    "地域": { "kind": "textSet", "set": { "mode": "include", "values": ["関東", ""] } },
+    "金額": { "kind": "numberSet", "condition": { "mode": "comparison", "operator": ">=", "value": 10000 } }
+  },
+  "sort": [{ "columnKey": "金額", "direction": "desc" }],
+  "globalText": "ベアリング" }
+```
+
+大きな結果の表を、データベースで絞り込み・並べ替えて、見えている範囲だけ読むための口です（`api/values`・`api/aggregate` も）。
+
+- 絞り込んで並べ替えた結果の、`start` 行目から `end` 行目の前まで（0 から数える。`end - start` は 1,000 まで）を Arrow で返します。`count: true` なら、絞り込んだあとの行数も `X-DevBI-Total-Rows` ヘッダーで返します。
+- データセットに `-- key:` の行が要ります（並べ替えのあとにその列で並べて、どのページも同じ順にするため。ないと `400`）。
+- `columnFilters`・`sort`・`globalText` は spreadsheet-grid の `ServerSideQuery` と同じ名前と形です。ブラウザで持つ表と同じ結果になるように SQL にします。
+  - 列の絞り込みの種類は `textSet`（文字と真偽の列）、`numberSet`（数の列）、`dateSet`（日付と日時の列）です。それぞれ `condition`（条件）と `set`（値の一覧。`mode` は `include` か `exclude`、`values` は文字の配列で、`""` は空白）を持てます。両方あれば両方を満たす行です。
+  - 文字の条件: `contains`・`equals`・`startsWith`・`endsWith`（`value`。大文字と小文字は区別しない）、`blank`・`notBlank`。空白は NULL と、空白（半角・全角のスペース、タブ、改行）だけの文字です。
+  - 数の条件: `comparison`（`operator` は `>`・`>=`・`<`・`<=`・`=`・`!=`、`value`）、`range`（`min`・`max`。両端を含む）、`blank`・`notBlank`。NULL は比べる条件（`!=` も）に入りません。
+  - 日付の条件: `range`（`from`・`to`）、`onOrAfter`・`onOrBefore`・`equals`・`notEquals`（`value`）、`blank`・`notBlank`。日付は `"2026-04-01"` の形で、日時の列もその日全体で比べます（Oracle の `DATE` も）。`preset`（今日・今月など）は `400` です（ブラウザが日付の範囲にしてから送ります）。
+  - 値の一覧の `exclude` は、NULL の行を残します（空白の `""` も外したときだけ消えます）。真偽の列の値は `true` / `false`（`はい` / `いいえ`、`1` / `0` も）。
+  - `sort` は `[{ "columnKey": "列", "direction": "asc" | "desc" }]` です。空白はどちらの向きでも最後です。同じ値の行は、データセットの最後の `ORDER BY` の順（結果の列の名前か番号だけで書いてあるとき。`o.order_date` や式で書いてあると外からは使えません）、そのあと `-- key:` の列の順です。並べ替えがなければ、その `ORDER BY` と `-- key:` の順です。
+  - `globalText` は、文字の列のどれかに、前後の空白を除いた文字を含む行です（大文字と小文字は区別しない。数と日付の列は探しません。SQLite の式の列のように、型が値を見るまで決まらない列は探します）。
+  - 文字の比べ方（並びの順、大文字と小文字、かなの濁点、全角と半角）は、データベースの照合順序に従います。SQL Server の既定（`_CI_AS`）は大文字と小文字を区別せず、MySQL の既定（`utf8mb4_0900_ai_ci`）は濁点や全角・半角も区別しないので、値の一覧で「ABC」と「abc」が 1 つになり、選ぶと両方の行が出ます（ブラウザで持つ表は区別します）。
+- 知らない列・種類・条件・演算子・向き、読めない値（数でない、日付でない）は `400` です。値はすべてパラメーターで渡し、SQL に書き込むのは結果の列の名前（データベースの引用符で囲む）と、ページの位置（サーバーが確かめた整数）だけです。値の数は、データセットのパラメーターと合わせて 1 つの文で 2,000 まで、1 つの列の値の一覧は 1,000 まで、文字は 1,000 文字までです。
+- 中では、データセットの SQL を `SELECT * FROM (<データセット>) devbi_d WHERE … ORDER BY … <ページ>` の形に包みます。先頭の `WITH` は外へ出し、最後の `ORDER BY` は、`TOP`・`LIMIT`・`OFFSET`・`FETCH` がなければ外します（あれば、どの行が残るかを決めているので残します）。SQL Server の最後の `OPTION (…)` は包んだ文の最後へ移します。`FOR XML` / `FOR JSON` のデータセットは包めないので `400` です。
+- 結果の列には名前が要り、同じ名前の列があってはいけません（`AS` で名前を付けます。ないと `400`）。結果の列は最初の要求でデータベースに聞いて（`api/describe` と同じ聞き方）、SQL の文ごとに覚えておきます。比べる値は列の型にして渡します（PostgreSQL の `real` や `char(5)`、SQL Server の `real` も、値の一覧で選んだ値がそのまま合う）。
+- 並べ替えも等しいかも比べられない型（PostgreSQL の `json`・`xml`、Oracle の `CLOB`・`BLOB`、SQL Server の `text`・`ntext`・`image`・`xml`）の列は、並べ替え・値の一覧・`min` / `max` が `400` です（文字の条件は使えます）。
+- ページは、PostgreSQL・MySQL・SQLite が `LIMIT … OFFSET …`、SQL Server（2012 以上）と Oracle（12c 以上）が `OFFSET … ROWS FETCH NEXT … ROWS ONLY` です。
+
+`POST <場所>/api/values`
+
+```json
+{ "name": "order_lines", "params": { … }, "column": "地域", "columnFilters": { … }, "globalText": "", "search": "関", "limit": 1000 }
+```
+
+- 列の絞り込みの「値の一覧」です。ほかの列の絞り込み（その列自身のものは除く）と `globalText` を当てたあとの、その列の値を重ねずに並べて返します: `{ "values": ["", "関東", "近畿"], "truncated": false }`。
+- 空白の行があれば、最初に `""` を 1 つ入れます（NULL、空の文字、空白だけの文字をまとめて）。日時の列の日は、DevBI が出す時刻の日です（SQL Server の `datetimeoffset` と Oracle の `TIMESTAMP WITH TIME ZONE` は UTC の日）。日時の列は日（`"2026-04-01"`）ごとです。数は数で返します。
+- `search` は、その列（文字の列だけ）に含む値だけにします。`limit` は 1,000 まで（既定 1,000）で、それより多ければ `truncated: true` です。
+
+`POST <場所>/api/aggregate`
+
+```json
+{ "name": "order_lines", "params": { … }, "columnFilters": { … }, "aggs": { "金額": ["sum", "avg", "min", "max", "count"] } }
+```
+
+- 絞り込んだあとの全部の行の集計です: `{ "金額": { "sum": 193161410, "avg": 31959.2, "min": 360, "max": 118260, "count": 6044 } }`。合計の行と、データバー・色の濃さの最小と最大に使います。
+- 集計は `sum`・`avg`・`min`・`max`・`count` です。`sum` と `avg` は数の列だけ、`min` と `max` は真偽の列には使えません（`400`）。`count` は行の数（NULL の行も数える）。行が 1 つもなければ `sum` などは `null` です。SQL Server の整数の `SUM` は `bigint` で、`AVG` は小数で計算します。
+
+`api/query` に `columnFilters`・`sort`・`globalText` のどれか（空でないもの）を付けると、`api/rows` と同じ形で絞り込み・並べ替えた全部の行を返します（この表の Excel への書き出し。行の上限は同じ）。付けなければ今までどおりです。
+
+`api/rows`・`api/values`・`api/aggregate` と、絞り込みを付けた `api/query` は:
+
+- 同じ人の SQL は、同時に 3 つまで実行し、ほかは順番を待ちます（速くスクロールしても、ほかの人のぶんの接続が残るように）。人はログインした人ごと、ログインしていなければ接続元のアドレスごとです（前にサーバーを置いていると、そのサーバーのアドレスで全員が 1 人になります。`X-Forwarded-For` は相手が書けるので使いません）。待つのは `queueTimeoutMs` まで（既定 30 秒。過ぎると `503`）。
+- ブラウザが要求をやめると（スクロールで別の範囲に移った、絞り込みを変えた）、データベースでも SQL を止めます。SQL Server と Oracle は同じ接続で、PostgreSQL と MySQL は別の接続から取り消します。SQLite は最後まで走ります。止めた要求は `499` で、ログに「止めました」と書きます。
+- 失敗は `api/query` と同じ `{ "error": … }` で、ほかに `499`（ブラウザがやめた。だれも読みません）、`501`（結果の列を聞けない接続）、`503`（混んでいる）があります。
+
+どの口も、データベースへの文は接続先ごとに同時に 4 つまでです（ドライバーの接続の数）。空くのを待つのは `queueTimeoutMs`（既定 30 秒）までで、過ぎると `503` です（スナップショットを作るときは、空くまで待ちます）。
 
 `POST <場所>/api/describe`（`Content-Type: application/json`。開発サーバーだけ）
 
@@ -1451,7 +1512,7 @@ npx devbi-serve --dir .     # http://127.0.0.1:8080/
 - `devbi-serve` では、まだなければ作ってから返し、`If-Modified-Since` に `304` で答えます。`models/` の `read_api` で使っていないものは `404` です。作れなかったときは、API と同じ `{ "error": … }` と、SQL の失敗なら同じ状態コード（行が多すぎれば `422`）を返します。行レベルのモードでは、ログインしていないと、作る前に `401` です。
 - ファイル名は、`read_api` の名前とパラメーターから決めます。パラメーターがなければ `<名前>.arrows` です。あれば、引数の名前（小文字）を UTF-16 の順（JavaScript の `sort()`、C# の `StringComparer.Ordinal`）で並べた `[[名前, 値], …]` を JavaScript の `JSON.stringify` で書いた文字列（空白なし、日本語はそのまま）の UTF-8 に、FNV-1a（64 ビット）をかけた値を 16 桁の小文字の 16 進数にして、`<名前>~<16 桁>.arrows` とします。値は文字・数値・`true` / `false`・`null` で、数値は JavaScript の書き方です。`read_api('orders', from = '2024-04-01')` は `[["from","2024-04-01"]]` から `orders~9e979dd94c517434.arrows` になり、`read_api('売上', 地域 = '関東', n = 1.5, all = true, none = null)` は `[["all",true],["n",1.5],["none",null],["地域","関東"]]` から `売上~ada27a0b5a13b1c4.arrows` になります（devbi の `snapshotFile(name, params)`）。
 
-`createApiHandler({ dir, env?, maxRows?, timeoutMs?, exposeErrors?, describe?, log?, snapshotDir?, requireUser?, userCacheMs? })` は、この API を Node の `http` のハンドラーとして返します（`handle(req, res)` が `false` なら API 以外のリクエスト）。Web 標準の `Request` / `Response` で書くサーバー（Next.js の `route.ts` など）では `fetch(request)` を使います（API 以外のリクエストなら `undefined`）。`fetch` は gzip で返しません（[Next.js に置く](#nextjs-に置く)）。どちらも、3 つめ（`fetch` は 2 つめ）の引数 `{ user, signInHint? }` でログインした人を渡します（[ホストから利用者を渡す](#ホストから利用者を渡す)）。`run(name, params, { user }?)` で SQL を 1 つ実行し（複数の値のパラメーターには配列を渡します。`api/query` と同じ確かめをし、エラーには `status` が付きます）、`describe(name)` でその結果の列を聞き（`describe: true` でなくても使えます。`describe: true` は `api/describe` の口を開けるだけ）、`snapshots`（`make`、`catchUp`、`schedule`、`status` など）でスナップショットを扱えます。`snapshotDir` がなければ、スナップショットは聞かれるたびに作って保存しません。ホスト名の確認はしないので、自分のサーバーに組み込むときはそちらで確かめます（`isHostAllowed(req.headers.host, allowedHosts)` が使えます）。`serve(options)` は `devbi-serve` の中身で、`allowedHosts` も受け取ります。
+`createApiHandler({ dir, env?, maxRows?, timeoutMs?, exposeErrors?, describe?, log?, snapshotDir?, requireUser?, userCacheMs?, queueTimeoutMs? })` は、この API を Node の `http` のハンドラーとして返します（`handle(req, res)` が `false` なら API 以外のリクエスト）。Web 標準の `Request` / `Response` で書くサーバー（Next.js の `route.ts` など）では `fetch(request)` を使います（API 以外のリクエストなら `undefined`）。`fetch` は gzip で返しません（[Next.js に置く](#nextjs-に置く)）。どちらも、3 つめ（`fetch` は 2 つめ）の引数 `{ user, signInHint?, signal? }` でログインした人を渡します（[ホストから利用者を渡す](#ホストから利用者を渡す)）。`signal`（`AbortSignal`）が止まると、実行中の SQL もデータベースで止めます（`handle` はブラウザが接続を切ったとき、`fetch` は `request.signal` でも止めます）。`run(name, params, { user }?)` で SQL を 1 つ実行し（複数の値のパラメーターには配列を渡します。`api/query` と同じ確かめをし、エラーには `status` が付きます）、`describe(name)` でその結果の列を聞き（`describe: true` でなくても使えます。`describe: true` は `api/describe` の口を開けるだけ）、`snapshots`（`make`、`catchUp`、`schedule`、`status` など）でスナップショットを扱えます。`snapshotDir` がなければ、スナップショットは聞かれるたびに作って保存しません。ホスト名の確認はしないので、自分のサーバーに組み込むときはそちらで確かめます（`isHostAllowed(req.headers.host, allowedHosts)` が使えます）。`serve(options)` は `devbi-serve` の中身で、`allowedHosts` も受け取ります。
 
 ## レポート（パラメーターの欄と、SQL の結果の表）
 

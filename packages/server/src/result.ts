@@ -25,6 +25,21 @@ export interface QueryOptions {
   timeoutMs?: number;
   /** Read at most this many rows; the rest are not fetched. */
   maxRows?: number;
+  /**
+   * Stop: the request went away. The database stops the SQL too (SQL Server and Oracle on the same connection,
+   * PostgreSQL and MySQL from another one), and the query rejects with {@link QueryAborted}. SQLite runs to the end.
+   */
+  signal?: AbortSignal | undefined;
+}
+
+/** A query stopped by its `signal`. */
+export class QueryAborted extends Error {
+  /** As the API answers it (nginx's "client closed request"): nobody reads it. */
+  readonly status = 499;
+  constructor() {
+    super("要求が取り消されたので止めました");
+    this.name = "QueryAborted";
+  }
 }
 
 /** A result column as the database describes it without returning rows (`api/describe`: the editor, check, gen). */
