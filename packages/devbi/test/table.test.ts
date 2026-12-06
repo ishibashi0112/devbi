@@ -41,7 +41,7 @@ describe("tableOptions", () => {
       rows: "browser",
     });
     expect(problems).toEqual([
-      "options.limit はありません（データセットの表の options は columns・groupBy・totals・search・click・rows）",
+      "options.limit はありません（データセットの表の options は columns・groupBy・totals・search・click・rows・actions）",
       "options.columns の 顧客 が 2 回あります",
       "options.columns[2]: field（列の名前）が要ります",
       "options.columns[3].colour はありません（使えるのは field・label・format・width・align・pin・hidden・filter・agg・style・open）",

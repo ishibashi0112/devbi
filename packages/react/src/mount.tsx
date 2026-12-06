@@ -1,5 +1,6 @@
 import type { ParamValue } from "devbi";
 import { createRoot, type Root } from "react-dom/client";
+import type { ActionDone } from "./context.js";
 import { Dashboard, type Theme } from "./Dashboard.js";
 import type { ExportKind } from "./ExportMenu.js";
 import type { Project } from "./project.js";
@@ -32,6 +33,12 @@ export interface MountOptions {
    * `{ dashboard: name, params, readAtOnce: true }`, here or elsewhere. Without it, such cells are not links.
    */
   onOpenDashboard?: (name: string, params: Record<string, ParamValue>) => void;
+  /**
+   * After an action (`actions/<name>.sql`) is saved from the dashboard (an input tile, a table's row button): its name
+   * and the rows it changed (`{ name, rows }`), for the page around it to bring its own lists up to date. The
+   * dashboard reads its own data again by itself.
+   */
+  onAction?: (done: ActionDone) => void;
   /**
    * Read at once even with `"onOpen": "wait"` (opened from another dashboard's cell, with values). The dashboard
    * starts anew each time (its values are those given and the defaults), even when it is the one shown.
@@ -107,6 +114,7 @@ export function mountDashboard(element: Element, project: Project, options: Moun
       {...(options.params ? { params: options.params } : {})}
       {...(options.onParamsChange ? { onParamsChange: options.onParamsChange } : {})}
       {...(options.onOpenDashboard ? { onOpenDashboard: options.onOpenDashboard } : {})}
+      {...(options.onAction ? { onAction: options.onAction } : {})}
       {...(options.readAtOnce ? { readAtOnce: true } : {})}
     />,
   );

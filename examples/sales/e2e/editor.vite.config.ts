@@ -17,6 +17,8 @@ for (const p of copied) cpSync(path.join(root, p), path.join(work, p), { recursi
 
 export default defineConfig({
   root,
+  // Not "development": .env.development points the dev server at db/work.sqlite (write-back), not in e2e-work/.
+  mode: "e2e",
   base: "./",
   plugins: [react(), devbi({ dir: "e2e-work" })],
   resolve: { conditions: ["source", ...defaultClientConditions] },

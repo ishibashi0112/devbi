@@ -1,7 +1,7 @@
 {
   "$schema": "../.devbi/dash.schema.json",
   "title": "担当者の予定",
-  "description": "担当者 × 日の予定表（api/schedules.sql）。‹ 今日 › と 1週・2週・月で日を動かし、予定をクリックで詳しく。スマホでは日ごとの一覧",
+  "description": "担当者 × 日の予定表（api/schedules.sql）。‹ 今日 › と 1週・2週・月で日を動かし、予定をクリックで詳しく。スマホでは日ごとの一覧。下で予定を足し、直し、消す（書き戻し: actions/*.sql。開発サーバーでは db/work.sqlite に書く）",
   "tiles": [
     {
       "id": "plan",
@@ -24,6 +24,55 @@
         },
         "details": ["種類", "行き先", "開始", "終了", "顧客", "メモ", "課"],
         "period": { "from": "from", "until": "until" }
+      }
+    },
+    {
+      "id": "add",
+      "x": 0, "y": 10, "w": 4, "h": 9,
+      "type": "form",
+      "title": "予定を足す",
+      "query": { "action": "schedule_add" },
+      "options": { "submit": "足す" }
+    },
+    {
+      "id": "entries",
+      "x": 4, "y": 10, "w": 8, "h": 9,
+      "type": "table",
+      "title": "この期間の予定",
+      "query": { "dataset": "schedule_entries" },
+      "options": {
+        "columns": ["担当者", "種類", "行き先", "開始", "終了", "メモ"],
+        "actions": [
+          {
+            "label": "直す",
+            "action": "schedule_edit",
+            "params": {
+              "id": "予定ID",
+              "version": "版",
+              "staff": "担当者ID",
+              "kind": "種類",
+              "title": "行き先",
+              "starts_at": "開始",
+              "ends_at": "終了",
+              "note": "メモ"
+            }
+          },
+          {
+            "label": "消す",
+            "action": "schedule_delete",
+            "params": { "id": "予定ID", "version": "版" },
+            "confirm": "この予定を消します。",
+            "kind": "danger"
+          },
+          {
+            "label": "まとめて消す",
+            "action": "schedule_delete_many",
+            "params": { "ids": "予定ID" },
+            "confirm": "選んだ予定を消します。",
+            "kind": "danger",
+            "multiple": true
+          }
+        ]
       }
     }
   ]

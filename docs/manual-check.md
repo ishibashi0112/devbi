@@ -164,7 +164,7 @@ pnpm example:dev
 
 | # | すること | 期待する結果 |
 | --- | --- | --- |
-| 50 | `docker run -d --name devbi-mssql -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD=DevBI_test1 -p 1433:1433 mcr.microsoft.com/mssql/server:2022-latest` を実行し、20 秒ほど待って `pnpm --filter devbi-example-sales copy-db mssql://sa:DevBI_test1@127.0.0.1:1433/master` | `customers 40 行、products 10 行、orders 3029 行、order_lines 6044 行 を mssql://127.0.0.1:1433/master に写しました` と出る（Apple シリコンの Mac は、Docker Desktop の設定で Rosetta を使う） |
+| 50 | `docker run -d --name devbi-mssql -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD=DevBI_test1 -p 1433:1433 mcr.microsoft.com/mssql/server:2022-latest` を実行し、20 秒ほど待って `pnpm --filter devbi-example-sales copy-db mssql://sa:DevBI_test1@127.0.0.1:1433/master` | `customers 40 行、products 10 行、orders 3029 行、order_lines 6044 行、staff 9 行、schedules 5008 行 を mssql://127.0.0.1:1433/master に写しました` と出る（Apple シリコンの Mac は、Docker Desktop の設定で Rosetta を使う） |
 | 51 | `DEVBI_DB=mssql://sa:DevBI_test1@127.0.0.1:1433/master pnpm example:serve` で開き、「売上ダッシュボード（DB から）」で「全期間」を押す | 売上が ¥193,161,410。ターミナルに `api/orders.sql: 6,044 行` が出る。「売上の日次集計」も同じ金額 |
 | 52 | MySQL: `docker run -d --name devbi-mysql -e MYSQL_ROOT_PASSWORD=devbi -e MYSQL_DATABASE=devbi -p 3306:3306 mysql:8.4`、`copy-db mysql://root:devbi@127.0.0.1:3306/devbi`、`DEVBI_DB=` をその URL にして 51 と同じ | 同じく ¥193,161,410 |
 | 53 | Oracle: `docker run -d --name devbi-oracle -e ORACLE_PASSWORD=devbi -e APP_USER=devbi -e APP_USER_PASSWORD=devbi -p 1521:1521 gvenzl/oracle-free:23-slim-faststart`（`docker logs devbi-oracle` に `DATABASE IS READY TO USE!` が出るまで待つ）、`copy-db oracle://devbi:devbi@127.0.0.1:1521/FREEPDB1`、51 と同じ | 同じく ¥193,161,410 |
@@ -560,7 +560,7 @@ GUI エディタの設定欄で、データセットの表の列を、データ�
 
 ### 書き戻し（サーバーの中心）
 
-画面から自社のデータベースに書く仕組みの、サーバーの部分です（[リファレンス](reference.md#データベースに書き込む書き戻し)）。画面の部品はまだないので、`devbi-serve` に curl で送って確かめます。前のサーバーの代わりに curl でユーザー名のヘッダーを付けます。`pnpm build` のあと、まず下のコマンドで `/tmp/devbi-wb` に試しのプロジェクトを作ります（SQLite のファイル、読む SQL、書く SQL、役割の表）。
+画面から自社のデータベースに書く仕組みの、サーバーの部分です（[リファレンス](reference.md#データベースに書き込む書き戻し)）。ここでは `devbi-serve` に curl で送って確かめます（画面の部品は、下の「[書き戻し（画面）](#書き戻し画面表の行のボタンと入力のタイル)」）。前のサーバーの代わりに curl でユーザー名のヘッダーを付けます。`pnpm build` のあと、まず下のコマンドで `/tmp/devbi-wb` に試しのプロジェクトを作ります（SQLite のファイル、読む SQL、書く SQL、役割の表）。
 
 ```sh
 mkdir -p /tmp/devbi-wb/api /tmp/devbi-wb/actions /tmp/devbi-wb/access /tmp/devbi-wb/dist && cd /tmp/devbi-wb
@@ -595,7 +595,7 @@ cd -
 | 310 | `/tmp/devbi-wb/actions/visit_result.sql` の `-- expect: 1` の行を消して、304 の 1 回目を送る。戻す | `{"error":"actions/visit_result.sql: -- expect: がありません。変わるはずの行の数を -- expect: 1 のように書きます（…）"}`。止めなくても、次のリクエストからファイルを読み直す |
 | 311 | `devbi-serve` を止め、`/tmp/devbi-wb/.env` から `DEVBI_WRITE_DB` の行を消して動かし直す。303 と 304 | 起動のときに「…DEVBI_WRITE_DB がないので、その接続先の操作は使えません」。`api/schema` の `actions` は `[]`、`api/action` は `{"error":"actions/visit_result.sql は使えません。書き込み用の接続先がありません（環境変数 DEVBI_WRITE_DB）"}`（読み取りの `DEVBI_DB` は使わない）。`.env` を戻す |
 | 312 | `--no-actions` を付けて動かし直し、303 と 304。次に `--user-header` と `--action-log` を外して動かし直す | `--no-actions`: `api/schema` に `actions` がなく、`api/action` は `{"error":"このサーバーでは書き戻し（actions/）を使えません"}`。`--user-header` なし: 起動のときに「書き戻しには、ログインした人が要ります（--user-header）。今はだれも書き込めません（401）」 |
-| 313 | 開発サーバー（`pnpm --filter devbi-example-sales dev`）を動かし、`mkdir -p examples/sales/actions && cp /tmp/devbi-wb/actions/visit_result.sql examples/sales/actions/`。`curl -s -o /dev/null -w "%{http_code}\n" http://localhost:5173/actions/visit_result.sql` と `…/actions/visit_result.sql?raw`。最後に `rm -r examples/sales/actions` | どちらも `403`（書き戻しの SQL はブラウザに渡さない） |
+| 313 | 開発サーバー（`pnpm --filter devbi-example-sales dev`）を動かし、`curl -s -o /dev/null -w "%{http_code}\n" http://localhost:5173/actions/schedule_add.sql` と `…/actions/schedule_add.sql?raw`、`…/.env.development` | どれも `403`（書き戻しの SQL と接続先はブラウザに渡さない） |
 | 314 | `/tmp/devbi-wb/actions/visit_result.sql` の `-- expect: 1` の下に `-- log: no-values` を足し、304 の `"version":0` を `"version":"x0"` にして送る。`tail -1 /tmp/devbi-wb/actions.jsonl`。足した行を消す | 答えは `{"error":"actions/visit_result.sql: パラメーター version には整数を渡してください（\"x0\" が来ました）"}`（送った人には値が見える）。記録の行は `"names":["id","version","result"]` で、`"error":"actions/visit_result.sql: パラメーター version の値が合いません（-- log: no-values なので、値は記録しません）"`（`x0` がどこにもない） |
 | 315 | ほかのプロセスに SQLite を 3 秒つかませる: `node --input-type=module -e 'import { DatabaseSync } from "node:sqlite"; const db = new DatabaseSync("/tmp/devbi-wb/work.sqlite"); db.exec("BEGIN IMMEDIATE"); setTimeout(() => db.exec("COMMIT"), 3000)' &`。すぐに、304 を版を合わせて送り（別のターミナル）、そのあいだに 309 の読み取りも送る。次に `3000` を `8000` にして、もう一度 | 3 秒: 読み取りはすぐに答え（書き込みを待つあいだもサーバーは止まらない）、書き込みは 3 秒ほどで `{"rows":1}`。8 秒: 5 秒ほどで `{"error":"ほかの書き込みが終わらないので、書けませんでした。少し待ってから、もう一度してください"}`（`503`。何も変わらない。記録にも `503` の行） |
 
@@ -642,6 +642,29 @@ cd -
 | 320 | `/tmp/devbi-wb-ms/actions/visit_result.sql` の最後の行の終わりに ` SET XACT_ABORT OFF` を足して、317 を `"version":2,"result":"不在"` で送る。足したものを消す | `{"error":"actions/visit_result.sql: SET は文の最初にだけ書けます（…）"}`（SQL Server は `;` なしで続けた 2 つ目の文も実行するので断る） |
 | 321 | 別のターミナルで、10 秒のあいだ行をつかむ: `examples/sales` で `node --input-type=module -e 'import mssql from "mssql"; const p = await new mssql.ConnectionPool({ server: "127.0.0.1", user: "sa", password: "DevBI_test1", database: "devbi_wb", options: { encrypt: false, trustServerCertificate: true } }).connect(); await p.request().batch("BEGIN TRAN; UPDATE visits SET note = note WHERE id = 1; WAITFOR DELAY \x2700:00:10\x27; ROLLBACK"); await p.close();'`。すぐに 320 の最後の curl を送る。10 秒たったら、もう一度 | 3 秒ほどで `{"error":"actions/visit_result.sql を実行できませんでした（くわしくはサーバーのログにあります）"}`（`500`）。サーバーのログに「3 秒を過ぎたので止めました」。10 秒のあとは `{"rows":1}`（止めた書き込みは何も残っていない） |
 | 322 | 320 と同じように、最後の行の終わりに ` (SELECT 1)` を足して送る。次に、` (SELECT 1)` のかわりに、`:user.id` のすぐあとに続けて `1DELETE FROM visits WHERE 1 = 1` を足して（`:user.id1DELETE` ではなく ` AND 1 = 1DELETE FROM visits WHERE 1 = 1`）送る。足したものを消す | 1 つ目は `{"error":"actions/visit_result.sql: この (SELECT …) は 2 つ目の文になります（…）"}`、2 つ目は `DELETE は文の最初にだけ書けます（…）`（SQL Server は、文が終わったあとの `(SELECT …)` と、数にくっつけた `1DELETE` の DELETE を、別の文として実行するので断る） |
+
+### 書き戻し（画面：表の行のボタンと入力のタイル）
+
+画面から書き込む部品です（[リファレンス](reference.md#画面から書き込む表の行のボタンと入力のタイル)）。`pnpm --filter devbi-example-sales dev` を動かし、<http://localhost:5173/#/schedule?from=2026-12-07&until=2026-12-14> を開きます。開発サーバーは、サンプルの SQLite の作業用のコピー `examples/sales/db/work.sqlite` を読み書きします（`.env.development`。初めて動かしたときに `db/sales.sqlite` から作り、git には入りません。消せば、次に動かしたときに作り直します）。
+
+| # | すること | 期待する結果 |
+| --- | --- | --- |
+| 323 | 開く（右上の「表示する利用者」は空のまま） | 予定表の下に「予定を足す」と「この期間の予定」。「予定を足す」には「書き込むには利用者が要ります。上の「表示する利用者」で選んでください（開発サーバーだけの表示です）」。表には「操作」の列も「まとめて消す」もない。`examples/sales/db/work.sqlite` ができていて、`git status` に出ない |
+| 324 | 「表示する利用者」で yamada | 入力欄が 担当者・種類・行き先・開始・終了・メモ の順（メモ以外に赤い `*`）、「足す」のボタン、その下に「書き込み先: DEVBI_WRITE_DB（開発サーバーだけの表示です）」。担当者の候補は 9 人、種類は 作業・訪問・社内・休み・出張。表の右に「操作」の列（直す・消す）、表の上に押せない「まとめて消す」と「行の左のチェックで選びます」 |
+| 325 | 何も入れずに「足す」 | 「担当者、種類、行き先、開始、終了を入れてください」。何も送らない（開発者ツールの Network に `action` がない） |
+| 326 | 担当者「佐藤 健」、種類「訪問」、行き先「東雲商会」、開始 2026/12/9 15:00、終了 2026/12/9 16:30 で「足す」 | 「保存しました」が出て 5 秒ほどで消え、入力欄が空に戻る。予定表の佐藤 健の 12/9 に「15:00–16:30 東雲商会」、表の検索欄に「東雲」と入れると 1 行 |
+| 327 | その行の「直す」 | 「直す」の箱が開き、担当者に「佐藤 健」（ここにカーソル）、種類・行き先・開始・終了も入っている。Tab では箱の中だけを回る。行き先に日本語を入れて変換している間の Esc では閉じない（変換を取り消すだけ）。Esc で閉じ、押した「直す」のボタンに戻る |
+| 328 | もう一度「直す」で、行き先を「東雲商会 打合せ」、メモに「資料を持っていく」として「直す」 | 箱が閉じ、表の上に「保存しました」。表と予定表が新しい行き先になる（予定をクリックするとメモも）。`examples/sales` で `node --input-type=module -e 'import { DatabaseSync } from "node:sqlite"; console.log(new DatabaseSync("db/work.sqlite").prepare("SELECT title, version, updated_by FROM schedules WHERE title LIKE \x27東雲%\x27").all())'` が `version: 1, updated_by: 'CORP\\yamada'` |
+| 329 | 同じ URL をもう 1 つのタブで開き、その行の「直す」を開いたままにする。最初のタブで行き先を「東雲商会 午前」に直してから、2 つ目のタブで「東雲商会 午後」にして「直す」 | 2 つ目のタブの箱が閉じ、表の上に「ほかの人が先に直したか、もう対象ではありません。読み直してください（変わる行が 0 行で、…）」と「画面のデータは、今のものに読み直しました。」。表は「東雲商会 午前」。もう一度「直す」を押すと、今度は保存できる |
+| 330 | その行の「消す」。「キャンセル」。もう一度「消す」→ 箱の「消す」 | 箱に「この予定を消します。」、赤い「消す」と「キャンセル」（キャンセルが選ばれている）。キャンセルでは何も変わらない。2 回目で行が消え、予定表からも消える |
+| 331 | 326 と同じように「まとめ A」「まとめ B」を足し、表の検索欄に「まとめ」。2 行の左のチェックを付けて「まとめて消す（2 行）」→ 箱の「まとめて消す」 | チェックの数でボタンの文字が変わる。箱の見出しは「まとめて消す（2 行）」で「選んだ予定を消します。」。表の上に「保存しました（2 行）」、2 行とも消え、ボタンはまた押せなくなる。チェックを付けてから検索欄の文字を変えると、チェックが外れる |
+| 332 | 「表示する利用者」で tanaka | 「予定を足す」に「操作 schedule_add がないか、この利用者にはその役割がありません（actions/schedule_add.sql の -- roles:）。開発サーバーだけの表示です」。表にボタンがない |
+| 333 | yamada に戻し、ブラウザの幅をスマートフォンほどに狭くして「直す」 | 箱が画面の下からのシートになり、入力欄が幅いっぱい。画面が横にはみ出さない |
+| 334 | 「ファイル出力」→「Excel（.xlsx）」と「印刷・PDF」のプレビュー | Excel の「この期間の予定」のシートに「操作」の列がない。印刷のプレビューに「予定を足す」のタイル、「操作」の列、「まとめて消す」がない |
+| 335 | `examples/sales/actions/schedule_add.sql` の `-- roles: 予定の入力` を `-- roles: 営業` にして保存し、ページを読み直す。戻して、もう一度読み直す | 「予定を足す」が 332 と同じ文になり、戻すと入力欄に戻る |
+| 336 | `examples/sales/dashboards/schedule.dash.json` の「直す」の `"id": "予定ID"` を `"ident": "予定ID"` にして保存する。戻す | 表の上に「options.actions の「直す」: params の ident は actions/schedule_edit.sql のパラメーターにありません（id・version・staff・…）」と「… id は hidden なので、列から入れます …」。「直す」のボタンが出ない（「消す」は出る） |
+| 337 | `pnpm example:serve`（`devbi-serve`。`.env` の `db/sales.sqlite` を読むだけ）で <http://localhost:8080/#/schedule?from=2026-12-07&until=2026-12-14> | 「予定を足す」のタイルが出ず、表にボタンがない（書き込み用の接続先も、ログインした人もない）。予定表と表はそのまま |
+| 338 | （SQL Server があるとき）上の 50 の `copy-db` のあと、`DEVBI_DB=mssql://sa:DevBI_test1@127.0.0.1:1433/master DEVBI_WRITE_DB=mssql://sa:DevBI_test1@127.0.0.1:1433/master pnpm --filter devbi-example-sales dev` で 324〜331 | SQLite と同じに足せて、直せて、消せる（足した予定の番号は 5009 から。Oracle・MySQL も 52・53 の URL で同じ）。済んだら `copy-db` をもう一度 |
 
 ### ファイル出力の CSV
 

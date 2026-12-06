@@ -53,6 +53,11 @@ export interface Query {
   dataset?: string;
   /** What goes in the dataset's parameters: `{ "param": "<dashboard parameter>" }` or a value. Default: the same name. */
   params?: Partial<Record<string, ParamBinding>>;
+  /**
+   * The input tile's (`type: "form"`) action: `actions/<name>.sql` on the server, which it runs with what is entered
+   * (docs/design/write-back.md). Nothing else with it.
+   */
+  action?: string;
 }
 
 /**

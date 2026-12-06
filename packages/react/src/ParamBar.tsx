@@ -14,7 +14,7 @@ function textOf(v: Value): string {
 }
 
 /** What to fill in, when a typed value does not fit. */
-function hintOf(p: DashboardParam): string {
+export function hintOf(p: DashboardParam): string {
   switch (p.type) {
     case "integer":
       return "整数を入れてください";
@@ -98,7 +98,7 @@ function TextField({ id, param: p, value, onCommit }: { id: string; param: Dashb
 }
 
 /** One value from a list: the choices, or はい / いいえ. */
-function SelectField({
+export function SelectField({
   id,
   param: p,
   value,
@@ -121,7 +121,8 @@ function SelectField({
     <select
       id={id}
       value={current}
-      disabled={loading && !items.length}
+      // (one with a value keeps it while the choices are read: an input's first value, the box's focus)
+      disabled={loading && !items.length && !extra}
       onChange={(e) => {
         const v = e.target.value;
         if (v === "null") onCommit(null);
@@ -145,7 +146,7 @@ function SelectField({
 }
 
 /** Several values from the choices: a list of check boxes that opens below; the value is set when it closes. */
-function MultiField({ id, param: p, value, state, onCommit }: { id: string; param: DashboardParam; value: Value; state: ChoicesState | undefined; onCommit: (v: Value) => void }) {
+export function MultiField({ id, param: p, value, state, onCommit }: { id: string; param: DashboardParam; value: Value; state: ChoicesState | undefined; onCommit: (v: Value) => void }) {
   const items = state?.items ?? [];
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());

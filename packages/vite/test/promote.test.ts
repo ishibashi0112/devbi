@@ -15,7 +15,7 @@ const sales = defineMetricsView(
 );
 
 /** One tile of each built-in type, as the editor would send it. */
-const TILES: Record<BuiltinTileType, PromotedTile> = {
+const TILES: Record<Exclude<BuiltinTileType, "form">, PromotedTile> = {
   kpi: { id: "kpi-revenue", type: "kpi", title: "売上", query: { measures: ["revenue", "orders"] } },
   bar: { id: "monthly", type: "bar", title: "月別売上", query: { measures: ["revenue"], time: "month" } },
   line: { id: "daily orders", type: "line", query: { measures: ["orders"], time: "day", filters: [{ field: "受注日", between: ["2026-04-01", null] }] } },
@@ -62,7 +62,8 @@ describe("promoted tile files", () => {
   });
 
   // The files in promoted/ are also checked by `pnpm typecheck` (packages/vite), as a project's dashboards/ would be.
-  it.each(TILE_TYPE_NAMES)("draw the tile as before, with its query and options in the file (%s)", async (type) => {
+  // (not the input tile: the editor does not offer it, the dev server refuses it)
+  it.each(TILE_TYPE_NAMES.filter((t) => t !== "form"))("draw the tile as before, with its query and options in the file (%s)", async (type) => {
     const tile = TILES[type];
     const name = componentName(tile.id, tile.type);
     await expect(promotedTileSource(tile, { name, view: sales, metrics: "sales" })).toMatchFileSnapshot(`./promoted/${name}.tsx`);

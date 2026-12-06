@@ -63,6 +63,26 @@
       { "name": "明細数" }
     ]
   },
+  "schedule_entries": {
+    "sql": "e10f87927c633298",
+    "columns": [
+      { "name": "予定ID", "type": "int" },
+      { "name": "版", "type": "int" },
+      { "name": "担当者ID", "type": "int" },
+      { "name": "担当者", "type": "string" },
+      { "name": "種類", "type": "string" },
+      { "name": "行き先", "type": "string" },
+      { "name": "開始" },
+      { "name": "終了" },
+      { "name": "メモ", "type": "string" }
+    ]
+  },
+  "schedule_kinds": {
+    "sql": "7cef7631810705a6",
+    "columns": [
+      { "name": "種類", "type": "string" }
+    ]
+  },
   "schedules": {
     "sql": "037775b44a151b11",
     "columns": [
@@ -81,6 +101,13 @@
     "sql": "0d45d1de6979f7a1",
     "columns": [
       { "name": "課", "type": "string" }
+    ]
+  },
+  "staff": {
+    "sql": "a83b6a1f56b6fb67",
+    "columns": [
+      { "name": "担当者ID", "type": "int" },
+      { "name": "担当者", "type": "string" }
     ]
   },
   "受注一覧.受注": {

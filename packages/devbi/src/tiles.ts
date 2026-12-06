@@ -4,7 +4,7 @@
  */
 import { formatTime } from "./format.js";
 import { SCHEDULE_COLORS, SCHEDULE_VIEWS } from "./schedule-names.js";
-import { CHIP_TONES, TABLE_AGGREGATES } from "./table.js";
+import { CHIP_TONES, TABLE_AGGREGATES } from "./table-names.js";
 import type { Grain } from "./types.js";
 
 /** Initial periods for the `date-range` tile (`options.default`). */
@@ -300,6 +300,42 @@ export const TILE_TYPES = {
         description:
           "client（既定）は結果を全部ブラウザへ。server はサーバーで絞り込み・並べ替え・合計をして、見えている分だけ読む（数十万行の結果に。データセットに -- key: の行が要る。groupBy は使えない）",
       },
+      actions: {
+        type: "array",
+        dataset: true,
+        input: "json",
+        label: "行のボタン",
+        description:
+          '行ごとのボタンで、データベースに書く操作（actions/<名前>.sql）を実行する: [{ "label": "消す", "action": "schedule_delete", "params": { "id": "予定ID" }, "confirm": "消しますか？", "kind": "danger" }]。hidden のパラメーターは列から、ほかは押したときの入力欄で聞く（列の値が最初の値）。使える役割のない人にはボタンを出さない',
+        schema: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              label: { type: "string", description: "ボタンの文字" },
+              action: { type: "string", description: "実行する操作（サーバーの actions/<名前>.sql）の名前" },
+              params: {
+                type: "object",
+                additionalProperties: { type: "string" },
+                description: "操作のパラメーター → 入れる列の名前。書かないパラメーターは、同じ名前の列（大文字と小文字は区別しない）",
+              },
+              when: {
+                type: "object",
+                additionalProperties: { type: "array", items: { type: ["string", "number", "boolean", "null"] } },
+                description: '列の名前 → ボタンを出す値: { "状態": ["未入力", "差し戻し"] }。画面だけの決まりで、守るのはサーバー（SQL の WHERE と -- expect:）',
+              },
+              confirm: { type: "string", description: "押したときに確かめる文（「消しますか？」）。書かなければ聞かない（入力欄があればそこで実行）" },
+              kind: { enum: ["primary", "danger"], description: "primary（既定）か danger（消すときなど。赤い枠）" },
+              multiple: {
+                type: "boolean",
+                description: "true で、表の上のボタンにし、チェックした行をまとめて実行する。[] の型のパラメーターに、選んだ行の列の値をまとめて入れる",
+              },
+            },
+            required: ["label", "action"],
+            additionalProperties: false,
+          },
+        },
+      },
     },
   },
   schedule: {
@@ -396,6 +432,31 @@ export const TILE_TYPES = {
     query: true,
     options: {
       multiple: { type: "boolean", label: "複数選べる", description: "false で 1 つだけ選ぶ（既定は複数）" },
+    },
+  },
+  form: {
+    label: "入力",
+    size: { w: 4, h: 5 },
+    description:
+      "データベースに書く操作（サーバーの actions/<名前>.sql）の入力欄と実行のボタン。query に { \"action\": \"<名前>\" } を書く。欄は -- param: の順（hidden は出さない）。保存すると、ダッシュボードを読み直す。使える役割のない人には出さない",
+    query: false,
+    options: {
+      submit: { type: "string", label: "ボタンの文字", description: "実行のボタンの文字。既定は「保存」" },
+      values: {
+        type: "object",
+        input: "json",
+        label: "最初の値",
+        description:
+          '欄の最初の値: { "kind": "訪問", "customer_id": "$customer" }。"$名前" はダッシュボードのパラメーターの値で、変われば入れ直す。hidden のパラメーターもここから入れる',
+        schema: { type: "object", additionalProperties: { type: ["string", "number", "boolean", "null"] } },
+      },
+      after: {
+        type: "string",
+        enum: ["clear", "keep"],
+        enumLabels: ["最初の値に戻す", "そのまま"],
+        label: "保存のあと",
+        description: "clear（既定）は欄を最初の値に戻す。keep は入れた値のまま（続けて似た値を入れるとき）",
+      },
     },
   },
   "date-range": {

@@ -28,6 +28,7 @@ import {
   type Row,
 } from "devbi";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { loadActions, postAction, ActionError, type ActionsList } from "./actions.js";
 import type { ApiOptions, Engine } from "./engine.js";
 import { loadChunk } from "./chunk.js";
 import type { DatasetResult } from "./dataset.js";
@@ -66,6 +67,19 @@ export interface DevbiContextValue {
    * where nothing can open one: `<Dashboard>` without `onOpenDashboard`, outside DevbiApp.
    */
   readonly openDashboard: ((name: string, params: Record<string, ParamValue>) => void) | undefined;
+  /** The actions (`actions/<name>.sql`) the viewer may run, as api/schema lists them: read once per page and API. */
+  actions(): Promise<ActionsList>;
+  /**
+   * Run an action with these values (`POST api/action`); once it is saved, the dashboard reads its data again from the
+   * database and `onAction` hears of it. Throws `ActionError` (a 409, changed meanwhile, reads again too).
+   */
+  runAction(name: string, params: Record<string, unknown>): Promise<{ rows?: number }>;
+}
+
+/** What `onAction` hears after an action is saved: its name and the rows it changed (none for a procedure). */
+export interface ActionDone {
+  name: string;
+  rows?: number;
 }
 
 /** What a dataset table shows now: its columns, and its rows as the viewer filtered and sorted them. */
@@ -79,7 +93,8 @@ export interface TableExport {
   filtered: boolean;
 }
 
-/** How many dataset results a dashboard keeps (a result may be a million rows). */
+/** How many results of one dataset a dashboard keeps (a result may be a million rows). Per dataset: another tile's
+ * reads (the same parameters, another dataset) must not push out the results this tile goes back to. */
 const KEPT_RESULTS = 5;
 
 /** The rows a server-side table (`rows: "server"`) reads at a time: its first block comes with the tile's query. */
@@ -138,6 +153,9 @@ function forDashboard(engine: Engine, project: Project): Engine {
   };
 }
 
+/** The page's own fetch, as one function (the actions list is kept per fetch: a new bind each time would read it again). */
+const pageFetch: typeof fetch = (input, init) => fetch(input, init);
+
 /** The API's folder for a project (`<apiUrl>query`), absolute. */
 export function apiFolder(project: Project): { apiUrl: string; baseUrl: string } {
   const base = new URL(project.baseUrl ?? "./", document.baseURI);
@@ -151,6 +169,7 @@ export function DevbiProvider({
   params,
   waitForApply,
   onOpenDashboard,
+  onAction,
   children,
 }: {
   project: Project;
@@ -168,10 +187,14 @@ export function DevbiProvider({
   waitForApply?: boolean;
   /** Opens another dashboard (a table cell's `open`). Without it, such cells are not links. */
   onOpenDashboard?: (name: string, params: Record<string, ParamValue>) => void;
+  /** After an action is saved (a form, a row's button, `useDevbiAction`), once the dashboard reads again. */
+  onAction?: (done: ActionDone) => void;
   children: ReactNode;
 }) {
   const open = useRef(onOpenDashboard);
   open.current = onOpenDashboard;
+  const acted = useRef(onAction);
+  acted.current = onAction;
   const first = useRef(params);
   const wait = useRef(waitForApply);
   wait.current = waitForApply;
@@ -219,10 +242,17 @@ export function DevbiProvider({
       );
       results.set(k, p);
       p.catch(() => results.delete(k));
-      while (results.size > KEPT_RESULTS) results.delete(results.keys().next().value!);
+      const same = [...results.keys()].filter((key) => (JSON.parse(key) as [string])[0] === name);
+      for (const old of same.slice(0, -KEPT_RESULTS)) results.delete(old);
       return p;
     };
     const store = new DashboardParams(dashboard, project.datasets, readDataset, first.current ?? {}, new Date(), { wait: !!wait.current });
+    const refresh = () => {
+      refreshed = true;
+      results.clear();
+      store.refresh();
+    };
+    const api = () => ({ apiUrl: apiFolder(project).apiUrl, fetch: project.fetch ?? pageFetch });
     return {
       project,
       dashboard,
@@ -232,15 +262,30 @@ export function DevbiProvider({
       selection,
       params: store,
       readDataset,
-      refresh() {
-        refreshed = true;
-        results.clear();
-        store.refresh();
-      },
+      refresh,
       view,
       tables: new Map(),
       get openDashboard() {
         return open.current;
+      },
+      actions: () => loadActions(api()),
+      async runAction(name, params) {
+        let done: { rows?: number };
+        try {
+          done = await postAction(api(), name, params);
+        } catch (e) {
+          // Changed by someone else meanwhile: what is there now (the message says to look again).
+          if (e instanceof ActionError && e.status === 409) refresh();
+          throw e;
+        }
+        // From the database, not the morning's snapshot (as 更新).
+        refresh();
+        try {
+          acted.current?.({ name, ...(done.rows !== undefined ? { rows: done.rows } : {}) });
+        } catch (e) {
+          console.error(e);
+        }
+        return done;
       },
     };
   }, [project, dashboard]);

@@ -17,6 +17,7 @@ import {
 import "@ishibashi0112/spreadsheet-grid/style.css";
 import {
   dashboardParams,
+  tableActionProblems,
   tableColumnProblems,
   tableColumns,
   tableOptions,
@@ -29,10 +30,16 @@ import {
   type TableColumnView,
   type TableOpen,
   type TileProps,
+  whenMatches,
 } from "devbi";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useDevbiActions } from "../action-hooks.js";
+import { actionErrorText } from "../actions.js";
+import { loadChunk } from "../chunk.js";
 import { apiFolder, makeFormatters, serverBlockOf, useDevbi, useParamsVersion, type TableExport } from "../context.js";
+import { injectActionStyles } from "./action-styles.js";
 import { popups, useTheme } from "./grid-theme.js";
+import { buttonsWidth, startOf, type ActionStart, type RowAction } from "./row-actions.js";
 import { openValues, typedValue } from "./open.js";
 import { aggregatesOf, ServerTable } from "./server-table.js";
 import { dateKey, fromDateKey } from "./util.js";
@@ -114,6 +121,12 @@ function gridColumn(v: TableColumnView, kind: ValueKind, format: TileProps["form
     ...(link ? { cellClassName: ({ row }: { row?: Row }) => (row && link(row) ? "devbi-link" : undefined) } : {}),
   };
 }
+
+/** The column of the row buttons (options.actions): a key no SQL result has. */
+const ACTIONS_KEY = "\u0000devbi-actions";
+
+// The box a row's button opens (its inputs, or its question): with the first one, in write-back's chunk.
+const RowActionDialog = lazy(() => loadChunk(() => import("./ActionForm.js")).then((m) => ({ default: m.RowActionDialog })));
 
 /** A column's `open` as the table uses it: the other dashboard's parameters, or what is wrong. */
 interface Opener {
@@ -246,9 +259,66 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
   const linkColumns = canOpen ? [...openers].filter(([, o]) => !o.problem).map(([field]) => field) : [];
   // Whether a row's cell is a link (the columns keep one function: it reads the table as it is now).
   const isLink = useRef<(r: Row, column: string) => boolean>(() => false);
-  const signature = JSON.stringify([views, kinds, server, linkColumns]);
+
+  // ── Row buttons (options.actions): those the viewer may run (api/schema; none on a server without write-back), in a
+  // column of their own at the right; `multiple` ones above the table, for the rows checked ──
+  const { list: actionList, error: actionListError } = useDevbiActions(!!options.actions?.length);
+  useInsertionEffect(() => {
+    if (options.actions?.length) injectActionStyles();
+  }, [options.actions]);
+  useEffect(() => {
+    if (actionListError) console.warn(`DevBI: ${tile.id}: ${actionListError.message}（行のボタンを出しません）`);
+  }, [actionListError, tile.id]);
+  const fieldNames = useMemo(() => fields.map((f) => f.name), [fields]);
+  const { rowActions, actionProblems } = useMemo(() => {
+    const out: RowAction[] = [];
+    const problems: string[] = [];
+    if (!actionList?.supported) return { rowActions: out, actionProblems: problems };
+    for (const a of options.actions ?? []) {
+      const info = actionList.actions.get(a.action);
+      // Not for this viewer (no role, nobody signed in): no button.
+      if (!info) continue;
+      if (info.error) {
+        problems.push(`options.actions の「${a.label}」: actions/${a.action}.sql: ${info.error}`);
+        continue;
+      }
+      const wrong = fieldNames.length ? tableActionProblems(a, info, fieldNames) : [];
+      if (a.multiple && server) wrong.push(`options.actions の「${a.label}」: まとめて実行するボタン（multiple）は、行をブラウザで持つ表だけで使えます`);
+      if (wrong.length) problems.push(...wrong);
+      else out.push({ a, info });
+    }
+    return { rowActions: out, actionProblems: problems };
+  }, [actionList, options.actions, fieldNames, server]);
+  const single = rowActions.filter((x) => !x.a.multiple);
+  const multiple = rowActions.filter((x) => x.a.multiple);
+  // The buttons of a row (the column keeps one function: it reads the table as it is now).
+  const rowButtons = useRef<(r: Row) => ReactNode>(() => null);
+  const rowIds = useRef(new WeakMap<Row, number>());
+  const nextRowId = useRef(0);
+  const idOf = (r: Row) => {
+    let id = rowIds.current.get(r);
+    if (id === undefined) rowIds.current.set(r, (id = nextRowId.current++));
+    return id;
+  };
+  const signature = JSON.stringify([views, kinds, server, linkColumns, single.map((x) => [x.a.label, x.a.action])]);
   const base = useMemo(
-    () => views.map((v, i) => gridColumn(v, kinds[i]!, format, server, linkColumns.includes(v.field.name) ? (r) => isLink.current(r, v.field.name) : undefined)),
+    () => {
+      const cols = views.map((v, i) => gridColumn(v, kinds[i]!, format, server, linkColumns.includes(v.field.name) ? (r) => isLink.current(r, v.field.name) : undefined));
+      if (!single.length) return cols;
+      const buttons: GridColumn<Row> = {
+        key: ACTIONS_KEY,
+        title: "操作",
+        width: buttonsWidth(single.map((x) => x.a.label)),
+        suppressAutoSize: true,
+        pinned: "right",
+        // Not written to Excel or CSV, not added up when cells are selected.
+        exportable: false,
+        selectionAggregate: false,
+        getValue: () => "",
+        renderCell: ({ row }) => (row ? rowButtons.current(row) : null),
+      };
+      return [...cols, buttons];
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [signature],
   );
@@ -358,6 +428,75 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
     const o = openers.get(column);
     return values && open && o ? () => open(o.open.dashboard, values) : undefined;
   };
+  // A row button pressed: its box (inputs or a question), or at once; then what came of it, above the table.
+  const [asking, setAsking] = useState<ActionStart | null>(null);
+  const [note, setNote] = useState<{ status?: string; error?: string } | null>(null);
+  const [checked, setChecked] = useState<Row[]>([]);
+  const busy = useRef(false);
+  useEffect(() => {
+    if (!note?.status || note.status.endsWith("…")) return;
+    const t = setTimeout(() => setNote((n) => (n === note ? null : n)), 5000);
+    return () => clearTimeout(t);
+  }, [note]);
+  // Other rows (another value, 更新, after an action): nothing stays checked (a row's place may hold another row now).
+  useEffect(() => {
+    grid.current?.clearRowSelection();
+    setChecked([]);
+  }, [rows]);
+  const saved = (start: ActionStart, done: { rows?: number }) => {
+    setNote({ status: done.rows !== undefined && done.rows > 1 ? `保存しました（${done.rows.toLocaleString("ja-JP")} 行）` : "保存しました" });
+    if (start.action.a.multiple) grid.current?.clearRowSelection();
+  };
+  const begin = (action: RowAction, from: Row[]) => {
+    if (busy.current || asking) return;
+    const start = startOf(action, from, fieldNames);
+    if (typeof start === "string") {
+      setNote({ error: start });
+      return;
+    }
+    // Nothing to ask, nothing to confirm: at once.
+    if (!start.inputs.length && !action.a.confirm) {
+      busy.current = true;
+      setNote({ status: "保存しています…" });
+      ctx.runAction(action.info.name, start.fixed).then(
+        (done) => {
+          busy.current = false;
+          saved(start, done);
+        },
+        (e: unknown) => {
+          busy.current = false;
+          setNote({ error: actionErrorText(e, !!ctx.project.dev) });
+        },
+      );
+      return;
+    }
+    setNote(null);
+    setAsking(start);
+  };
+  rowButtons.current = (r: Row) => {
+    const shownButtons = single.filter((x) => whenMatches(x.a.when, r));
+    if (!shownButtons.length) return null;
+    return (
+      <div className="devbi-row-actions" data-devbi-row={idOf(r)}>
+        {shownButtons.map((x, i) => (
+          <button
+            key={i}
+            type="button"
+            className={`devbi-button${x.a.kind === "danger" ? " devbi-button-danger" : ""}`}
+            // (the grid does not take the press: no cell is chosen, no row clicked)
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              begin(x, [r]);
+            }}
+          >
+            {x.a.label}
+          </button>
+        ))}
+      </div>
+    );
+  };
+
   const active = useRef<{ row: Row; column: string } | null>(null);
   // New rows (another parameter's value): the grid keeps its active cell's place without saying so, so Enter waits
   // until a cell is chosen again rather than act on a row no longer shown.
@@ -369,6 +508,16 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
     if ((e.key !== "Enter" && e.key !== " ") || e.nativeEvent.isComposing || !active.current) return;
     if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
     if ((e.target as HTMLElement).closest("input, textarea, select, button, [contenteditable]")) return;
+    // The row buttons' cell: its one button, or the first of them to Tab through.
+    if (active.current.column === ACTIONS_KEY) {
+      const r = active.current.row;
+      const shownButtons = single.filter((x) => whenMatches(x.a.when, r));
+      if (!shownButtons.length) return;
+      e.preventDefault();
+      if (shownButtons.length === 1) begin(shownButtons[0]!, [r]);
+      else ref.current?.querySelector<HTMLButtonElement>(`[data-devbi-row="${idOf(r)}"] button`)?.focus();
+      return;
+    }
     const opens = opensFrom(active.current.row, active.current.column);
     if (!opens && !click.length) return;
     e.preventDefault();
@@ -467,12 +616,82 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
       </div>
     );
 
+  const hasActions = !!options.actions?.length;
+  // The right pane holds only the row buttons (no column pinned right): left out of print, as the buttons are.
+  const buttonsPane = single.length > 0 && columns.every((c) => c.key === ACTIONS_KEY || c.pinned !== "right");
   return (
-    <div ref={ref} className={`devbi-grid-wrap${click.length ? " devbi-grid-clickable" : ""}${server ? " devbi-grid-server" : ""}`} onKeyDown={onKeyDown}>
+    <div
+      ref={ref}
+      className={`devbi-grid-wrap${click.length ? " devbi-grid-clickable" : ""}${server ? " devbi-grid-server" : ""}${hasActions ? " devbi-grid-has-actions" : ""}${buttonsPane ? " devbi-grid-buttons-pane" : ""}`}
+      onKeyDown={onKeyDown}
+    >
       {server && (messages.rows || messages.totals) && (
         <div className="devbi-error devbi-grid-message" role="alert">
           {messages.rows ?? messages.totals}
         </div>
+      )}
+      {multiple.length > 0 && (
+        <div className="devbi-grid-actions" role="toolbar" aria-label={`${tile.title ?? tile.id}の選んだ行の操作`}>
+          {multiple.map((x, i) => {
+            const fits = checked.every((r) => whenMatches(x.a.when, r));
+            return (
+              <button
+                key={i}
+                type="button"
+                className={`devbi-button${x.a.kind === "danger" ? " devbi-button-danger" : ""}`}
+                disabled={!checked.length || !fits}
+                title={checked.length && !fits ? "選んだ行に、この操作をできない行があります" : undefined}
+                onClick={() => begin(x, checked)}
+              >
+                {x.a.label}
+                {checked.length > 0 && `（${checked.length.toLocaleString("ja-JP")} 行）`}
+              </button>
+            );
+          })}
+          {!checked.length && <span className="devbi-hint">行の左のチェックで選びます</span>}
+        </div>
+      )}
+      {hasActions && (actionProblems.length > 0 || note) && (
+        <div className="devbi-grid-notes">
+          {actionProblems.length > 0 && <p className="devbi-error">{actionProblems.join("\n")}</p>}
+          {note?.error && (
+            <p className="devbi-error" role="alert">
+              {note.error}
+            </p>
+          )}
+          {note?.status && (
+            <p className="devbi-action-status" role="status">
+              {note.status}
+            </p>
+          )}
+        </div>
+      )}
+      {asking && (
+        <Suspense fallback={null}>
+          <RowActionDialog
+            title={asking.action.a.multiple ? `${asking.action.a.label}（${asking.rows.length.toLocaleString("ja-JP")} 行）` : asking.action.a.label}
+            action={asking.action.info}
+            inputs={asking.inputs}
+            initial={asking.initial}
+            fixed={asking.fixed}
+            submit={asking.action.a.label}
+            kind={asking.action.a.kind}
+            {...(asking.action.a.confirm ? { message: asking.action.a.confirm } : {})}
+            onDone={(done) => {
+              const start = asking;
+              setAsking(null);
+              saved(start, done);
+            }}
+            // Changed by someone else first: what it would send is the old row's, so the box closes and the
+            // message goes above the table (the rows are being read again).
+            onStale={(message) => {
+              setAsking(null);
+              setNote({ error: message });
+            }}
+            onClose={() => setAsking(null)}
+            home={() => grid.current?.focus()}
+          />
+        </Suspense>
       )}
       <Grid<Row>
         // (the grid's rows are read once: a table that changes to or from the server is drawn again)
@@ -512,9 +731,22 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
         onActiveCellChange={(cell) => {
           active.current = cell ? { row: cell.row, column: cell.columnKey } : null;
         }}
+        {...(multiple.length
+          ? {
+              enableRowSelection: true,
+              onRowSelectionChange: () => setChecked(grid.current?.getSelectedRowData() ?? []),
+              // Another search or filter: nothing stays checked (a row it hides would be run without being seen).
+              onFiltersChange: () => {
+                grid.current?.clearRowSelection();
+                setChecked([]);
+              },
+            }
+          : {})}
         onCellClick={({ row: r, columnKey, event }) => {
           // Shift / Ctrl / ⌘ + click extend or add to the selected cells for copying; they open and put nothing.
           if (event.shiftKey || event.ctrlKey || event.metaKey) return;
+          // (the row buttons' cell: its buttons act)
+          if (columnKey === ACTIONS_KEY) return;
           const opens = opensFrom(r, columnKey);
           if (opens) opens();
           else toggle(r);
