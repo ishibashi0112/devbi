@@ -3,6 +3,7 @@
 // backslash escapes); the same cases are checked against both (packages/server/test/fixtures/sqlserver-cases.json).
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -197,19 +198,45 @@ namespace DevBI.Server
             }
             if (i + 1 < src.Length && src[i] == '/' && src[i + 1] == '*')
             {
-                var end = src.IndexOf("*/", i + 2, StringComparison.Ordinal);
-                return end < 0 ? src.Length : end + 2;
+                // SQL Server nests comments: /* /* */ */ is one comment, and the outer one ends at its own */
+                var depth = 1;
+                var j = i + 2;
+                while (j < src.Length)
+                {
+                    if (src[j] == '*' && j + 1 < src.Length && src[j + 1] == '/')
+                    {
+                        j += 2;
+                        if (--depth == 0) return j;
+                    }
+                    else if (src[j] == '/' && j + 1 < src.Length && src[j + 1] == '*')
+                    {
+                        j += 2;
+                        depth++;
+                    }
+                    else j++;
+                }
+                return src.Length;
             }
             return i;
         }
 
-        /// <summary>Letters, digits and _ $ # @ continue a name, and so do non-ASCII characters other than spaces (受注番号).</summary>
+        /// <summary>
+        /// Letters, digits and _ $ # @ continue a name, and so do non-ASCII characters other than spaces and currency signs
+        /// (受注番号). SQL Server also reads U+0085 and U+200B as spaces, and <c>¥1</c> as money (<c>¥SET</c> is money and SET).
+        /// </summary>
         internal static bool IsNameChar(string s, int i)
         {
             if (i < 0 || i >= s.Length) return false;
             var c = s[i];
-            return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '$' || c == '#' || c == '@' || (c > '\x7f' && !IsSpace(c));
+            return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '$' || c == '#' || c == '@' ||
+                (c > '\x7f' && !IsWordSpace(c) && CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.CurrencySymbol);
         }
+
+        /// <summary>A space between words: <see cref="IsSpace"/>, U+0085 (NEXT LINE) and U+200B (ZERO WIDTH SPACE).</summary>
+        private static bool IsWordSpace(char c) => IsSpace(c) || c == '\u0085' || c == '\u200b';
+
+        /// <summary>What starts a name: what continues one, but not a digit (a number) or <c>$</c> (<c>$1</c> is money).</summary>
+        private static bool StartsName(string s, int i) => IsNameChar(s, i) && !(s[i] >= '0' && s[i] <= '9') && s[i] != '$';
 
         /// <summary>When a quote starts at i ('…', "…", `…`, […]): the index after it ends (or the end of the text). Otherwise i.</summary>
         private static int QuoteEnd(string src, int i)
@@ -242,6 +269,8 @@ namespace DevBI.Server
         {
             var words = new List<string>();
             semicolon = false;
+            // the dot that ends a number (1.): a word after it is not a name after a dot
+            var numberDot = -1;
             int i = 0;
             while (i < sql.Length)
             {
@@ -258,14 +287,28 @@ namespace DevBI.Server
                     continue;
                 }
                 if (sql[i] == ';') semicolon = true;
-                var length = WordLength(sql, i);
-                if (length > 0 && !IsNameChar(sql, i - 1))
+                var number = NumberLength(sql, i);
+                if (number > 0)
                 {
-                    var upper = sql.Substring(i, length).ToUpperInvariant();
-                    var before = Math.Max(0, i - 8);
-                    // a name right after a dot is a column or table name (o.update_date), not a keyword; seq.NEXTVAL still counts
-                    if (!AfterDot.IsMatch(sql.Substring(before, i - before)) || upper == "NEXTVAL") words.Add(upper);
-                    i += length;
+                    if (sql[i + number - 1] == '.') numberDot = i + number - 1;
+                    i += number;
+                    continue;
+                }
+                if (StartsName(sql, i))
+                {
+                    // the whole name (受注DROP is one name), and the word it starts with
+                    var end = i + 1;
+                    while (end < sql.Length && IsNameChar(sql, end)) end++;
+                    var length = WordLength(sql, i, end);
+                    if (length > 0)
+                    {
+                        var upper = sql.Substring(i, length).ToUpperInvariant();
+                        // a name right after a dot is a column or table name (o.update_date), not a keyword; seq.NEXTVAL still counts
+                        var from = Math.Max(0, i - 8);
+                        var dot = AfterDot.Match(sql.Substring(from, i - from));
+                        if (!dot.Success || from + dot.Index == numberDot || upper == "NEXTVAL") words.Add(upper);
+                    }
+                    i = end;
                     continue;
                 }
                 i++;
@@ -273,14 +316,13 @@ namespace DevBI.Server
             return words;
         }
 
-        /// <summary>JavaScript's <c>/^[A-Za-z_][A-Za-z0-9_$#@]*/</c> on the next 256 characters: the length of the word at i, or 0.</summary>
-        private static int WordLength(string s, int i)
+        /// <summary>JavaScript's <c>/^[A-Za-z_][A-Za-z0-9_$#@]*/</c> on the characters from i to end: the length of the word at i, or 0.</summary>
+        private static int WordLength(string s, int i, int end)
         {
             bool Ascii(char c) => (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
             if (!(Ascii(s[i]) || s[i] == '_')) return 0;
-            var limit = Math.Min(s.Length, i + 256);
             var j = i + 1;
-            while (j < limit && (Ascii(s[j]) || (s[j] >= '0' && s[j] <= '9') || s[j] == '_' || s[j] == '$' || s[j] == '#' || s[j] == '@')) j++;
+            while (j < end && (Ascii(s[j]) || (s[j] >= '0' && s[j] <= '9') || s[j] == '_' || s[j] == '$' || s[j] == '#' || s[j] == '@')) j++;
             return j - i;
         }
 
@@ -388,13 +430,13 @@ namespace DevBI.Server
                     continue;
                 }
                 var c = sql[i];
-                if (IsSpace(c))
+                if (IsWordSpace(c))
                 {
                     i++;
                     continue;
                 }
                 // N'…' (national strings) are strings, not a word and a string
-                var prefixed = "NnEeXxBb".IndexOf(c) >= 0 && i + 1 < sql.Length && sql[i + 1] == '\'' && !IsNameChar(sql, i - 1);
+                var prefixed = "NnEeXxBb".IndexOf(c) >= 0 && i + 1 < sql.Length && sql[i + 1] == '\'';
                 var from = prefixed ? i + 1 : i;
                 var close = QuoteEnd(sql, from);
                 if (close > from)
@@ -420,18 +462,20 @@ namespace DevBI.Server
                         continue;
                     }
                 }
-                var word = TokenWordLength(sql, i);
-                if (word > 0 && !IsNameChar(sql, i - 1))
-                {
-                    Push(SqlTokenKind.Word, i, i + word, depth);
-                    i += word;
-                    continue;
-                }
+                // a number as SQL Server reads it: a word may follow right after it (1DROP)
                 var number = NumberLength(sql, i);
                 if (number > 0)
                 {
                     Push(SqlTokenKind.Number, i, i + number, depth);
                     i += number;
+                    continue;
+                }
+                if (StartsName(sql, i))
+                {
+                    var end = i + 1;
+                    while (end < sql.Length && IsNameChar(sql, end)) end++;
+                    Push(SqlTokenKind.Word, i, end, depth);
+                    i = end;
                     continue;
                 }
                 if (c == '(')
@@ -450,39 +494,34 @@ namespace DevBI.Server
             return output;
         }
 
-        /// <summary>The length of the word at i (letters, digits, _ $ # @, and non-ASCII characters other than spaces; up to 256), or 0.</summary>
-        private static int TokenWordLength(string s, int i)
-        {
-            var c = s[i];
-            if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || (c > '\x7f' && !IsSpace(c)))) return 0;
-            var limit = Math.Min(s.Length, i + 256);
-            var j = i + 1;
-            while (j < limit && IsNameChar(s, j)) j++;
-            return j - i;
-        }
-
-        /// <summary>JavaScript's <c>/^\d+(?:\.\d*)?(?:[eE][+-]?\d+)?/</c> on the next 64 characters.</summary>
+        /// <summary>
+        /// When a number starts at i, its length as SQL Server reads it, otherwise 0: JavaScript's
+        /// <c>/(?:0[xX][0-9A-Fa-f]*|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]*)?)/y</c>. <c>1e</c> and <c>1e+</c> are
+        /// numbers too, and a word may follow right after one: <c>1DROP</c> is 1 and DROP, <c>0xTRUNCATE</c> 0x and TRUNCATE.
+        /// </summary>
         private static int NumberLength(string s, int i)
         {
-            var limit = Math.Min(s.Length, i + 64);
-            bool Digit(int k) => k < limit && s[k] >= '0' && s[k] <= '9';
+            bool Digit(int k) => k < s.Length && s[k] >= '0' && s[k] <= '9';
+            bool Hex(int k) => Digit(k) || (k < s.Length && ((s[k] >= 'A' && s[k] <= 'F') || (s[k] >= 'a' && s[k] <= 'f')));
+            if (!Digit(i) && !(s[i] == '.' && Digit(i + 1))) return 0;
             var j = i;
+            if (s[i] == '0' && i + 1 < s.Length && (s[i + 1] == 'x' || s[i + 1] == 'X'))
+            {
+                j = i + 2;
+                while (Hex(j)) j++;
+                return j - i;
+            }
             while (Digit(j)) j++;
-            if (j == i) return 0;
-            if (j < limit && s[j] == '.')
+            if (j < s.Length && s[j] == '.')
             {
                 j++;
                 while (Digit(j)) j++;
             }
-            if (j < limit && (s[j] == 'e' || s[j] == 'E'))
+            if (j < s.Length && (s[j] == 'e' || s[j] == 'E'))
             {
-                var k = j + 1;
-                if (k < limit && (s[k] == '+' || s[k] == '-')) k++;
-                if (Digit(k))
-                {
-                    while (Digit(k)) k++;
-                    j = k;
-                }
+                j++;
+                if (j < s.Length && (s[j] == '+' || s[j] == '-')) j++;
+                while (Digit(j)) j++;
             }
             return j - i;
         }

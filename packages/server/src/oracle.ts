@@ -48,10 +48,11 @@ function thinModeHint(e: unknown): unknown {
 }
 
 /**
- * oracle://user:password@host:1521/serviceName — `?schema=OWNER` reads names without an owner as OWNER's tables;
- * `?client=thick` (and `libDir=`) uses Oracle Instant Client.
+ * The pool of connections for an oracle:// URL (at most 4), each with the session settings DevBI reads and binds
+ * with: dates and numbers in ISO form whatever the NLS settings, and ?schema= as the current schema. Connected once,
+ * so that a wrong password shows up here.
  */
-export async function connectOracle(url: URL): Promise<Connection> {
+export async function openOraclePool(url: URL): Promise<{ oracledb: OracleDb; pool: import("oracledb").Pool }> {
   const oracledb = await loadDriver<OracleDb>("oracledb", "Oracle");
   const thick = useThickMode(oracledb, url);
   const service = decodeURIComponent(url.pathname).replace(/^\//, "");
@@ -86,6 +87,15 @@ export async function connectOracle(url: URL): Promise<Connection> {
     await pool.close(0).catch(() => undefined);
     throw thinModeHint(e);
   }
+  return { oracledb, pool };
+}
+
+/**
+ * oracle://user:password@host:1521/serviceName — `?schema=OWNER` reads names without an owner as OWNER's tables;
+ * `?client=thick` (and `libDir=`) uses Oracle Instant Client.
+ */
+export async function connectOracle(url: URL): Promise<Connection> {
+  const { oracledb, pool } = await openOraclePool(url);
 
   // NUMBER as text (the driver's double would round large IDs and long decimals). DATE and TIMESTAMP: Thin mode
   // builds a Date from the stored wall-clock time in the process's time zone (fetched as text, it is that Date's

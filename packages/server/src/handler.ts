@@ -1094,6 +1094,8 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
     } finally {
       done();
     }
+    // CALL and EXEC: whatever count the driver gives, it is not the procedure's rows (docs: no `rows`)
+    if (action.kind === "call" || action.kind === "exec") result = { ...result, rows: undefined };
     if (!result.committed) {
       throw new ActionConflict(
         `ほかの人が先に直したか、もう対象ではありません。読み直してください（変わる行が ${result.rows ?? "?"} 行で、${rel} の -- expect: ${expect!.text} に合わないので取り消しました）`,

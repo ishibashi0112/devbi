@@ -53,6 +53,18 @@ export function mssqlConfig(url: URL): Record<string, unknown> {
   };
 }
 
+/** The values as @p1, @p2, …: each as the driver types it, NULL as text, a whole number past BIGINT as a float. */
+export function bindMssql(mssql: Mssql, req: import("mssql").Request, values: unknown[]): void {
+  // (the driver would take a whole number past BIGINT for a BIGINT and refuse it)
+  values.forEach((v, i) =>
+    v === null
+      ? req.input(`p${i + 1}`, mssql.NVarChar, null)
+      : typeof v === "number" && Number.isInteger(v) && (v < -(2 ** 63) || v >= 2 ** 63)
+        ? req.input(`p${i + 1}`, mssql.Float, v)
+        : req.input(`p${i + 1}`, v),
+  );
+}
+
 export async function connectMssql(url: URL): Promise<Connection> {
   const mssql = await loadDriver<Mssql>("mssql", "SQL Server");
   const pool = new mssql.ConnectionPool(mssqlConfig(url) as unknown as import("mssql").config);
@@ -104,14 +116,7 @@ export async function connectMssql(url: URL): Promise<Connection> {
       const tx = new mssql.Transaction(pool);
       await tx.begin();
       const req = new mssql.Request(tx);
-      // (a whole number past BIGINT as a float: the driver would take it for a BIGINT and refuse it)
-      values.forEach((v, i) =>
-        v === null
-          ? req.input(`p${i + 1}`, mssql.NVarChar, null)
-          : typeof v === "number" && Number.isInteger(v) && (v < -(2 ** 63) || v >= 2 ** 63)
-            ? req.input(`p${i + 1}`, mssql.Float, v)
-            : req.input(`p${i + 1}`, v),
-      );
+      bindMssql(mssql, req, values);
       // Streamed, so that reading stops at the row limit.
       req.stream = true;
       req.arrayRowMode = true;

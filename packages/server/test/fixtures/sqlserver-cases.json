@@ -134,8 +134,8 @@
       "text": "/* /* 入れ子 */ SELECT 1 */ SELECT 2",
       "statements": [
         {
-          "sql": "SELECT 1 */ SELECT 2",
-          "title": "/* 入れ子",
+          "sql": "SELECT 2",
+          "title": "/* 入れ子 */ SELECT 1",
           "line": 1
         }
       ]
@@ -387,6 +387,125 @@
     },
     {
       "sql": "SELECT :user.update, :user.into, :user.delete FROM t",
+      "problem": null
+    },
+    {
+      "sql": "SELECT 1DROP TABLE t",
+      "problem": {
+        "code": "writes",
+        "word": "DROP"
+      }
+    },
+    {
+      "sql": "SELECT 1e1SELECT 2",
+      "problem": null
+    },
+    {
+      "sql": "SELECT 1eSET NOCOUNT ON",
+      "problem": {
+        "code": "writes",
+        "word": "SET"
+      }
+    },
+    {
+      "sql": "SELECT 1e+DELETE FROM t",
+      "problem": {
+        "code": "writes",
+        "word": "DELETE"
+      }
+    },
+    {
+      "sql": "SELECT 0xTRUNCATE TABLE t",
+      "problem": {
+        "code": "writes",
+        "word": "TRUNCATE"
+      }
+    },
+    {
+      "sql": "SELECT 0xDEDROP FROM t",
+      "problem": null
+    },
+    {
+      "sql": "SELECT 0xADD FROM t",
+      "problem": null
+    },
+    {
+      "sql": "SELECT $1DROP TABLE t",
+      "problem": {
+        "code": "writes",
+        "word": "DROP"
+      }
+    },
+    {
+      "sql": "SELECT 1-¥DELETE FROM t",
+      "problem": {
+        "code": "writes",
+        "word": "DELETE"
+      }
+    },
+    {
+      "sql": "SELECT 1.DROP TABLE t",
+      "problem": {
+        "code": "writes",
+        "word": "DROP"
+      }
+    },
+    {
+      "sql": "SELECT 1. DROP TABLE t",
+      "problem": {
+        "code": "writes",
+        "word": "DROP"
+      }
+    },
+    {
+      "sql": "SELECT .5DROP TABLE t",
+      "problem": {
+        "code": "writes",
+        "word": "DROP"
+      }
+    },
+    {
+      "sql": "SELECT 1​DROP TABLE t",
+      "problem": {
+        "code": "writes",
+        "word": "DROP"
+      }
+    },
+    {
+      "sql": "SELECT 1DROP TABLE t",
+      "problem": {
+        "code": "writes",
+        "word": "DROP"
+      }
+    },
+    {
+      "sql": "SELECT 1​:a, x​:b FROM t",
+      "problem": null
+    },
+    {
+      "sql": "SELECT 受注DROP, 受注​DROP FROM t",
+      "problem": {
+        "code": "writes",
+        "word": "DROP"
+      }
+    },
+    {
+      "sql": "SELECT a1DROP, _1DROP, @x#DROP, #t1DROP, $IDENTITY FROM t",
+      "problem": null
+    },
+    {
+      "sql": "SELECT t.1DROP FROM t",
+      "problem": {
+        "code": "writes",
+        "word": "DROP"
+      }
+    },
+    {
+      "sql": "SELECT ¥:a, 1:b, $:c FROM t",
+      "problem": null
+    },
+    {
+      "sql": "SELECT aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaDROP FROM t",
       "problem": null
     }
   ],
@@ -746,6 +865,103 @@
           "end": 45
         }
       ]
+    },
+    {
+      "sql": "SELECT 1DROP TABLE t",
+      "parameters": []
+    },
+    {
+      "sql": "SELECT 1e1SELECT 2",
+      "parameters": []
+    },
+    {
+      "sql": "SELECT 1eSET NOCOUNT ON",
+      "parameters": []
+    },
+    {
+      "sql": "SELECT 1e+DELETE FROM t",
+      "parameters": []
+    },
+    {
+      "sql": "SELECT 0xTRUNCATE TABLE t",
+      "parameters": []
+    },
+    {
+      "sql": "SELECT 0xDEDROP FROM t",
+      "parameters": []
+    },
+    {
+      "sql": "SELECT 0xADD FROM t",
+      "parameters": []
+    },
+    {
+      "sql": "SELECT $1DROP TABLE t",
+      "parameters": []
+    },
+    {
+      "sql": "SELECT 1-¥DELETE FROM t",
+      "parameters": []
+    },
+    {
+      "sql": "SELECT 1.DROP TABLE t",
+      "parameters": []
+    },
+    {
+      "sql": "SELECT 1. DROP TABLE t",
+      "parameters": []
+    },
+    {
+      "sql": "SELECT .5DROP TABLE t",
+      "parameters": []
+    },
+    {
+      "sql": "SELECT 1​DROP TABLE t",
+      "parameters": []
+    },
+    {
+      "sql": "SELECT 1DROP TABLE t",
+      "parameters": []
+    },
+    {
+      "sql": "SELECT 1​:a, x​:b FROM t",
+      "parameters": [
+        {
+          "name": "a",
+          "start": 9,
+          "end": 11
+        },
+        {
+          "name": "b",
+          "start": 15,
+          "end": 17
+        }
+      ]
+    },
+    {
+      "sql": "SELECT 受注DROP, 受注​DROP FROM t",
+      "parameters": []
+    },
+    {
+      "sql": "SELECT a1DROP, _1DROP, @x#DROP, #t1DROP, $IDENTITY FROM t",
+      "parameters": []
+    },
+    {
+      "sql": "SELECT t.1DROP FROM t",
+      "parameters": []
+    },
+    {
+      "sql": "SELECT ¥:a, 1:b, $:c FROM t",
+      "parameters": [
+        {
+          "name": "a",
+          "start": 8,
+          "end": 10
+        }
+      ]
+    },
+    {
+      "sql": "SELECT aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaDROP FROM t",
+      "parameters": []
     }
   ],
   "datasets": [
@@ -3119,6 +3335,75 @@
         "order": [
           {
             "name": "a",
+            "desc": false
+          }
+        ],
+        "orderNotByColumns": false
+      }
+    },
+    {
+      "sql": "SELECT a FROM t ORDER BY 1DESC, 2ASC",
+      "parts": {
+        "head": "",
+        "body": "SELECT a FROM t",
+        "option": "",
+        "order": [
+          {
+            "position": 1,
+            "desc": true
+          },
+          {
+            "position": 2,
+            "desc": false
+          }
+        ],
+        "orderNotByColumns": false
+      }
+    },
+    {
+      "sql": "SELECT a FROM t ORDER BY a​DESCOFFSET 1 ROWS",
+      "parts": {
+        "head": "",
+        "body": "SELECT a FROM t ORDER BY a​DESCOFFSET 1 ROWS",
+        "option": "",
+        "order": [
+          {
+            "name": "a",
+            "desc": true
+          }
+        ],
+        "orderNotByColumns": false
+      }
+    },
+    {
+      "sql": "SELECT 0x1F AS b, 1e AS f, $1 AS m, ¥2 AS y FROM t ORDER BY 1e1",
+      "parts": {
+        "head": "",
+        "body": "SELECT 0x1F AS b, 1e AS f, $1 AS m, ¥2 AS y FROM t",
+        "option": "",
+        "order": null,
+        "orderNotByColumns": true
+      }
+    },
+    {
+      "sql": "SELECT @@ROWCOUNT AS n, #t.a FROM #t ORDER BY #t.a",
+      "parts": {
+        "head": "",
+        "body": "SELECT @@ROWCOUNT AS n, #t.a FROM #t",
+        "option": "",
+        "order": null,
+        "orderNotByColumns": true
+      }
+    },
+    {
+      "sql": "SELECT aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa FROM t ORDER BY aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "parts": {
+        "head": "",
+        "body": "SELECT aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa FROM t",
+        "option": "",
+        "order": [
+          {
+            "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "desc": false
           }
         ],

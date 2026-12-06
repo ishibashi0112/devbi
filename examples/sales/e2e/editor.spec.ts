@@ -435,9 +435,10 @@ test("the property panel: an explore tile reads the rows, its first layout writt
   expect((await arranged()).columns).toEqual(["金額"]);
 
   await page.getByRole("button", { name: "保存", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText("保存しました");
-  const saved = JSON.parse(readFileSync(salesFile, "utf8")).tiles.find((t: { id: string }) => t.id === "products");
-  expect(saved).toEqual({
+  // The status says 保存しました from the ⌘S above already: wait for the file itself.
+  const savedTile = () => JSON.parse(readFileSync(salesFile, "utf8")).tiles.find((t: { id: string }) => t.id === "products");
+  await expect.poll(() => savedTile().options?.layout?.group_by).toEqual(["地域"]);
+  expect(savedTile()).toEqual({
     id: "products",
     x: 3,
     y: 16,

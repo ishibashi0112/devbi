@@ -44,6 +44,8 @@ for (const [name, has] of [
 }
 
 test("the schedule is a list of days on a phone: one person's days kept on the device, an entry as a sheet", async ({ page }) => {
+  // a day outside the days shown: no 今日 mark, whatever day the test runs
+  await page.clock.setFixedTime(new Date("2026-11-20T10:00:00+09:00"));
   await page.goto("/#/schedule?from=2026-12-07&until=2026-12-14");
   const plan = page.locator('[data-tile="plan"]');
   const days = plan.locator(".devbi-sch-days > li");

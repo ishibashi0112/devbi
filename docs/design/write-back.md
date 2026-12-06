@@ -1,6 +1,6 @@
 # 設計: 書き戻し（自社のデータベースに入力する）
 
-- 状態: **作っているところ**。2026-12-05 に作成。同じ日に、持ち主が [一般企業でよく要る機能の検討](business-features.md) の線引きで「SQL ファイルで書き戻す」を選びました。2026-12-06 に [14 章](#14-決めること)をすべて勧めのとおりに決め（見本は「予定の入力」に変更）、[13 章](#13-作る順番pr-の分け方)の順で PR に分けて作っています。2 の「サーバーの中心（Node、SQLite・PostgreSQL）」を作りました。決まった形は [reference.md の「データベースに書き込む」](../reference.md#データベースに書き込む書き戻し) にあります（[deploying.md](../deploying.md) は 7 で書きます）。
+- 状態: **作っているところ**。2026-12-05 に作成。同じ日に、持ち主が [一般企業でよく要る機能の検討](business-features.md) の線引きで「SQL ファイルで書き戻す」を選びました。2026-12-06 に [14 章](#14-決めること)をすべて勧めのとおりに決め（見本は「予定の入力」に変更）、[13 章](#13-作る順番pr-の分け方)の順で PR に分けて作っています。2 の「サーバーの中心（Node、SQLite・PostgreSQL）」と、3 の「SQL Server・Oracle・MySQL」を作りました。決まった形は [reference.md の「データベースに書き込む」](../reference.md#データベースに書き込む書き戻し) にあります（[deploying.md](../deploying.md) は 7 で書きます）。
 - このフォルダ（`docs/design/`）のファイルは、ドキュメントのサイトのページになりません。
 - 関係する設計: [行レベル制御](row-level-security.md)（利用者、`:user.`、`-- roles:`、開発サーバーの `devUsers` をそのまま使う）、[SQL のデータセット](sql-datasets.md)（`-- param:`、`-- key:`、表の `options` をそのまま使う）。
 - 画面のイメージ（作りもののデータ、操作できる）: <https://claude.ai/artifact/KPQmakDdsbd2u6E2Jvcdhe>
@@ -417,7 +417,18 @@ await run({ id: r.id, version: r.version, result: "受注見込み" }); // → {
    - `CALL`・`EXEC` の答えは `{}`（`rows` なし）。Node の既定の記録は、サーバーのログに `書き戻し {…}` の 1 行。`createApiHandler` に `action(name, params, { user })` を足した（`run` と同じく、エラーに `status`）。
    - `devbi-serve --user-header` は、今までどおり読み取りを行レベルのモードにする（書き戻しのためだけにモードを外す形は作らなかった。要るとわかってから）。
    - 別の目でのレビューのあとに足したもの: PostgreSQL には、パラメーターのない文も拡張問い合わせで送る（`pg` 8.12 以降。PostgreSQL が 2 つ目の文を断るので、DevBI の読み違いがあっても 2 つ目は動かない）。PostgreSQL の `/* */` は入れ子で読み、`#`・`@`・数のあとの `$tag$` は引用符として読む（SQL Server の入れ子のコメントは、C# と一緒に 3 で）。SQLite のロック待ちは、サーバーを止めないように、少しずつ待ち直して 5 秒まで（だめなら `503`）、同じサーバーの書き込みは 1 つずつ。役割は、ファイルを読んですぐ確かめる（役割のない人に、接続先や書き間違いを見せない）。`-- log: no-values` では、記録の `error` にも値を書かない。数・日付・真偽の `optional` も、空の文字は NULL。`datetime` の範囲は、`…:00` と `…:00.000` を同じ時刻として比べる。文字の数は JavaScript の数え方のまま（SQL Server の `nvarchar` と同じで、列の長さを超えない）。
-3. **SQL Server・Oracle・MySQL** の書き込み（9 章）。CI のデータベースで、同じ操作が同じ結果になることを確かめる。
+3. **SQL Server・Oracle・MySQL** の書き込み（9 章）。CI のデータベースで、同じ操作が同じ結果になることを確かめる。 **作りました。** 作るときに決めたこと:
+   - SQL Server は、`;` がなくても続けて書いた文をすべて実行し、1 つの文だけを送る方法がない。そのため書ける文の確かめを SQL Server だけ強くした: 括弧の外の `SET`（UPDATE の最初の SET と MERGE の `UPDATE SET` 以外）、`SELECT`（`INSERT … SELECT` の最初と `UNION` などのあと以外）、`IF`・`WHILE`・`WAITFOR`・`PRINT`・`RAISERROR`・`RETURN`・`TRIGGER`・`TRAN` などを断る。入れ子のコメントも SQL Server と同じに読む（C# の読み方も一緒に変えた）。
+   - SQL Server は `SET XACT_ABORT ON`（どこでエラーになっても全部を取り消す）と `SET NOCOUNT OFF` で始め、変わった行の数は最後の数（トリガーの数は前に来る）。`MERGE` の終わりの `;` は DevBI が足す（文の終わりが `--` のコメントでもよいように、次の行に）。わざと出すエラーは番号 50000 以上（`THROW`・`RAISERROR`）、2627・2601 は同じキー、547 は外部キーか `CHECK`（文の中の英語の `CHECK` で分ける）。
+   - Oracle は `RAISE_APPLICATION_ERROR`（-20000〜-20999）の文だけを見せる。ORA-00001 は同じキー、ORA-02291・02292 は外部キー、ORA-02290 は `CHECK`。時間の上限で `break()` を送っても、ほかの人のロックを待つ文が止まらないことがある（帯域外の中断が届かないネットワーク）。そのときは 2 秒あとに答えを返し、文が終わってから取り消して接続を捨てる。
+   - MySQL・MariaDB は `START TRANSACTION` とプリペアドステートメント（2 つ目の文は送れない）。`SIGNAL`（1644）はそのまま見せる、1062 は同じキー、1451・1452 は外部キー、3819（MySQL）・4025（MariaDB）は `CHECK`。変わった行は「合った行」の数（`FOUND_ROWS`。同じ値に変えた行も数える。ほかのデータベースと同じ）。
+   - 外部キーの文は、両方の向き（ないものを指した、ほかから使われている行を消そうとした）に合う「関係するデータと合いません（ないものを指しているか、ほかのデータから使われています）」に変えた。データベースによって向きがわからないため。
+   - `CALL`・`EXEC` の答えは、ドライバーが数を返しても `{}`（プロシージャの中の行の数ではないため）。
+   - 別の目のレビューのあと（2026-12-06）: SQL Server が言葉をどこで区切るかを、SQL Server 2022 で BMP の全文字について確かめ、TypeScript と C# の読み方を合わせた（読み取りの確かめも）。数のすぐあとの言葉（`1DROP`、`1e1SELECT`、`1eSET`、`0xTRUNCATE`。SQL Server は `1e` も数と読む）、お金の記号のあと（`$1`、`¥` など通貨の記号 33 字）、SQL Server が空白と読む U+0085・U+200B のあとは、別の言葉。Oracle の `1f`・`1d`（`1fFOR UPDATE`）も数と読む。名前の中に続く文字は、空白と通貨の記号のほかの非 ASCII 文字（変えていない）。
+   - SQL Server でさらに断るもの: 引用符で囲んだ名前（`[sp_executesql]`、`[master].[sys].[xp_cmdshell]`）と、`sp_execute`・`sp_prepexec`・`sp_cursor…`・`sp_MSforeach…`・`sp_OA…`・`sp_configure`・`sp_start_job` など。`INSERT … VALUES (…)` のあとの `SELECT`。文が終わりうるところ（数、文字、パラメーター、`[名前]`、`)`、`.*`、`NULL`・`END`・`DEFAULT`・`CURRENT_TIMESTAMP`・`@@…` など）のあとの `(SELECT …)`（実際に 2 つ目の文として動くことを確かめた。ふつうの言葉のあとの `(` は関数の呼び出しで、エラーになる）。`ADD`、`END CONVERSATION`。`SEND`・`RECEIVE` は予約語でないので、名前が来るところ（`SET`・`WHERE`・`,` などのあと）では断らない。
+   - そのうえで、SQL Server の文が結果の行を返したら（`OUTPUT` 句の 1 つと `EXEC` は別）取り消してエラーにする。言葉の確かめで漏れた 2 つ目の文が `-- expect:` の数をごまかすのを止めるため（行の数は最後の文のものなので）。
+   - 時間の上限で止めると決めたあとは、文がちょうど終わっていても確定しない（SQL Server の取り消し、MySQL の `KILL QUERY` が、確定の最中に届かないように）。Oracle は、文が終わった時点で 2 つのタイマーを止める（確定の最中に「2 秒あと」が来て接続が戻らない、を防ぐ）。Oracle の接続が空くのを待つのも上限のうちで、空かなければ `503`（止まらない文が 4 つ残っても、5 つ目が 60 秒待って `500` にならない）。
+   - MySQL の `SIGNAL` で `MYSQL_ERRNO` を決めたもの（SQLSTATE `45000`）も `422`。SQL Server の 547 は、外部キーの言葉（`FOREIGN KEY`・`REFERENCE`）を先に見る（制約の名前に `CHECK` が入っていても間違えない）。
 4. **画面**: 表の行のボタン、入力のタイル、実行のあとの読み直し、`useDevbiAction`、`onAction`、開発サーバー（書き込み先の表示、`devUsers`）、`examples/sales` の見本と e2e。
 5. **表の中で直す**（spreadsheet-grid の編集、行ごとの実行、貼り付け）。
 6. **C#**: `api/action`、偽造防止トークン、パリティのテスト。

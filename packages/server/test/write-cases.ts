@@ -19,6 +19,8 @@ export interface WriteDatabase {
   rows(sql: string): Promise<unknown[][]>;
   /** The trigger that raises "この日はもう予約があります" when a visit is entered with the note 'ng'. */
   raising: string[];
+  /** A MERGE that adds `:code` to wb_results when it is not there (none where the database has no MERGE). */
+  merge?: string;
   /** A stored procedure `wb_close(id)` that closes a visit (none where the database has none). */
   procedure?: { create: string[]; call: string };
   close(): Promise<void>;
@@ -78,6 +80,7 @@ function writeProject(dir: string, db: WriteDatabase): void {
     elsewhere_admin: "-- connection: other\n-- roles: 管理\n-- expect: any\nDELETE FROM wb_visits WHERE 1 = 1",
   };
   if (db.procedure) actions.visit_close = `-- param: id integer\n-- roles: 営業\n${db.procedure.call}`;
+  if (db.merge) actions.result_add = `-- 結果の候補を足す（もうあれば何もしない）\n-- param: code text max=40\n-- roles: 管理\n-- expect: 0-1\n${db.merge}`;
   for (const [name, text] of Object.entries(api)) writeFileSync(path.join(dir, "api", `${name}.sql`), text);
   for (const [name, text] of Object.entries(actions)) writeFileSync(path.join(dir, "actions", `${name}.sql`), text);
 }
@@ -291,7 +294,7 @@ export function writeBackTests(label: string, connect: () => Promise<WriteDataba
         ],
         connection: "DEVBI_WRITE_DB",
       });
-      expect((await schema("admin")).actions!.map((a) => a.name)).toEqual(["broken", "visit_delete", "visit_mark", "visit_new"]);
+      expect((await schema("admin")).actions!.map((a) => a.name)).toEqual(["broken", ...(db.merge ? ["result_add"] : []), "visit_delete", "visit_mark", "visit_new"]);
       expect((await schema()).actions).toEqual([]);
     });
 
@@ -300,6 +303,13 @@ export function writeBackTests(label: string, connect: () => Promise<WriteDataba
       await expect(api.action("visit_result", { id: 1, version: 0, result: "不在" }, { user: USERS.sato! })).rejects.toMatchObject({ status: 409 });
       await expect(api.action("visit_result", {}, {})).rejects.toMatchObject({ status: 401 });
       expect(records.map((r) => r.status)).toEqual([200, 409, 401]);
+    });
+
+    it("MERGE: adds a row once, then none", async () => {
+      if (!db.merge) return;
+      expect(await ask({ name: "result_add", params: { code: "成約" } }, "admin")).toEqual({ status: 200, body: { rows: 1 } });
+      expect(await ask({ name: "result_add", params: { code: "成約" } }, "admin")).toEqual({ status: 200, body: { rows: 0 } });
+      expect((await db.rows("SELECT code FROM wb_results")).map((r) => r[0]).sort()).toEqual(["不在", "受注見込み", "成約"].sort());
     });
 
     it("a stored procedure: no rows to count, no -- expect:", async () => {

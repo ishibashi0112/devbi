@@ -1356,7 +1356,7 @@ SELECT u.region AS region, u.dept AS dept, u.roles AS roles
 
 画面から自社のデータベースに書き込むときは、サーバーに置いた `actions/<名前>.sql` に、書き込む文を 1 つ書きます（1 つのファイルが 1 つの操作）。ブラウザが送るのは、操作の名前とパラメーターの値だけです。読み取りの `api/*.sql` とは、フォルダ（`actions/`）、口（`POST …/api/action`）、データベースのユーザー（`DEVBI_WRITE_DB`）を分けます。`actions/` がなければ、今までと同じ読み取りだけのサーバーです。設計の考え方は [設計書](design/write-back.md) にあります。
 
-今は、Node のサーバー（`createApiHandler`、`devbi-serve`、開発サーバー）の API と、SQLite・PostgreSQL への書き込みまでです。画面の部品（表の行のボタン、入力のタイル）、SQL Server・Oracle・MySQL、C# は、このあと足します（[設計書の作る順番](design/write-back.md#13-作る順番pr-の分け方)）。
+今は、Node のサーバー（`createApiHandler`、`devbi-serve`、開発サーバー）の API と、SQLite・PostgreSQL・SQL Server・Oracle・MySQL への書き込みまでです。画面の部品（表の行のボタン、入力のタイル）と C# は、このあと足します（[設計書の作る順番](design/write-back.md#13-作る順番pr-の分け方)）。
 
 ```sql
 -- 訪問の結果を入れる。担当の本人だけ。
@@ -1412,9 +1412,12 @@ POST …/api/action
 
 - 表の形と権限を変える言葉: `CREATE`、`ALTER`、`DROP`、`TRUNCATE`、`RENAME`、`GRANT`、`REVOKE`、`DENY`
 - トランザクションを自分で動かす言葉: `BEGIN`、`COMMIT`、`ROLLBACK`、`SAVEPOINT`（DevBI が始めて、確定します）
-- 文字から SQL を作って実行するもの: `EXEC (…)`・`EXEC '…'`、`sp_executesql`、`EXECUTE IMMEDIATE`、`PREPARE`
-- 外に出るもの、サーバーを動かすもの: `OPENROWSET`、`OPENDATASOURCE`、`OPENQUERY`、`xp_` で始まる名前、`USE`、`SHUTDOWN`、`KILL`、`BACKUP`、`RESTORE`、`DBCC`、`ATTACH`、`PRAGMA`、`LOCK`、`DECLARE` など
-- `SELECT … INTO`、`RETURNING … INTO`、2 つ目の文（`;` のあとの文や、SQL Server の `;` なしで続けた `UPDATE … DELETE …`。`INSERT`・`UPDATE`・`DELETE`・`MERGE`・`CALL`・`EXEC` は文の最初にだけ書けます。MERGE の `THEN UPDATE` や `ON CONFLICT DO UPDATE` は別です）
+- 文字から SQL を作って実行するもの: `EXEC (…)`・`EXEC '…'`、`sp_executesql`・`sp_execute`・`sp_prepexec` などと `sp_cursor`・`sp_MSforeach` で始まる名前、`EXECUTE IMMEDIATE`、`PREPARE`
+- 外に出るもの、サーバーを動かすもの: `OPENROWSET`、`OPENDATASOURCE`、`OPENQUERY`、`xp_`・`sp_OA` で始まる名前、`sp_configure`、`sp_start_job`、`sp_addlinkedserver` など、`USE`、`SHUTDOWN`、`KILL`、`BACKUP`、`RESTORE`、`DBCC`、`ATTACH`、`PRAGMA`、`LOCK`、`DECLARE` など。名前は、`master.dbo.xp_cmdshell` のように点のあとでも、`[sp_executesql]` のように引用符で囲んでも断ります
+- `SELECT … INTO`、`RETURNING … INTO`、2 つ目の文（`;` のあとの文や、SQL Server の `;` なしで続けた `UPDATE … DELETE …`。`INSERT`・`UPDATE`・`DELETE`・`MERGE`・`CALL`・`EXEC` は文の最初にだけ書けます。MERGE の `THEN UPDATE` や `ON CONFLICT DO UPDATE` は別です。`INSERT … EXEC` も断ります）
+- SQL Server では、括弧の外の `SET`（UPDATE の最初の `SET` と、MERGE の `UPDATE SET` は別）、`SELECT`（`INSERT … SELECT` の最初と、`UNION` などのあとは別。`INSERT … VALUES (…)` のあとは別の文です）、`IF`・`WHILE`・`WAITFOR`・`PRINT`・`RAISERROR`・`RETURN`・`TRIGGER`・`ADD`・`END CONVERSATION` などの文を始める言葉も断ります。`SEND`・`RECEIVE` は、`SET`・`WHERE`・`,`・`=` などのあと（列の名前）でなければ断ります。SQL Server は `;` がなくても、続けて書いた文をすべて実行するためです
+- SQL Server では、文が終わりうるところのあとの `(SELECT …)` も 2 つ目の文として断ります（`… WHERE id = 1 (SELECT …)`。数、文字、パラメーター、`[名前]`、`)`、`NULL`、`END`、`DEFAULT` などのあと）。`= (SELECT …)`、`IN (SELECT …)`、`ISNULL((SELECT …), 0)` のような副問い合わせと関数の引数、`INSERT INTO t (a, b) (SELECT …)` は書けます
+- SQL Server が読むとおりに区切って確かめます: 数のすぐあとの言葉（`1DROP` は 1 と DROP、`1e1SELECT` は 1e1 と SELECT、`0xTRUNCATE` は 0x と TRUNCATE）、お金の記号のあと（`$1DELETE`、`¥DELETE`）、SQL Server が空白と読む U+0085・U+200B（見えない空白）のあとの言葉も 1 つの言葉です。読み取りの確かめ（`api/*.sql`）も同じです
 - `WHERE` のない `UPDATE`・`DELETE`（全部の行を変えたいときも `WHERE 1 = 1` とわざと書きます）
 
 込み入った処理（2 つ以上の表を順に変える、在庫を引き当てる）は、データベースの側のストアドプロシージャに書いて、`CALL` か `EXEC` で呼びます。
@@ -1443,7 +1446,7 @@ POST …/api/action
 - 1 行の `INSERT … VALUES (…)` は、書かなければ `1` です。`INSERT … SELECT`、`ON CONFLICT`、`ON DUPLICATE KEY UPDATE`、`INSERT OR IGNORE`・`INSERT IGNORE`、2 行以上の `VALUES` は、行の数が決まらないので書きます。UPDATE・DELETE・MERGE は、書かなければエラーです。
 - `CALL`・`EXEC` には書けません（データベースが変わった行の数を正しく返さないため）。確かめはストアドプロシージャの中に書き、合わなければエラーを出します（下）。答えに `rows` はありません。
 - **同時に直したとき**は、版の列で止めます。表を読むときに `version` も読み、操作に渡して `WHERE … AND version = :version` で書き、`version = version + 1` で進めます。別の人が先に直していれば変わる行が 0 になり、`-- expect: 1` で止まります。行が本人のものでない（`AND owner = :user.id`）ときも同じです。
-- PostgreSQL と SQLite の `ON CONFLICT … DO UPDATE` は、足しても変えても 1 行です。MySQL の `ON DUPLICATE KEY UPDATE` は、変えた行を 2 と数えます（`-- expect: 1+`）。
+- PostgreSQL と SQLite の `ON CONFLICT … DO UPDATE` は、足しても変えても 1 行です。MySQL の `ON DUPLICATE KEY UPDATE` は、変えた行を 2 と数えます（`-- expect: 1+`）。`MERGE` は、足した行と変えた行の数です。
 
 #### 利用者に見せるエラー
 
@@ -1452,9 +1455,15 @@ POST …/api/action
 | データベース | わざと出すエラー |
 | --- | --- |
 | PostgreSQL | `RAISE EXCEPTION 'この日はもう予約があります';`（SQLSTATE `P0001`） |
+| SQL Server | `THROW 50001, N'この日はもう予約があります', 1;`、`RAISERROR(N'…', 16, 1)`（エラー番号 50000 以上） |
+| Oracle | `RAISE_APPLICATION_ERROR(-20001, 'この日はもう予約があります');`（-20000〜-20999。後ろの `ORA-06512` などの行は見せません） |
+| MySQL・MariaDB | `SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'この日はもう予約があります';` |
 | SQLite | トリガーの中の `RAISE(ABORT, 'この日はもう予約があります')` |
 
-表の決まりに合わないときも `422` で、決まった文にします: 同じキーの 2 つ目は「同じものがもうあります」、外部キーは「関係するデータがありません」、`CHECK` は「値がデータベースの決まりに合いません」（データベースの文はサーバーのログに）。SQLite の外部キーは、書き込み用の接続で確かめます。
+表の決まりに合わないときも `422` で、決まった文にします: 同じキーの 2 つ目は「同じものがもうあります」、外部キーは「関係するデータと合いません（ないものを指しているか、ほかのデータから使われています）」、`CHECK` は「値がデータベースの決まりに合いません」（データベースの文はサーバーのログに）。SQLite の外部キーは、書き込み用の接続で確かめます。
+
+- MySQL の `SIGNAL` は、`SET MYSQL_ERRNO = 5001` のように番号を決めても、SQLSTATE が `45000` なら `422` です。
+- 番号だけで見分けるので、データベースやそのパッケージが出す、その番号の範囲のエラー（SQL Server の 50000 以上、Oracle の -20000〜-20999）も、その文のまま見せます。
 
 #### 接続先（`DEVBI_WRITE_DB`）
 
@@ -1464,12 +1473,23 @@ POST …/api/action
 | 書き込み | `DEVBI_WRITE_DB`、`DEVBI_WRITE_DB_<名前>` | 入力用の表への INSERT・UPDATE（要るときだけ DELETE）、決めたストアドプロシージャの EXECUTE。SELECT は `WHERE` で読む表だけ |
 
 - `actions/*.sql` は、書き込み用の変数だけを使います。**`DEVBI_DB` には戻りません。** その変数がなければ、その操作は使えません（`api/schema` に出さず、呼ぶと `404`。サーバーのログに 1 度だけ理由を出す）。
-- 今、書き込めるのは SQLite と PostgreSQL です。書き込み用の変数が SQL Server・Oracle・MySQL を指す操作は、`api/schema` に `error` 付きで出て、呼ぶと `500` です（あとの版で書けるようにします）。
+- 読み取りと同じ、SQLite・PostgreSQL・SQL Server・Oracle・MySQL（MariaDB）に書けます。
 - 書き方は読み取りの[接続先](#接続先)と同じです（`sqlite:db/work.sqlite`、`postgres://…`）。SQLite は、読み取りと同じファイルでもかまいません（読み取りは読み取り専用で開くため）。ファイルがなければ作らずにエラーです。
 - **開発サーバーの `.env.local` は、開発用のデータベースを指します。** 開発サーバーで画面を試すだけで、本物のデータが変わるためです。
-- トランザクションは、SQLite が `BEGIN IMMEDIATE`、PostgreSQL が `BEGIN` と `SET LOCAL statement_timeout` です。
-- 時間の上限は、PostgreSQL は読み取りと同じ（`--timeout`）です。SQLite は、ほかのプロセスの書き込みが終わるのを 5 秒まで待ち（そのあいだもサーバーはほかのリクエストに答えます）、終わらなければ何も書かずに `503` です。同じサーバーの中の書き込みは、1 つずつ順に行います。
-- 文は 1 つだけ送ります。PostgreSQL には、2 つ目の文を断る形（拡張問い合わせ）で送るので、コメントや引用符の読み違いがあっても、2 つ目の文は動きません（`pg` は 8.12 以降が要ります）。
+- 操作ごとに 1 つのトランザクションで、変わった行の数を見てから確定か取り消しをします。
+
+| データベース | トランザクション | 時間の上限 |
+| --- | --- | --- |
+| SQLite | `BEGIN IMMEDIATE`。同じサーバーの中の書き込みは 1 つずつ順に | ほかのプロセスの書き込みが終わるのを 5 秒まで待ち（そのあいだもサーバーはほかのリクエストに答えます）、終わらなければ何も書かずに `503` |
+| PostgreSQL | `BEGIN` と `SET LOCAL statement_timeout` | 読み取りと同じ（`--timeout`） |
+| SQL Server | `SET XACT_ABORT ON` で始め、どこかでエラーになれば全部を取り消す。`MERGE` の終わりの `;` は DevBI が足す | `--timeout` で止めて取り消す |
+| Oracle | 文から確定（か取り消し）まで（`autoCommit` は使わない） | `--timeout` で止めて取り消す。ほかの人のロックを待っている文が止まらないとき（ネットワークによる）は、2 秒あとに答えを返し、文が終わったときに取り消して、接続を捨てる。接続が空くのを待つのも上限のうちで、空かなければ何も書かずに `503` |
+| MySQL・MariaDB | `START TRANSACTION`。表は InnoDB が要る（MyISAM は取り消せません） | `--timeout` で止めて（`KILL QUERY`）取り消す |
+
+- 止めると決めたあとは、文がちょうど終わっていても確定しません（取り消して、時間切れのエラー）。
+- 書き込みの接続は、接続先ごとに 4 本までです。同時に 5 つ目の書き込みが来ると、どれかが終わるまで待ちます。Oracle で止まらない文が 4 つ残ると、その文が終わるまで、ほかの書き込みは `503` です。
+- 文は 1 つだけ送ります。PostgreSQL には 2 つ目の文を断る形（拡張問い合わせ。`pg` は 8.12 以降が要ります）で、MySQL にはプリペアドステートメントで送ります。Oracle も 1 つの文しか実行しません。SQL Server は続けて書いた文をすべて実行するので、上の「断るもの」で止めます。そのうえで、SQL Server の文が結果の行を返したら（`OUTPUT` 句の 1 つと、`EXEC` のプロシージャの結果は別）、2 つ目の文があったとみて、取り消してエラーにします。行を返すトリガー（SQL Server では古い書き方）があっても、このエラーになります。
+- 変わった行の数は、条件に合った行の数です（MySQL も、同じ値に変えた行を数えます）。トリガーが変えた行は数えません。
 - ブラウザが途中でやめても、書き込みは最後まで行って確定（か取り消し）します。
 
 #### 利用者と役割
@@ -1614,7 +1634,7 @@ npx devbi-serve --dir .     # http://127.0.0.1:8080/
 | `413` | `{ "error": "…" }` | 本文が 256 KB より大きい |
 | `415` | `{ "error": "…" }` | JSON でない |
 | `422` | `{ "error": "この日はもう予約があります" }` | SQL がわざと出したエラー、表の決まり（同じキー、外部キー、`CHECK`） |
-| `500` | `{ "error": "…" }` | `actions/*.sql` の書き方の間違い、まだ書けないデータベース、そのほか（くわしくはサーバーのログ） |
+| `500` | `{ "error": "…" }` | `actions/*.sql` の書き方の間違い、時間の上限、そのほか（くわしくはサーバーのログ） |
 | `503` | `{ "error": "…" }` | データベースが混んでいる（`queueTimeoutMs` のあいだ空かなかった、SQLite のほかの書き込みが 5 秒で終わらなかった）。何も書いていない |
 
 - `params` の値は `api/query` と同じ形です。`optional` のパラメーターは送らなくてもかまいません（NULL）。本文は 256 KB まで。

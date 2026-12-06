@@ -27,11 +27,15 @@ interface Syntax {
   dollar: boolean;
   /** Oracle: q'[...]', q'{...}', q'!...!'. */
   qQuote: boolean;
-  /** PostgreSQL: a `/* *\/` inside a `/* *\/` comment is nested, and the outer one ends at its own `*\/`. */
+  /** PostgreSQL, SQL Server: a `/* *\/` inside a `/* *\/` comment is nested, and the outer one ends at its own `*\/`. */
   nested: boolean;
+  /** SQL Server: `1e` and `1e+` are whole numbers (a float without exponent digits), so `1eSET` is 1e and SET. */
+  tsqlNumbers: boolean;
+  /** Oracle: `1f` and `1d` are numbers (BINARY_FLOAT, BINARY_DOUBLE), so `1fFOR` is 1f and FOR. */
+  numberSuffix: boolean;
 }
 
-const PLAIN: Syntax = { backslash: false, mysqlComments: false, brackets: false, dollar: false, qQuote: false, nested: false };
+const PLAIN: Syntax = { backslash: false, mysqlComments: false, brackets: false, dollar: false, qQuote: false, nested: false, tsqlNumbers: false, numberSuffix: false };
 
 /**
  * The ways the dialect's statements are read: the first splits the file, all of them are checked.
@@ -41,12 +45,11 @@ const PLAIN: Syntax = { backslash: false, mysqlComments: false, brackets: false,
 function syntaxes(dialect?: string): Syntax[] {
   switch (dialect) {
     case "mssql":
-      // SQL Server nests comments too: read so with the C# reference, with SQL Server's write-back (not yet)
-      return [{ ...PLAIN, brackets: true }];
+      return [{ ...PLAIN, brackets: true, nested: true, tsqlNumbers: true }];
     case "sqlite":
       return [{ ...PLAIN, brackets: true }];
     case "oracle":
-      return [{ ...PLAIN, qQuote: true }];
+      return [{ ...PLAIN, qQuote: true, numberSuffix: true }];
     case "postgres":
       return [{ ...PLAIN, dollar: true, nested: true }, { ...PLAIN, dollar: true, nested: true, backslash: true }];
     case "mysql":
@@ -57,9 +60,9 @@ function syntaxes(dialect?: string): Syntax[] {
         { ...PLAIN, backslash: true, mysqlComments: true },
         { ...PLAIN, mysqlComments: true },
         { ...PLAIN, brackets: true },
-        { ...PLAIN, brackets: true, nested: true },
+        { ...PLAIN, brackets: true, nested: true, tsqlNumbers: true },
         { ...PLAIN, dollar: true, nested: true },
-        { ...PLAIN, qQuote: true },
+        { ...PLAIN, qQuote: true, numberSuffix: true },
       ];
   }
 }
@@ -185,12 +188,39 @@ function commentEnd(src: string, i: number, syntax: Syntax): number {
   return i;
 }
 
-/** Letters, digits and _ $ # @ continue a name, and so do non-ASCII characters other than spaces (受注番号). */
-export const isNameChar = (c: string | undefined) => c !== undefined && (/[A-Za-z0-9_$#@]/.test(c) || (c > "\x7f" && !/\s/.test(c)));
+/**
+ * Spaces between words: JavaScript's `\s`, and the two more that SQL Server reads as a space, U+0085 (NEXT LINE) and
+ * U+200B (ZERO WIDTH SPACE).
+ */
+const SPACE = /[\s\u0085\u200b]/;
+/**
+ * Letters, digits and _ $ # @ continue a name, and so do non-ASCII characters other than spaces and currency signs
+ * (受注番号). SQL Server reads `¥1` and `€1` as money, and `¥SET` as money and SET: checked on SQL Server 2022 for every
+ * character of the BMP, these are the only non-ASCII characters after which it reads a word that follows as its own.
+ */
+export const isNameChar = (c: string | undefined) => c !== undefined && (/[A-Za-z0-9_$#@]/.test(c) || (c > "\x7f" && !/[\s\u0085\u200b\p{Sc}]/u.test(c)));
 /** isNameChar without # and @: PostgreSQL's operators, and MySQL's comment and variables (`a#b` is a and a comment). */
 const isPlainNameChar = (c: string | undefined) => c !== undefined && c !== "#" && c !== "@" && isNameChar(c);
 /** What continues a name in this way of reading. */
 const nameCharIn = (syntax: Syntax) => (syntax.dollar || syntax.mysqlComments ? isPlainNameChar : isNameChar);
+/** What starts a name: what continues one, but not a digit (a number) or `$` (SQL Server: `$1` is money). */
+const startsName = (c: string, nameChar: (c: string | undefined) => boolean) => nameChar(c) && !/[0-9$]/.test(c);
+
+const NUMBER = /(?:0[xX][0-9A-Fa-f]*|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)/y;
+const TSQL_NUMBER = /(?:0[xX][0-9A-Fa-f]*|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]*)?)/y;
+const SUFFIXED_NUMBER = /(?:0[xX][0-9A-Fa-f]*|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?[fFdD]?)/y;
+
+/**
+ * When a number starts at i: the index after it ends, as the database reads it. Otherwise i. A word may follow right
+ * after a number: `1DROP` is 1 and DROP, `1e1SELECT` is 1e1 and SELECT, `0xTRUNCATE` is 0x and TRUNCATE.
+ */
+function numberEnd(src: string, i: number, syntax: Syntax): number {
+  const c = src[i];
+  if (!(c !== undefined && c >= "0" && c <= "9") && !(c === "." && /[0-9]/.test(src[i + 1] ?? ""))) return i;
+  const re = syntax.tsqlNumbers ? TSQL_NUMBER : syntax.numberSuffix ? SUFFIXED_NUMBER : NUMBER;
+  re.lastIndex = i;
+  return re.exec(src) ? re.lastIndex : i;
+}
 
 /**
  * PostgreSQL: whether the text just before i is a name that `$tag$` at i would continue (`a$b$` is one name). A name
@@ -252,6 +282,8 @@ function scan(sql: string, syntax: Syntax): { words: string[]; semicolon: boolea
   const nameChar = nameCharIn(syntax);
   const wordAt = nameChar === isNameChar ? /^[A-Za-z_][A-Za-z0-9_$#@]*/ : /^[A-Za-z_][A-Za-z0-9_$]*/;
   let semicolon = false;
+  // the dot that ends a number (`1.`): a word after it is not a name after a dot
+  let numberDot = -1;
   let i = 0;
   while (i < sql.length) {
     const comment = commentEnd(sql, i, syntax);
@@ -265,12 +297,25 @@ function scan(sql: string, syntax: Syntax): { words: string[]; semicolon: boolea
       continue;
     }
     if (sql[i] === ";") semicolon = true;
-    const word = wordAt.exec(sql.slice(i, i + 256))?.[0];
-    if (word && !nameChar(sql[i - 1])) {
-      const upper = word.toUpperCase();
-      // a name right after a dot is a column or table name (o.update_date), not a keyword; seq.NEXTVAL still counts
-      if (!/\.\s*$/.test(sql.slice(Math.max(0, i - 8), i)) || upper === "NEXTVAL") words.push(upper);
-      i += word.length;
+    const number = numberEnd(sql, i, syntax);
+    if (number > i) {
+      if (sql[number - 1] === ".") numberDot = number - 1;
+      i = number;
+      continue;
+    }
+    if (startsName(sql[i]!, nameChar)) {
+      // the whole name (受注DROP is one name), and the word it starts with
+      let end = i + 1;
+      while (end < sql.length && nameChar(sql[end])) end++;
+      const word = wordAt.exec(sql.slice(i, end))?.[0];
+      if (word) {
+        const upper = word.toUpperCase();
+        // a name right after a dot is a column or table name (o.update_date), not a keyword; seq.NEXTVAL still counts
+        const from = Math.max(0, i - 8);
+        const dot = /\.\s*$/.exec(sql.slice(from, i));
+        if (!dot || from + dot.index === numberDot || upper === "NEXTVAL") words.push(upper);
+      }
+      i = end;
       continue;
     }
     i++;
@@ -413,12 +458,12 @@ function tokensWith(sql: string, syntax: Syntax, mysql: boolean): Token[] {
       continue;
     }
     const c = sql[i]!;
-    if (/\s/.test(c)) {
+    if (SPACE.test(c)) {
       i++;
       continue;
     }
     // N'…' (SQL Server, Oracle's national strings) and E'…' (PostgreSQL) are strings, not a word and a string
-    const prefixed = /[NnEeXxBb]/.test(c) && sql[i + 1] === "'" && !nameChar(sql[i - 1]);
+    const prefixed = /[NnEeXxBb]/.test(c) && sql[i + 1] === "'";
     const close = quoteEnd(sql, prefixed ? i + 1 : i, syntax);
     if (close > (prefixed ? i + 1 : i)) {
       const q = sql[prefixed ? i + 1 : i]!;
@@ -438,18 +483,20 @@ function tokensWith(sql: string, syntax: Syntax, mysql: boolean): Token[] {
         continue;
       }
     }
-    // a word: letters, digits and _ $ # @ (PostgreSQL, MySQL: not # @), and non-ASCII characters other than spaces (受注番号; not U+3000)
-    if ((/[A-Za-z_]/.test(c) || (c > "\x7f" && !/\s/.test(c))) && !nameChar(sql[i - 1])) {
-      let end = i + 1;
-      while (end < sql.length && end < i + 256 && nameChar(sql[end])) end++;
-      push("word", i, end);
-      i = end;
+    // a number as the database reads it: a word may follow right after it (`1DROP`)
+    const number = numberEnd(sql, i, syntax);
+    if (number > i) {
+      push("number", i, number);
+      i = number;
       continue;
     }
-    const num = /^\d+(?:\.\d*)?(?:[eE][+-]?\d+)?/.exec(sql.slice(i, i + 64))?.[0];
-    if (num) {
-      push("number", i, i + num.length);
-      i += num.length;
+    // a word: letters, digits and _ $ # @ (PostgreSQL, MySQL: not # @), and non-ASCII characters other than spaces and
+    // currency signs (受注番号; not U+3000)
+    if (startsName(c, nameChar)) {
+      let end = i + 1;
+      while (end < sql.length && nameChar(sql[end])) end++;
+      push("word", i, end);
+      i = end;
       continue;
     }
     if (c === "(") {
@@ -489,10 +536,46 @@ const WRITE_REFUSED = new Set([
   "PREPARE", "DECLARE", "USE", "SHUTDOWN", "KILL", "BACKUP", "RESTORE", "DBCC", "ATTACH", "DETACH", "PRAGMA", "LOCK",
   "UNLOCK", "VACUUM", "RECONFIGURE", "SETUSER",
 ]);
-/** Names refused after a dot too (`master.dbo.xp_cmdshell`): they run SQL from text or reach outside the database. */
-const WRITE_REFUSED_NAMES = new Set(["SP_EXECUTESQL", "OPENROWSET", "OPENDATASOURCE", "OPENQUERY"]);
+/**
+ * Names refused after a dot and in quotes too (`master.dbo.xp_cmdshell`, `[sp_executesql]`): they run SQL from text,
+ * change the server's settings or jobs, or reach outside the database. `XP_`, `SP_OA`, `SP_MSFOREACH` and `SP_CURSOR`
+ * start more of them.
+ */
+const WRITE_REFUSED_NAMES = new Set([
+  "SP_EXECUTESQL", "SP_EXECUTE", "SP_PREPARE", "SP_PREPEXEC", "SP_PREPEXECRPC", "SP_UNPREPARE", "SP_CONFIGURE", "SP_START_JOB",
+  "SP_ADDEXTENDEDPROC", "SP_ADDLINKEDSERVER", "SP_ADDLINKEDSRVLOGIN", "SP_SERVEROPTION", "SP_SETAPPROLE", "OPENROWSET",
+  "OPENDATASOURCE", "OPENQUERY",
+]);
+const isRefusedName = (upper: string) => WRITE_REFUSED_NAMES.has(upper) || /^(XP_|SP_OA|SP_MSFOREACH|SP_CURSOR)/.test(upper);
+/** A quoted name's text without its quotes (`[a]]b]` is a]b). */
+const unquoted = (t: Token) => t.text.slice(1, -1).replaceAll(t.text[t.text.length - 1]! + t.text[t.text.length - 1]!, t.text[t.text.length - 1]!);
 /** Words that start a statement: past the first word, only where the first one's own syntax has them. */
 const STATEMENT_WORDS = new Set(["INSERT", "UPDATE", "DELETE", "MERGE", "CALL", "EXEC", "EXECUTE"]);
+/**
+ * SQL Server: words that start a statement of their own (T-SQL needs no `;` between statements), refused past the first
+ * word outside parentheses. `FETCH` after `OFFSET … ROWS` is not one.
+ */
+const TSQL_STATEMENT_WORDS = new Set([
+  "IF", "WHILE", "WAITFOR", "PRINT", "RAISERROR", "GOTO", "RETURN", "BREAK", "CONTINUE", "REVERT", "OPEN", "FETCH", "CLOSE",
+  "DEALLOCATE", "CHECKPOINT", "READTEXT", "WRITETEXT", "UPDATETEXT", "BULK", "TRIGGER", "SAVE", "TRAN", "TRANSACTION", "ADD",
+]);
+/**
+ * SQL Server: statements that start with a word a column may be named (not reserved): a statement unless the word before
+ * is one a name follows (`SET send = 1`, `WHERE receive = 0`). END, GET and MOVE start one before CONVERSATION.
+ */
+const TSQL_UNRESERVED_STATEMENT_WORDS = new Set(["SEND", "RECEIVE"]);
+const NAME_FOLLOWS = new Set([
+  "SET", "WHERE", "AND", "OR", "NOT", "ON", "BY", "SELECT", "DISTINCT", "WHEN", "THEN", "ELSE", "CASE", "AS", "FROM", "JOIN",
+  "INTO", "UPDATE", "USING", "OUTPUT", "EXEC", "EXECUTE", "HAVING",
+]);
+/**
+ * SQL Server: what may end a statement right before a `(`, so that `(SELECT …)` after it is a statement of its own
+ * (`… WHERE id = 1 (SELECT …)`). After any other word, `(` is a function's (`ISNULL((SELECT …), 0)`); after `=`, `IN` or
+ * `,` it is a subquery. Checked on SQL Server 2022.
+ */
+const TSQL_ENDS_BEFORE_PAREN = new Set([
+  "NULL", "END", "DEFAULT", "CURRENT_TIMESTAMP", "CURRENT_USER", "SESSION_USER", "SYSTEM_USER", "USER", "IDENTITYCOL", "ROWGUIDCOL",
+]);
 /** Words after which an INSERT's or MERGE's INTO is not the table it writes (`INSERT … SELECT … INTO`). */
 const PAST_TARGET = new Set(["SELECT", "FROM", "VALUES", "SET", "WHERE", "RETURNING", "OUTPUT", "USING", "ON", "DEFAULT"]);
 
@@ -521,11 +604,35 @@ export function writeStatement(sql: string, dialect?: string): { kind?: WriteKin
     let intoSeen = false;
     let pastTarget = false;
     let where = false;
+    let setSeen = false;
+    let selectSeen = false;
+    let valuesSeen = false;
     for (let i = 1; i < toks.length; i++) {
       const t = toks[i]!;
+      if (t.kind === "name" && isRefusedName(unquoted(t).toUpperCase())) return { kind, problem: { code: "refused", word: t.text } };
+      // SQL Server: `(SELECT …)` where a statement may end before it is a statement of its own
+      if (dialect === "mssql" && t.depth === 0 && t.kind === "char" && t.text === "(") {
+        let inner = i + 1;
+        while (toks[inner]?.kind === "char" && toks[inner]!.text === "(") inner++;
+        if (toks[inner]?.kind === "word" && toks[inner]!.upper === "SELECT") {
+          const prev = toks[i - 1]!;
+          const before = toks[i - 2];
+          // INSERT INTO t (a, b) (SELECT …): the INSERT's own rows
+          const own = k === "insert" && !selectSeen && !valuesSeen && prev.kind === "char" && prev.text === ")";
+          const ends =
+            prev.kind === "number" || prev.kind === "string" || prev.kind === "param" || prev.kind === "name" ||
+            (prev.kind === "char" && (prev.text === ")" || (prev.text === "*" && before?.text === "."))) ||
+            (prev.kind === "word" &&
+              (TSQL_ENDS_BEFORE_PAREN.has(prev.upper) || prev.upper.startsWith("@") || before?.text === "$" ||
+                (prev.upper === "VALUES" && before?.kind === "word" && before.upper === "DEFAULT") ||
+                (before?.kind === "word" && (before.upper === "COLLATE" || before.upper === "FOR"))));
+          if (own) selectSeen = true;
+          else if (ends) return { kind, problem: { code: "late", word: "(SELECT" } };
+        }
+      }
       if (t.kind !== "word") continue;
       const w = t.upper;
-      if (WRITE_REFUSED_NAMES.has(w) || w.startsWith("XP_")) return { kind, problem: { code: "refused", word: t.text } };
+      if (isRefusedName(w)) return { kind, problem: { code: "refused", word: t.text } };
       const prev = toks[i - 1]!;
       if (prev.kind === "char" && prev.text === ".") continue;
       if (WRITE_REFUSED.has(w)) return { kind, problem: { code: "refused", word: w } };
@@ -544,6 +651,26 @@ export function writeStatement(sql: string, dialect?: string): { kind?: WriteKin
       }
       if (PAST_TARGET.has(w)) pastTarget = true;
       if (w === "WHERE" && t.depth === 0) where = true;
+      // SQL Server runs every statement of the text, with or without a `;` between them: a second one may start with
+      // SET or SELECT too. Outside parentheses, SET is UPDATE's own (its first SET, or right after UPDATE in a MERGE),
+      // and SELECT is an INSERT's (its first, or after UNION, EXCEPT, INTERSECT).
+      if (dialect === "mssql" && t.depth === 0) {
+        const before = prev.kind === "word" ? prev.upper : "";
+        const next = toks[i + 1]?.kind === "word" ? toks[i + 1]!.upper : "";
+        if (TSQL_STATEMENT_WORDS.has(w) && !(w === "FETCH" && (before === "ROWS" || before === "ROW"))) return { kind, problem: { code: "late", word: w } };
+        if (TSQL_UNRESERVED_STATEMENT_WORDS.has(w) && !(prev.kind === "char" && prev.text !== ")") && !NAME_FOLLOWS.has(before)) return { kind, problem: { code: "late", word: w } };
+        if ((w === "END" || w === "GET" || w === "MOVE") && next === "CONVERSATION") return { kind, problem: { code: "late", word: `${w} CONVERSATION` } };
+        if (w === "SET") {
+          if (!(before === "UPDATE" || (k === "update" && !setSeen))) return { kind, problem: { code: "late", word: w } };
+          setSeen = true;
+        }
+        if (w === "VALUES") valuesSeen = true;
+        // an INSERT's own SELECT: its first (not after VALUES: INSERT … VALUES (…) SELECT … is two statements), or after UNION …
+        if (w === "SELECT") {
+          if (!(k === "insert" && ((!selectSeen && !valuesSeen) || ["UNION", "ALL", "EXCEPT", "INTERSECT"].includes(before)))) return { kind, problem: { code: "late", word: w } };
+          selectSeen = true;
+        }
+      }
     }
     if ((k === "update" || k === "delete") && !where) return { kind, problem: { code: "no-where", word: first!.upper } };
   }
