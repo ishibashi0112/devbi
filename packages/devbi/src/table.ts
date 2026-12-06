@@ -1,7 +1,8 @@
 /**
  * The `options` of a table tile that reads a dataset (`query.dataset`, a report's table): which columns and in what
- * order, how each shows, groups, a totals row, the search box, and what a click on a row puts in the dashboard's
- * parameters. Shared by the browser (the table and its Excel sheet) and devbi-check.
+ * order, how each shows, groups, a totals row, the search box, what a click on a row puts in the dashboard's
+ * parameters, and the columns whose cells open another dashboard. Shared by the browser (the table and its Excel
+ * sheet) and devbi-check.
  */
 import type { FieldInfo, Row } from "./types.js";
 
@@ -12,6 +13,20 @@ export type ChipTone = (typeof CHIP_TONES)[number];
 /** What a group's row and the totals row show in a column. `count` is the number of rows. */
 export const TABLE_AGGREGATES = ["sum", "avg", "min", "max", "count"] as const;
 export type TableAggregate = (typeof TABLE_AGGREGATES)[number];
+
+/**
+ * Where a value given to another dashboard's parameter comes from: a column of the clicked row (its name), this
+ * dashboard's parameter (`{ "param": "開始日" }`), or a value written here (`{ "value": 1 }`).
+ */
+export type OpenValue = string | { param: string } | { value: string | number | boolean };
+
+/** A cell that opens another dashboard (SSRS's drill-through, 「レポートに移動」) with values for its parameters. */
+export interface TableOpen {
+  /** The dashboard's name (`dashboards/<name>.dash.json`). */
+  dashboard: string;
+  /** Its parameter → where the value comes from. */
+  params: Record<string, OpenValue>;
+}
 
 /** One column of `options.columns`: a column name alone, or with how it shows. */
 export interface TableColumn {
@@ -32,6 +47,8 @@ export interface TableColumn {
   agg?: TableAggregate;
   /** A data bar, a color scale, or status chips (value → tone). */
   style?: "bar" | "scale" | { chips: Record<string, ChipTone> };
+  /** A click on a cell of this column opens another dashboard (the cells show as links). */
+  open?: TableOpen;
 }
 
 export interface TableOptions {
@@ -54,7 +71,7 @@ export interface TableOptions {
 
 /** The keys of a dataset table's `options`. */
 export const TABLE_OPTION_KEYS = ["columns", "groupBy", "totals", "search", "click", "rows"] as const;
-const COLUMN_KEYS = ["field", "label", "format", "width", "align", "pin", "hidden", "filter", "agg", "style"] as const;
+const COLUMN_KEYS = ["field", "label", "format", "width", "align", "pin", "hidden", "filter", "agg", "style", "open"] as const;
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const list = (items: readonly string[]) => items.join("・");
@@ -187,7 +204,37 @@ function tableColumn(c: unknown, at: string, problems: string[]): TableColumn | 
       problems.push(`${at}.style は "bar"（データバー）・"scale"（色の濃さ）か { "chips": { "値": "good", … } } です`);
     }
   }
+  if (c.open !== undefined) {
+    const open = tableOpen(c.open, `${at}.open`, problems);
+    if (open) col.open = open;
+  }
   return col;
+}
+
+function tableOpen(o: unknown, at: string, problems: string[]): TableOpen | undefined {
+  const how = `${at} は { "dashboard": "ダッシュボードの名前", "params": { "そのパラメーター": "列の名前" } } で書きます`;
+  if (!isObject(o) || typeof o.dashboard !== "string" || o.dashboard === "") {
+    problems.push(how);
+    return undefined;
+  }
+  for (const key of Object.keys(o)) if (key !== "dashboard" && key !== "params") problems.push(`${at}.${key} はありません（dashboard と params だけ）`);
+  const params: Record<string, OpenValue> = {};
+  if (o.params !== undefined && !isObject(o.params)) problems.push(how);
+  for (const [name, v] of Object.entries(isObject(o.params) ? o.params : {})) {
+    if (typeof v === "string" && v !== "") params[name] = v;
+    else if (isObject(v) && Object.keys(v).length === 1 && typeof v.param === "string" && v.param !== "") params[name] = { param: v.param };
+    else if (isObject(v) && Object.keys(v).length === 1 && (typeof v.value === "string" || typeof v.value === "boolean" || (typeof v.value === "number" && Number.isFinite(v.value)))) {
+      params[name] = { value: v.value };
+    } else {
+      problems.push(`${at}.params.${name} は、列の名前か { "param": "このダッシュボードのパラメーター" } か { "value": 値 } です`);
+    }
+  }
+  return { dashboard: o.dashboard, params };
+}
+
+/** The columns of the clicked row a cell's `open` reads. */
+export function openColumns(open: TableOpen): string[] {
+  return Object.values(open.params).filter((v): v is string => typeof v === "string");
 }
 
 /**
@@ -204,6 +251,7 @@ export function tableColumnProblems(options: TableOptions, fields: readonly stri
   for (const c of options.columns ?? []) check("options.columns", c.field);
   for (const g of options.groupBy) check("options.groupBy", g);
   for (const col of Object.values(options.click?.params ?? {})) check("options.click", col);
+  for (const c of options.columns ?? []) for (const col of c.open ? openColumns(c.open) : []) check(`options.columns の「${c.field}」の open`, col);
   return problems;
 }
 

@@ -233,12 +233,17 @@ describe("report definitions", () => {
 });
 
 describe("convertReport", () => {
-  it("writes the example report in examples/sales the way the files there are (re-run devbi-ssrs to update them)", () => {
-    const rdl = readFileSync(path.join(SALES, "ssrs/受注一覧.rdl"));
-    const c = convertReport(readRdl(rdl), { name: "受注一覧", source: "ssrs/受注一覧.rdl", connections: { 販売DB: "" } });
-    expect(c.files.map((f) => f.path)).toEqual(["dashboards/受注一覧.dash.json", "api/受注一覧.受注.sql", "api/受注一覧.地域一覧.sql", "ssrs/受注一覧.md"]);
-    for (const f of c.files) expect([f.path, f.text]).toEqual([f.path, readFileSync(path.join(SALES, f.path), "utf8")]);
-    expect(todos(c)).toHaveLength(3);
+  it("writes the example reports in examples/sales the way the files there are (re-run devbi-ssrs to update them)", () => {
+    const dashboards = new Set(["受注一覧", "受注明細"]);
+    const moved = (name: string) =>
+      convertReport(readRdl(readFileSync(path.join(SALES, `ssrs/${name}.rdl`))), { name, source: `ssrs/${name}.rdl`, connections: { 販売DB: "" }, dashboards });
+    const list = moved("受注一覧");
+    const lines = moved("受注明細");
+    expect(list.files.map((f) => f.path)).toEqual(["dashboards/受注一覧.dash.json", "api/受注一覧.受注.sql", "api/受注一覧.地域一覧.sql", "ssrs/受注一覧.md"]);
+    expect(lines.files.map((f) => f.path)).toEqual(["dashboards/受注明細.dash.json", "api/受注明細.明細.sql", "ssrs/受注明細.md"]);
+    for (const f of [...list.files, ...lines.files]) expect([f.path, f.text]).toEqual([f.path, readFileSync(path.join(SALES, f.path), "utf8")]);
+    expect(todos(list)).toHaveLength(2);
+    expect(todos(lines)).toEqual([]);
   });
 
   it("moves parameters: types, labels, defaults, choices, blank and hidden", () => {
@@ -344,7 +349,7 @@ describe("convertReport", () => {
     expect(t).toContainEqual(expect.stringContaining("パラメーター R: 既定値をデータセット Rs の code から取っていました"));
   });
 
-  it("moves a table: labels, formats, groups, totals, hidden columns; leaves expressions, calculated fields and drill-throughs to a person", () => {
+  it("moves a table: labels, formats, groups, totals, hidden columns, drill-throughs; leaves expressions and calculated fields to a person", () => {
     const c = convert(
       report({
         dataSets: [
@@ -397,7 +402,7 @@ describe("convertReport", () => {
             { field: "day", label: "日" },
             { field: "amount", label: "金額", format: "$#,##0.00", agg: "sum" },
             { field: "rate", label: "率", format: "0.0%", agg: "avg" },
-            { field: "code", label: "コード", hidden: true },
+            { field: "code", label: "コード", hidden: true, open: { dashboard: "明細", params: { code: "code" } } },
           ],
           groupBy: ["region"],
           totals: true,
@@ -406,9 +411,58 @@ describe("convertReport", () => {
     ]);
     expect(d.apply).toBe("button");
     const t = todos(c);
-    expect(t).toContainEqual(expect.stringContaining("表 Tablix1 の「コード」の列: クリックでレポート /営業/明細 を開いていました（code ← Fields!Code1.Value）"));
+    expect(c.notes.map((n) => n.text)).toContain("表 Tablix1 の「コード」の列: クリックでレポート /営業/明細 を開いていたので、セルのクリックでダッシュボード 明細 を開く形（open）にしました。");
     expect(t).toContainEqual(expect.stringContaining("表 Tablix1: tax は計算フィールド（=Fields!amount.Value * 0.1）なので移していません"));
     expect(t).toContainEqual(expect.stringContaining(`表 Tablix1 の「名前」の列: 式（=Fields!region.Value & "様"）は移していません`));
+  });
+
+  it("moves drill-throughs: the row's fields, this report's parameters and written values; says what it cannot move", () => {
+    const action = (report: string, params: string) => `<Action><Drillthrough><ReportName>${report}</ReportName><Parameters>${params}</Parameters></Drillthrough></Action>`;
+    const actions = (...a: string[]) => `<ActionInfo><Actions>${a.join("")}</Actions></ActionInfo>`;
+    const p = (name: string, value: string, omit = "") => `<Parameter Name="${name}"><Value>${esc(value)}</Value>${omit}</Parameter>`;
+    const passed = [
+      p("a", "=Fields!a.Value"),
+      p("from", "=Parameters!From.Value"),
+      p("kind", "=1"),
+      p("flag", "=True"),
+      p("text", "01"),
+      p("user", "=Fields!b.Value"),
+      p("skip", "=Fields!b.Value", "<Omit>true</Omit>"),
+      p("calc", "=Fields!calc.Value"),
+      p("expr", "=Fields!a.Value & Fields!b.Value"),
+      p("hidden", "=Parameters!Hidden.Value"),
+    ].join("");
+    const xml = report({
+      dataSets: [{ name: "D", sql: "SELECT a, b, c FROM t WHERE d >= @from", params: { "@from": "=Parameters!From.Value" }, fields: ["a", "b", "c", { name: "calc", value: "=1" }] }],
+      params: [param("From", "<DataType>DateTime</DataType>"), param("Hidden", "<DataType>String</DataType><Hidden>true</Hidden>")].join(""),
+      items: tablix({
+        dataSet: "D",
+        header: ["A", "B", "C"],
+        detail: [
+          { value: "=Fields!a.Value", extra: actions(action("/販売/明細", passed), action("Other", "")) },
+          { value: "=Fields!b.Value", extra: actions(action(`=IIf(true, "x", "y")`, "")) },
+          "=Fields!c.Value",
+        ],
+      }),
+    });
+    const c = convertReport(readRdl(enc(xml)), { name: "r", source: "r.rdl", connections: { Sales: "" }, dashboards: new Set(["r"]) });
+    const columns = dash(c).tiles[0].options.columns;
+    expect(columns[0]).toEqual({
+      field: "a",
+      label: "A",
+      open: { dashboard: "明細", params: { a: "a", from: { param: "From" }, kind: { value: 1 }, flag: { value: true }, text: { value: "01" }, user_: "b" } },
+    });
+    expect(columns[1]).toEqual({ field: "b", label: "B" });
+    expect(() => defineDashboard(dash(c), "r")).not.toThrow();
+    expect(todos(c)).toEqual([
+      "表 Tablix1 の「A」の列: クリックでレポート /販売/明細 を開きます。そのレポートも devbi-ssrs で移してください（dashboards/明細.dash.json）。",
+      "表 Tablix1: calc は計算フィールド（=1）なので移していません。SQL に列として書いてください。",
+      "表 Tablix1 の「A」の列: クリックで開くレポートのパラメーター expr の値が式（=Fields!a.Value & Fields!b.Value）でした。移していません（SQL の列にすれば、列の名前で渡せます）。",
+      "表 Tablix1 の「A」の列: クリックで開くレポートが 2 つ以上ありました。DevBI のセルが開くのは 1 つなので、Other は移していません。",
+      `表 Tablix1 の「B」の列: クリックで開くレポートが式（=IIf(true, "x", "y")）でした。移していません。`,
+      "パラメーター Hidden は、表のデータセットとその候補のクエリで使われていないので、欄を作っていません（表の絞り込みや式で使っていたなら、SQL の WHERE に書いてください）。",
+      "表 Tablix1 の「A」の列: クリックでレポート 明細 を開くとき、パラメーター Hidden の値を hidden に渡していました。Hidden はこのダッシュボードの欄にないので、渡していません。",
+    ]);
   });
 
   it("leaves matrices, charts, subreports, filters and hidden-by-expression columns to a person", () => {

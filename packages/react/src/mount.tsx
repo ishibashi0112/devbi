@@ -27,6 +27,13 @@ export interface MountOptions {
   params?: Record<string, unknown>;
   /** Called with every parameter's value when one changes. */
   onParamsChange?: (values: Record<string, ParamValue>) => void;
+  /**
+   * Opens another dashboard: a click on a table cell whose column has `open` (SSRS's drill-through). Mount it with
+   * `{ dashboard: name, params, readAtOnce: true }`, here or elsewhere. Without it, such cells are not links.
+   */
+  onOpenDashboard?: (name: string, params: Record<string, ParamValue>) => void;
+  /** Read at once even with `"onOpen": "wait"` (opened from another dashboard's cell, with values). */
+  readAtOnce?: boolean;
 }
 
 export interface MountedDashboard {
@@ -94,6 +101,8 @@ export function mountDashboard(element: Element, project: Project, options: Moun
       {...(options.theme ? { theme: options.theme } : {})}
       {...(options.params ? { params: options.params } : {})}
       {...(options.onParamsChange ? { onParamsChange: options.onParamsChange } : {})}
+      {...(options.onOpenDashboard ? { onOpenDashboard: options.onOpenDashboard } : {})}
+      {...(options.readAtOnce ? { readAtOnce: true } : {})}
     />,
   );
   return {

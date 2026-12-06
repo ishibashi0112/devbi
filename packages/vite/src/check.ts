@@ -8,6 +8,7 @@ import type { ApiHandler, DevBIUser, RowLevelMode } from "@devbi/server";
 import * as arrow from "apache-arrow";
 import {
   apiCalls,
+  checkParamValues,
   checkQuery,
   compileQuery,
   defaultRequests,
@@ -797,6 +798,24 @@ async function checkOnce(dir: string, options: CheckOptions, as?: { name: string
               fail(
                 `options.click の ${lost.join("・")} はこのダッシュボードのパラメーターにありません（dash.json の params に type を書くか、そのパラメーターを使うデータセットの表を置いてください）`,
               );
+            // A cell that opens another dashboard: that dashboard, its parameters, and the values given to them.
+            for (const c of opts.columns ?? []) {
+              if (!c.open) continue;
+              const at = `options.columns の「${c.field}」の open`;
+              const other = dashboards.find((d) => d.dashboard.name === c.open!.dashboard)?.dashboard;
+              if (!other) {
+                // Not yet there (a report moved from SSRS before the one it opens): the table shows, without links.
+                add("warning", file, `${where(t)}: ${at}: ダッシュボード ${c.open.dashboard} がありません（dashboards/${c.open.dashboard}.dash.json）。作るまで、この列のセルはリンクになりません`);
+                continue;
+              }
+              const list = dashboardParams(other, datasetFiles.datasets).params;
+              const unknown = Object.keys(c.open.params).filter((n) => !list.some((p) => p.name === n));
+              if (unknown.length) fail(`${at}: ダッシュボード ${other.name} にパラメーター ${unknown.join("・")} がありません${list.length ? `（あるのは ${list.map((p) => p.name).join("・")}）` : ""}`);
+              const here = Object.values(c.open.params).flatMap((v) => (typeof v === "object" && "param" in v && !bar.some((p) => p.name.toLowerCase() === v.param.toLowerCase()) ? [v.param] : []));
+              if (here.length) fail(`${at}: このダッシュボードにパラメーター ${here.join("・")} がありません`);
+              const written = Object.fromEntries(Object.entries(c.open.params).flatMap(([n, v]) => (typeof v === "object" && "value" in v && list.some((p) => p.name === n) ? [[n, v.value]] : [])));
+              for (const p of checkParamValues(list, written).problems) fail(`${at}: ${p}`);
+            }
           }
           let columnsNote = "";
           if (info) {

@@ -81,5 +81,18 @@
     "columns": [
       { "name": "地域", "type": "string" }
     ]
+  },
+  "受注明細.明細": {
+    "sql": "44ef95fa027eeda5",
+    "columns": [
+      { "name": "行番号", "type": "int" },
+      { "name": "受注日" },
+      { "name": "顧客", "type": "string" },
+      { "name": "商品分類", "type": "string" },
+      { "name": "商品", "type": "string" },
+      { "name": "数量", "type": "int" },
+      { "name": "単価", "type": "int" },
+      { "name": "金額" }
+    ]
   }
 }

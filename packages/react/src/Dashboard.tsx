@@ -247,6 +247,8 @@ export function Dashboard({
   params,
   onParamsChange,
   paramsInUrl,
+  onOpenDashboard,
+  readAtOnce,
   via,
 }: {
   project: Project;
@@ -271,6 +273,17 @@ export function Dashboard({
   onParamsChange?: (values: Record<string, ParamValue>) => void;
   /** The parameters' values are in the address (`#/<name>?from=2026-04-01`): DevbiApp's. */
   paramsInUrl?: boolean;
+  /**
+   * Opens another dashboard of the project with values for its parameters: a click on a table cell whose column has
+   * `open` (SSRS's drill-through). With `paramsInUrl` and without this, the address changes to `#/<name>?…` (a new
+   * entry in the history: 戻る comes back). Neither: such cells are not links.
+   */
+  onOpenDashboard?: (name: string, params: Record<string, ParamValue>) => void;
+  /**
+   * Read at once even with `"onOpen": "wait"` (the dashboard was opened from another one's cell, with values). With
+   * `paramsInUrl`, DevbiApp's dashboards opened that way, and those whose 表示 was pressed, read at once on 戻る.
+   */
+  readAtOnce?: boolean;
   /** What a view (the project's `views`) says showed the dashboard: DevbiApp and mountDashboard set it. Default `react`. */
   via?: "app" | "embed" | "react";
 }) {
@@ -318,6 +331,9 @@ export function Dashboard({
   // reading it again): the latest ones; and the dashboard whose 表示 was pressed (onOpen: "wait" does not wait again).
   const seed = useRef(given);
   const applied = useRef<string | undefined>(undefined);
+  // Opened from another dashboard's cell, or read before at this place in the history (戻る): no waiting.
+  const [readNow] = useState(() => readAtOnce ?? (!!paramsInUrl && readHere(name)));
+  const open = onOpenDashboard ?? (paramsInUrl ? (target: string, values: Record<string, ParamValue>) => openInAddress(project, target, values) : undefined);
   if (!dashboard) {
     const names = Object.keys(project.dashboards).sort();
     return (
@@ -335,13 +351,17 @@ export function Dashboard({
       project={project}
       dashboard={dashboard}
       params={seedFor(checked?.list, seed.current)}
-      waitForApply={dashboard.onOpen === "wait" && applied.current !== name}
+      waitForApply={dashboard.onOpen === "wait" && applied.current !== name && !readNow}
+      {...(open ? { onOpenDashboard: open } : {})}
     >
       <ParamsSync
         given={givenLater}
         onChange={onParamsChange}
         onValues={(v) => (seed.current = v)}
-        onApplied={() => (applied.current = name)}
+        onApplied={() => {
+          applied.current = name;
+          if (paramsInUrl) markReadHere(name);
+        }}
         url={paramsInUrl ? name : undefined}
       />
       <div className="devbi-root" ref={rootRef} {...root}>
@@ -377,6 +397,36 @@ export function Dashboard({
       </div>
     </DevbiProvider>
   );
+}
+
+/**
+ * This page load. The history keeps its entries' notes across a reload and when the browser restores its tabs: a
+ * note from another load is not used, so those wait for 表示 as a link does (no heavy SQL from opening the browser).
+ */
+const PAGE_LOAD = Math.random().toString(36).slice(2);
+
+/** The history entry's note that its dashboard has been read in this page load (opened from a cell, or 表示 pressed). */
+function readHere(name: string): boolean {
+  if (typeof history === "undefined") return false;
+  const state: unknown = history.state;
+  if (typeof state !== "object" || state === null) return false;
+  const { devbiRead, devbiLoad } = state as { devbiRead?: unknown; devbiLoad?: unknown };
+  return devbiRead === name && devbiLoad === PAGE_LOAD;
+}
+
+function markReadHere(name: string) {
+  const state: unknown = history.state;
+  history.replaceState({ ...(typeof state === "object" && state !== null ? state : {}), devbiRead: name, devbiLoad: PAGE_LOAD }, "");
+}
+
+/** DevbiApp's way to open a dashboard from a cell: a new entry in the history (戻る comes back), read at once. */
+function openInAddress(project: Project, name: string, values: Record<string, ParamValue>) {
+  const target = Object.hasOwn(project.dashboards, name) ? project.dashboards[name] : undefined;
+  const search = target ? paramsToSearch(dashboardParams(target, project.datasets).params, values) : "";
+  history.pushState({ devbiRead: name, devbiLoad: PAGE_LOAD }, "", `#/${encodeURIComponent(name)}${search ? `?${search}` : ""}`);
+  // pushState says nothing: DevbiApp follows the address by hashchange.
+  dispatchEvent(new HashChangeEvent("hashchange"));
+  scrollTo(0, 0);
 }
 
 function useHash(): string {

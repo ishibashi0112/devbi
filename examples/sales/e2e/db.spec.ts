@@ -67,6 +67,13 @@ test("the API lists its SQL files and answers in Japanese when something is wron
       connection: "DEVBI_DB",
     },
     { name: "受注一覧.地域一覧", description: "「受注一覧」（SSRS）のデータセット 地域一覧。", params: [], parameters: [], connection: "DEVBI_DB" },
+    {
+      name: "受注明細.明細",
+      description: "「受注明細」（SSRS）のデータセット 明細。",
+      params: ["受注番号"],
+      parameters: [{ name: "受注番号", type: "text" }],
+      connection: "DEVBI_DB",
+    },
   ]);
   // The snapshots, and when each was made (devbi-serve makes a missing one when it starts, or when it is asked for):
   // the read_api of models/, and the choices of a dashboard's parameter (sales-report's regions).

@@ -66,11 +66,17 @@ export async function importSsrs(options: ImportOptions): Promise<ImportResult> 
   const converted: Converted[] = [];
   const errors: string[] = [];
   const names = new Map<string, string>();
+  // The dashboards there will be (for drill-throughs): those in the project, and the reports being moved.
+  const nameOf = (file: string) => options.name ?? safeName(path.basename(file).replace(/\.rdl$/i, ""));
+  const inProject = existsSync(path.join(root, "dashboards"))
+    ? (await readdir(path.join(root, "dashboards"))).filter((f) => f.endsWith(".dash.json")).map((f) => f.slice(0, -".dash.json".length))
+    : [];
+  const dashboards = new Set([...inProject, ...files.map(nameOf)]);
   for (const file of files) {
     // As the notes name it: from the project (or the current folder), never a full path of someone's computer.
     const near = [root, cwd].map((d) => path.relative(d, file)).find((r) => r && !r.startsWith("..") && !path.isAbsolute(r));
     const rel = (near ?? path.basename(file)).split(path.sep).join("/");
-    const reportName = options.name ?? safeName(path.basename(file).replace(/\.rdl$/i, ""));
+    const reportName = nameOf(file);
     const other = names.get(reportName.toLowerCase());
     if (other) {
       errors.push(`${rel}: ${other} と同じ名前 ${reportName} になるので、飛ばしました（1 つずつ --name で名前を付けてください）`);
@@ -78,7 +84,7 @@ export async function importSsrs(options: ImportOptions): Promise<ImportResult> 
     }
     names.set(reportName.toLowerCase(), rel);
     try {
-      converted.push(convertReport(readRdl(await readFile(file)), { name: reportName, source: rel, ...(options.connections ? { connections: options.connections } : {}) }));
+      converted.push(convertReport(readRdl(await readFile(file)), { name: reportName, source: rel, dashboards, ...(options.connections ? { connections: options.connections } : {}) }));
     } catch (e) {
       // One report that cannot be read does not stop the others of a folder.
       errors.push(`${rel}: ${e instanceof RdlError ? e.message : `読めませんでした（${e instanceof Error ? e.message : String(e)}）`}`);
