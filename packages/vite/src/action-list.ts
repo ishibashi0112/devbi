@@ -24,7 +24,11 @@ export async function actionList(dir: string, env?: Record<string, string | unde
     const connection = server.connectionOf(text);
     const variable = server.writeVariable(connection);
     try {
-      const url = vars[variable]?.trim() || vars[server.connectionVariable(connection)]?.trim() || "";
+      const write = vars[variable]?.trim();
+      // (as api/schema says it: a database write-back cannot write to)
+      const notYet = write ? server.writeDialectProblem(server.dialectOf(write)) : undefined;
+      if (notYet) throw new Error(notYet);
+      const url = write || vars[server.connectionVariable(connection)]?.trim() || "";
       const a = server.parseAction(name, text, server.dialectOf(url));
       out.push({
         name,

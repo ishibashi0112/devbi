@@ -377,7 +377,8 @@ describe("a project's contents", () => {
     expect(add).toMatchObject({ file: "actions/plan_add.sql", description: "予定を足す", user: ["id"], values: ["staff"], problems: [] });
     expect(add.parameters.map((x) => x.name)).toEqual(["staff", "title"]);
     expect(add.sql).toContain("INSERT INTO dbo.plans");
-    expect(p.datasets.find((d) => d.name === "staff")).toMatchObject({ usedBy: [], valuesOfActions: ["plan_add"] });
+    // the choices of plan_add's box: the dashboard whose tiles run it reads them too
+    expect(p.datasets.find((d) => d.name === "staff")).toMatchObject({ usedBy: ["plan"], valuesOfActions: ["plan_add"] });
     expect(p.actions[4]!.problems).toEqual(["actions/plan_wrong.sql: values=nothing のデータセット api/nothing.sql がありません"]);
     expect(p.actions[1]!.problems).toEqual([expect.stringMatching(/^actions\/plan_bad\.sql: .*WHERE/)]);
     // The tiles that run them (a form's action, a table's buttons, a schedule's add); plan_close is not there.
@@ -388,6 +389,7 @@ describe("a project's contents", () => {
       ["cal", ["plan_add"]],
     ]);
     expect(d.actions).toEqual(["plan_add", "plan_delete"]);
+    expect(d.datasets).toEqual(["plans", "staff"]);
     expect(d.connections).toEqual(["DEVBI_DB", "DEVBI_WRITE_DB"]);
     expect(d.problems).toEqual(["dashboards/plan.dash.json: タイル list: 操作 actions/plan_close.sql がありません"]);
     expect(p.problems).toEqual(expect.arrayContaining([...d.problems, ...p.actions[1]!.problems, ...p.actions[4]!.problems]));

@@ -677,26 +677,51 @@ export function writeStatement(sql: string, dialect?: string): { kind?: WriteKin
   return { kind };
 }
 
-/** Words between an action's first word and the table (or procedure) it names. */
-const BEFORE_TARGET = new Set(["INTO", "FROM", "IGNORE", "LOW_PRIORITY", "DELAYED", "HIGH_PRIORITY", "QUICK", "ONLY"]);
+/** Words between an action's first word and the table it names, in every database. */
+const BEFORE_TARGET = new Set(["INTO", "FROM"]);
+/** Words between them in one database (any of them when it is not known): MySQL's modifiers, PostgreSQL's ONLY. */
+const TARGET_MODIFIERS: Record<string, string[]> = { mysql: ["LOW_PRIORITY", "DELAYED", "HIGH_PRIORITY", "QUICK", "IGNORE"], postgres: ["ONLY"] };
+const ANY_MODIFIER = new Set(Object.values(TARGET_MODIFIERS).flat());
+/** SQLite's `INSERT OR REPLACE`, `UPDATE OR IGNORE`… */
+const CONFLICT_WORDS = new Set(["ROLLBACK", "ABORT", "REPLACE", "FAIL", "IGNORE"]);
+/** Words that start a clause, so they are not a table's name or a name given to it. */
+const CLAUSE_WORDS = new Set([
+  "SET", "WHERE", "VALUES", "USING", "AS", "SELECT", "DEFAULT", "FROM", "INTO", "ON", "OUTPUT", "WITH", "OPTION", "ORDER",
+  "LIMIT", "GROUP", "RETURNING", "WHEN", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "OUTER", "NATURAL",
+  "STRAIGHT_JOIN", "APPLY", "PARTITION", "TABLESAMPLE",
+]);
+const JOIN_WORDS = new Set(["JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "OUTER", "NATURAL", "STRAIGHT_JOIN", "APPLY"]);
 
 /**
  * What an action's statement writes to, as written (`schedules`, `dbo.schedules`, `"Sales"."Orders"`): the table of
- * an INSERT, UPDATE, DELETE or MERGE, or the procedure a CALL or EXEC runs. For the admin console; undefined when the
- * statement does not say it where it starts (`DELETE t FROM …` gives `t`, which may be a name given in the FROM).
+ * an INSERT, UPDATE, DELETE or MERGE, or the procedure a CALL or EXEC runs. For the admin console. SQL Server's
+ * `UPDATE o SET … FROM dbo.orders o` and `DELETE o FROM dbo.orders o …` give the table the FROM names (`dbo.orders`);
+ * MySQL's `DELETE a, b FROM …` gives both (`a, b`). Undefined when the statement does not say it (MySQL's
+ * `UPDATE a JOIN b … SET`, which writes the tables its SET names). Unknown dialects are read every way, the first name
+ * found wins.
  */
 export function writeTarget(sql: string, dialect?: string): string | undefined {
-  const toks = tokens(sql, dialect);
+  for (const syntax of syntaxes(dialect)) {
+    const target = targetIn(tokensWith(sql, syntax, dialect === "mysql"), dialect);
+    if (target) return target;
+  }
+  return undefined;
+}
+
+function targetIn(toks: Token[], dialect: string | undefined): string | undefined {
   const first = toks[0];
   const kind = first?.kind === "word" ? WRITE_FIRST[first.upper] : undefined;
   if (!kind) return undefined;
   const word = (i: number) => (toks[i]?.kind === "word" ? toks[i]!.upper : "");
+  const isName = (i: number) => toks[i]?.kind === "name" || (toks[i]?.kind === "word" && !CLAUSE_WORDS.has(toks[i]!.upper));
+  const modifiers = dialect ? new Set(TARGET_MODIFIERS[dialect] ?? []) : ANY_MODIFIER;
   let i = 1;
   for (;;) {
     const w = word(i);
-    if (BEFORE_TARGET.has(w)) i++;
-    // SQLite's INSERT OR REPLACE (OR IGNORE …)
-    else if (w === "OR" && kind === "insert") i += 2;
+    if (BEFORE_TARGET.has(w) && (kind === "insert" || kind === "merge" || kind === "delete")) i++;
+    // a modifier, when a name (or another word before it) follows: `DELETE FROM quick WHERE …` writes the table quick
+    else if (modifiers.has(w) && (isName(i + 1) || BEFORE_TARGET.has(word(i + 1)))) i++;
+    else if (w === "OR" && (kind === "insert" || kind === "update") && CONFLICT_WORDS.has(word(i + 1))) i += 2;
     // SQL Server's TOP (n) [PERCENT]
     else if (w === "TOP" && toks[i + 1]?.text === "(") {
       const depth = toks[i + 1]!.depth;
@@ -709,13 +734,72 @@ export function writeTarget(sql: string, dialect?: string): string | undefined {
     else if (kind === "exec" && toks[i]?.text.startsWith("@") && toks[i + 1]?.text === "=") i += 2;
     else break;
   }
-  const parts: string[] = [];
-  while (toks[i] && (toks[i]!.kind === "word" || toks[i]!.kind === "name")) {
-    parts.push(toks[i]!.text);
-    if (toks[i + 1]?.text !== ".") break;
-    i += 2;
+  const names: string[] = [];
+  for (;;) {
+    const name = dottedName(toks, i, isName);
+    if (!name) return undefined;
+    names.push(name.text);
+    i = name.next;
+    if (kind !== "delete" || toks[i]?.text !== ",") break;
+    i++;
   }
-  return parts.length ? parts.join(".") : undefined;
+  if (kind !== "update" && kind !== "delete") return names[0];
+  if (kind === "update" && (toks[i]?.text === "," || JOIN_WORDS.has(word(i)) || (isName(i) && JOIN_WORDS.has(word(i + 1))))) return undefined;
+  // the names a FROM (or MySQL's USING) gives its tables: SQL Server's UPDATE … FROM, DELETE … FROM, MySQL's DELETE … USING
+  const from = toks.findIndex((t, j) => j >= i && t.depth === 0 && t.kind === "word" && (t.upper === "FROM" || (kind === "delete" && t.upper === "USING")));
+  if (from < 0) return names.join(", ");
+  const tables = tablesOf(toks, from + 1, isName);
+  return names.map((n) => tables.get(bare(n)) ?? n).join(", ");
+}
+
+/** The name at `i` (`t`, `dbo.t`, `db..t`, `[a].[b]`) and the place after it. */
+function dottedName(toks: Token[], i: number, isName: (i: number) => boolean): { text: string; next: number } | undefined {
+  if (!isName(i)) return undefined;
+  let text = toks[i]!.text;
+  i++;
+  while (toks[i]?.text === ".") {
+    let dots = "";
+    while (toks[i]?.text === ".") {
+      dots += ".";
+      i++;
+    }
+    if (!(toks[i]?.kind === "word" || toks[i]?.kind === "name")) return undefined;
+    text += dots + toks[i]!.text;
+    i++;
+  }
+  return { text, next: i };
+}
+
+/** A name without its quotes, in capitals, for comparing (`[o]`, `"o"` and `o` are one). */
+function bare(name: string): string {
+  const last = name.split(".").pop()!;
+  return (/^[[`"]/.test(last) ? last.slice(1, -1) : last).toUpperCase();
+}
+
+/** The tables a FROM lists (from `i`), by the name each is given (`dbo.orders o`: O → dbo.orders) and its own. */
+function tablesOf(toks: Token[], i: number, isName: (i: number) => boolean): Map<string, string> {
+  const out = new Map<string, string>();
+  const ends = new Set(["WHERE", "OPTION", "ORDER", "LIMIT", "GROUP", "RETURNING", "OUTPUT", "SET", "WINDOW", "HAVING"]);
+  let start = true;
+  for (; i < toks.length; i++) {
+    const t = toks[i]!;
+    if (t.depth !== 0) continue;
+    if (t.kind === "word" && ends.has(t.upper)) break;
+    if (t.text === "," || (t.kind === "word" && t.upper === "JOIN") || (t.kind === "word" && t.upper === "APPLY")) {
+      start = true;
+      continue;
+    }
+    if (!start) continue;
+    start = false;
+    const name = dottedName(toks, i, isName);
+    if (!name) continue;
+    let j = name.next;
+    if (toks[j]?.kind === "word" && toks[j]!.upper === "AS") j++;
+    if (!out.has(bare(name.text))) out.set(bare(name.text), name.text);
+    if (isName(j)) out.set(bare(toks[j]!.text), name.text);
+    i = j - 1;
+  }
+  return out;
 }
 
 /**

@@ -186,6 +186,10 @@ function Flow({ c, p, d }: { c: Catalog; p: ProjectEntry; d: DashboardEntry }) {
       </div>,
     );
   }
+  // The lists of choices of the boxes its tiles write from (an action's values=): after what writes.
+  const actionsOf = (d.actions ?? []).flatMap((n) => p.actions?.find((x) => x.name === n) ?? []);
+  const writeChoices = [...new Set(actionsOf.flatMap((a) => a.values))].filter((n) => d.datasets.includes(n) && !reached.has(n));
+  for (const n of writeChoices) reached.add(n);
   // The rest of its SQL: the parameter bar's lists of choices.
   for (const name of d.datasets.filter((n) => !reached.has(n))) {
     rows.push(
@@ -197,9 +201,8 @@ function Flow({ c, p, d }: { c: Catalog; p: ProjectEntry; d: DashboardEntry }) {
     );
   }
   // What its tiles write: the action, the table it writes (or the procedure), the write connection.
-  for (const name of d.actions ?? []) {
-    const a = p.actions?.find((x) => x.name === name);
-    if (!a) continue;
+  for (const a of actionsOf) {
+    const name = a.name;
     const kind = p.connections.find((x) => x.variable === a.connection)?.kind;
     const procedure = a.kind === "call" || a.kind === "exec";
     rows.push(
@@ -224,6 +227,15 @@ function Flow({ c, p, d }: { c: Catalog; p: ProjectEntry; d: DashboardEntry }) {
           <span className="mono">{a.connection}</span>
           {kind ? <span className="muted">（{kind}）</span> : null}
         </Node>
+      </div>,
+    );
+  }
+  for (const name of writeChoices) {
+    rows.push(
+      <div className="row" key={`w${name}`}>
+        {dash}
+        <Arrow />
+        {sqlChain("入力の候補", name)}
       </div>,
     );
   }

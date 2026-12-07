@@ -176,6 +176,34 @@ describe("writeTarget: the table an action writes, or the procedure it runs (the
     expect(writeTarget("EXEC dbo.close_order @id = :id", "mssql")).toBe("dbo.close_order");
     expect(writeTarget("EXECUTE @r = close_order :id", "mssql")).toBe("close_order");
   });
+  it("finds the table a FROM names, for SQL Server's and MySQL's writes through a join", () => {
+    expect(writeTarget("UPDATE o SET o.a = 1 FROM dbo.orders o JOIN x ON x.id = o.id WHERE x.b = :b", "mssql")).toBe("dbo.orders");
+    expect(writeTarget("UPDATE o SET a = 1 FROM dbo.orders AS [o] INNER JOIN x ON x.id = o.id WHERE 1 = 1", "mssql")).toBe("dbo.orders");
+    expect(writeTarget("DELETE o FROM dbo.orders o JOIN x ON x.id = o.id WHERE x.b = :b", "mssql")).toBe("dbo.orders");
+    expect(writeTarget("DELETE FROM t FROM t JOIN u ON u.id = t.id WHERE u.b = 1", "mssql")).toBe("t");
+    // the table itself, not a name given in the FROM
+    expect(writeTarget("UPDATE orders SET a = x.a FROM x WHERE orders.id = x.id", "mssql")).toBe("orders");
+    expect(writeTarget("UPDATE orders o SET a = x.a FROM x WHERE o.id = x.id", "postgres")).toBe("orders");
+    expect(writeTarget("DELETE FROM t USING u WHERE u.id = t.id", "postgres")).toBe("t");
+    expect(writeTarget("UPDATE t SET a = (SELECT b FROM u WHERE u.id = t.id) WHERE id = 1", "mssql")).toBe("t");
+    // MySQL's several tables
+    expect(writeTarget("DELETE a, b FROM t1 a JOIN t2 b ON b.id = a.id WHERE a.x = 1", "mysql")).toBe("t1, t2");
+    expect(writeTarget("DELETE FROM a, b USING a JOIN b ON b.id = a.id WHERE a.x = 1", "mysql")).toBe("a, b");
+    expect(writeTarget("UPDATE t1, t2 SET t1.a = t2.a WHERE t1.id = t2.id", "mysql")).toBeUndefined();
+    expect(writeTarget("UPDATE t1 a JOIN t2 b ON b.id = a.id SET a.x = b.x WHERE 1 = 1", "mysql")).toBeUndefined();
+  });
+  it("reads a database's own words only in that database, and a table spelled like one", () => {
+    expect(writeTarget("UPDATE OR IGNORE t SET a = 1 WHERE id = 2", "sqlite")).toBe("t");
+    expect(writeTarget("DELETE FROM quick WHERE id = 1", "mysql")).toBe("quick");
+    expect(writeTarget("DELETE QUICK FROM t WHERE id = 1", "mysql")).toBe("t");
+    expect(writeTarget("UPDATE quick SET a = 1 WHERE id = 1", "postgres")).toBe("quick");
+    expect(writeTarget("INSERT INTO only (a) VALUES (1)", "sqlite")).toBe("only");
+    expect(writeTarget("INSERT INTO only (a) VALUES (1)")).toBe("only");
+    expect(writeTarget("UPDATE db..t SET a = 1 WHERE id = 1", "mssql")).toBe("db..t");
+    // not known: every way of reading quotes
+    expect(writeTarget("UPDATE [dbo].[t] SET a = 1 WHERE id = 1")).toBe("[dbo].[t]");
+    expect(writeTarget("UPDATE `t` SET a = 1 WHERE id = 1")).toBe("`t`");
+  });
   it("is undefined for what is not a write, or names nothing", () => {
     expect(writeTarget("SELECT 1")).toBeUndefined();
     expect(writeTarget("INSERT INTO")).toBeUndefined();

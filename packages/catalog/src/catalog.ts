@@ -289,6 +289,7 @@ function tileEntry(file: string, d: Dashboard, t: Dashboard["tiles"][number], na
   const q = t.query;
   const custom = q ? customQuery(q) : undefined;
   const metrics = tileMetrics(d, t, names);
+  const actions = tileActions(t);
   let component: string | undefined;
   if (t.component) {
     const resolved = resolveComponent(`/${file}`, t.component);
@@ -309,7 +310,7 @@ function tileEntry(file: string, d: Dashboard, t: Dashboard["tiles"][number], na
     ...(q?.time ? { time: q.time } : {}),
     ...(q?.dataset !== undefined ? { dataset: q.dataset } : {}),
     ...(custom ? { lang: custom.lang } : {}),
-    ...(tileActions(t).length ? { actions: tileActions(t) } : {}),
+    ...(actions.length ? { actions } : {}),
   };
 }
 
@@ -474,12 +475,14 @@ async function projectEntry(ctx: ProjectContext): Promise<ProjectEntry> {
     const description = d?.description;
     const tiles = d ? d.tiles.map((t) => tileEntry(r.file, d, t, metricsNames)) : [];
     const usesMetrics = unique([...(d?.metrics && metricsBy.has(d.metrics) ? [d.metrics] : []), ...tiles.flatMap((t) => t.metrics ?? [])]);
+    const runs = unique(tiles.flatMap((t) => t.actions ?? []));
     const sql = unique([
       ...usesMetrics.flatMap((m) => metricsBy.get(m)?.datasets ?? []),
       ...tiles.flatMap((t) => (t.dataset !== undefined ? [t.dataset] : [])),
       ...(d ? choicesOf(d) : []),
+      // the choices of the boxes its tiles write from (an action's values=): the page reads them too
+      ...runs.flatMap((n) => actionBy.get(n)?.values ?? []),
     ]).filter((n) => datasetBy.has(n));
-    const runs = unique(tiles.flatMap((t) => t.actions ?? []));
     // (an action that is not there: its tile says so on the page; devbi-check fails)
     const missing = tiles.flatMap((t) => (t.actions ?? []).filter((n) => !actionBy.has(n)).map((n) => `${r.file}: タイル ${t.id}: 操作 actions/${n}.sql がありません`));
     return {

@@ -469,7 +469,8 @@ await run({ id: r.id, version: r.version, result: "受注見込み" }); // → {
    - GUI エディタは、開発サーバーが `actions/` から読んだ操作の一覧（`project.dev.actions`。名前、説明、パラメーター、書き込み先の変数、役割、読めないわけ）を使う。`api/schema` は見る人が実行してよい操作だけを返すので、作る人に全部を見せるため。ビルドには入らない（`dev` は開発サーバーだけ）。
    - 「＋ タイルを追加」の「入力」は、`actions/` に操作があるときだけ出す（`actions/` を使わないプロジェクトに、使えない種類を出さないため）。足すときは、読める操作のうち名前の順で最初のものにし、見出しはその説明の最初の言葉（`。` やかっこの前まで）。入力はほかの種類と行き来しない（書くタイルと読むタイルで、`query` の形が違うため）。
    - 設定欄の「操作」の下には、入力欄、欄のない値（`hidden`。「最初の値」に書く）、使える役割、書き込み先を出す。設定の間違いはタイルが出す（画面と `devbi-check` と同じ `formProblems`）ので、設定欄では繰り返さない。行のボタンと予定表の `options.add` は、まだ「表示」の JSON で書く。
-   - 管理画面は、操作ごとに文の種類と書き込む表（またはプロシージャ）を、データベースにつながずに SQL の文字から読む（`writeTarget`。`INSERT INTO`・`UPDATE`・`DELETE FROM`・`MERGE INTO`・`CALL`・`EXEC` の次の名前を、書いたまま）。表や列があるか、権限があるかは `devbi-check` の役目。
+   - 管理画面は、操作ごとに文の種類と書き込む表（またはプロシージャ）を、データベースにつながずに SQL の文字から読む（`writeTarget`。`INSERT INTO`・`UPDATE`・`DELETE FROM`・`MERGE INTO`・`CALL`・`EXEC` の次の名前を、書いたまま）。SQL Server の `UPDATE o SET … FROM dbo.orders o` と `DELETE o FROM …` は、FROM で付けた名前から表をたどる（別の目のレビューで見つかった）。MySQL の `QUICK` や PostgreSQL の `ONLY` は、そのデータベースのときだけ飛ばす（`DELETE FROM quick` の表 quick を読み違えないため）。MySQL の `UPDATE a JOIN b … SET` は、SET が書く表を決めるので、出さない。表や列があるか、権限があるかは `devbi-check` の役目。
+   - 入力欄の候補の SQL（操作の `values=`）は、ページが読むので、そのダッシュボードが読む SQL に入れる（変更の履歴、つながり、使っていない SQL）。
    - ダッシュボードとのつながりは dash.json から読む（入力のタイルの `query.action`、表と予定表の `options.actions`、予定表の `options.add`）。自作タイルの `useDevbiAction` はコードを読まないのでわからない。どのダッシュボードも使わない操作は「見ておきたいもの」に出す（API から直に呼ぶこともあるので、問題にはしない）。
    - 書き込み用の変数（`DEVBI_WRITE_DB…`）も接続先に入れ、種類は `.env` か設定の `connections` から。わからなければ、読み取りの変数の書き方で SQL を読む（8a と同じ）。
 
