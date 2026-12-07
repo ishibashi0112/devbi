@@ -476,7 +476,8 @@ export function ActionDialog({
       document.removeEventListener("keydown", onPage);
       // Back to the button it was opened from (when it is still on the page and can take it: まとめて消す is
       // disabled once its rows are gone).
-      if (back instanceof HTMLElement && back.isConnected && !back.matches(":disabled")) back.focus();
+      // (the page itself is no place to go back to: the button that opened it went before the box's code was read)
+      if (back instanceof HTMLElement && back !== document.body && back.isConnected && !back.matches(":disabled")) back.focus();
       else homeRef.current?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dateRangePresets } from "../src/index.js";
+import { dateRangePresets, readsModelRows, TILE_TYPE_NAMES, TILE_TYPES, type TileTypeInfo } from "../src/index.js";
 
 const day = (s: string) => new Date(`${s}T00:00:00Z`);
 const iso = (d: Date) => d.toISOString().slice(0, 10);
@@ -41,5 +41,13 @@ describe("dateRangePresets", () => {
     expect(range("previous_fiscal_year")).toEqual(["2025-04-01", "2026-04-01"]);
     // The year starts in January: no fiscal years.
     expect(dateRangePresets(day("2026-03-15")).map((p) => p.key)).not.toContain("latest_fiscal_year");
+  });
+});
+
+describe("readsModelRows", () => {
+  it("names the tile types whose info says they read the model's rows", () => {
+    expect(TILE_TYPE_NAMES.filter(readsModelRows)).toEqual(TILE_TYPE_NAMES.filter((t) => (TILE_TYPES[t] as TileTypeInfo).rows));
+    expect(TILE_TYPE_NAMES.filter(readsModelRows)).toEqual(["explore"]);
+    expect([undefined, "table", "toString"].some(readsModelRows)).toBe(false);
   });
 });

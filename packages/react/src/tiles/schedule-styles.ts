@@ -69,10 +69,29 @@ const css = `
 .devbi-sch-detail dl > div { display: grid; grid-template-columns: minmax(5em, 8em) minmax(0, 1fr); gap: 8px; }
 .devbi-sch-detail dt { color: var(--devbi-muted); }
 .devbi-sch-detail dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+/* Write-back: ＋ in the toolbar and by each day on a phone; a cell beside its entries adds (a ＋ shows on hover); the
+   opened entry's buttons (直す, 消す) under its columns. */
+.devbi-sch-add, .devbi-sch-add-day { border: 1px solid var(--devbi-accent); background: var(--devbi-card); color: var(--devbi-accent); border-radius: 6px; min-height: 30px; padding: 2px 10px; cursor: pointer; font-size: 13px; }
+.devbi-sch-add:hover, .devbi-sch-add-day:hover { background: var(--devbi-accent-soft); }
+/* (beside the day's heading, not in it: the heading says the day alone) */
+.devbi-sch-days > li:has(> .devbi-sch-add-day) { position: relative; }
+.devbi-sch-days > li:has(> .devbi-sch-add-day) > h3 { min-height: 44px; padding-right: 56px; }
+.devbi-sch-add-day { position: absolute; top: 8px; right: 0; min-width: 44px; min-height: 44px; font-size: 18px; line-height: 1; }
+.devbi-sch-add-lane { float: right; margin: -2px 0 0 6px; min-width: 24px; min-height: 22px; padding: 0 6px; border: 1px solid var(--devbi-accent); background: var(--devbi-card); color: var(--devbi-accent); border-radius: 4px; cursor: pointer; font-size: 13px; line-height: 1; }
+.devbi-sch-add-lane:hover { background: var(--devbi-accent-soft); }
+.devbi-sch-table[data-add] td { cursor: copy; position: relative; }
+.devbi-sch-table[data-add] td:hover::after { content: "＋"; position: absolute; right: 4px; bottom: 2px; color: var(--devbi-accent); font-size: 12px; pointer-events: none; }
+.devbi-sch-table[data-add] td:hover { background: color-mix(in srgb, var(--devbi-accent) 10%, transparent); }
+.devbi-sch-table[data-add] .devbi-sch-entry { cursor: pointer; }
+.devbi-sch-notes p { margin: 0; font-size: 12px; white-space: pre-line; }
+.devbi-sch-detail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--devbi-border); }
+.devbi-sch-detail-actions .devbi-button { min-height: 32px; }
+.devbi-sch-narrow .devbi-sch-detail-actions .devbi-button { min-height: 44px; flex: 1; }
 .devbi-sch-reading .devbi-sch-scroll, .devbi-sch-reading .devbi-sch-days { opacity: 0.55; }
 .devbi-sch-reading-note { font-size: 12px; }
 @media print {
-  .devbi-root .devbi-sch-nav, .devbi-root .devbi-sch-views, .devbi-root .devbi-sch-who, .devbi-root .devbi-sch-backdrop { display: none; }
+  .devbi-root .devbi-sch-nav, .devbi-root .devbi-sch-views, .devbi-root .devbi-sch-who, .devbi-root .devbi-sch-backdrop, .devbi-root .devbi-sch-add, .devbi-root .devbi-sch-add-day, .devbi-root .devbi-sch-add-lane, .devbi-root .devbi-sch-notes { display: none; }
+  .devbi-root .devbi-sch-table[data-add] td:hover::after { content: none; }
   .devbi-root .devbi-sch-scroll, .devbi-root .devbi-sch-days { overflow: visible; }
 }
 `;

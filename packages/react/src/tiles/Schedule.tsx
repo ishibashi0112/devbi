@@ -9,24 +9,38 @@ import {
   scheduleLayout,
   scheduleOptions,
   schedulePeriodParams,
+  laneOf,
+  scheduleAddProblems,
   shiftPeriod,
+  tableActionProblems,
   viewOf,
   weekdayOf,
+  whenMatches,
   SCHEDULE_MAX_DAYS,
+  type ActionInfo,
   type Row,
   type Scalar,
   type ScheduleColor,
+  type ScheduleAdd,
   type ScheduleOptions,
   type SchedulePiece,
   type ScheduleView,
   type TileProps,
 } from "devbi";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useInsertionEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useDevbiActions } from "../action-hooks.js";
+import { actionErrorText } from "../actions.js";
+import { loadChunk } from "../chunk.js";
 import { useDevbi, useParamsVersion } from "../context.js";
+import { injectActionStyles } from "./action-styles.js";
+import { addStartOf, startOf, type ActionStart, type AddAt, type RowAction } from "./row-actions.js";
 import { injectScheduleStyles } from "./schedule-styles.js";
 import { useTileSize } from "./util.js";
 
 injectScheduleStyles();
+
+/** An action's box (its inputs, or its question): with the first write-back on the page. */
+const RowActionDialog = lazy(() => loadChunk(() => import("./ActionForm.js")).then((m) => ({ default: m.RowActionDialog })));
 
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
 const VIEWS: { view: ScheduleView; label: string }[] = [
@@ -52,6 +66,12 @@ function periodText(first: string, last: string): string {
 }
 
 /** What an entry says before its text in one day's cell: its times, or until when it goes on. */
+/**
+ * An entry's key: its place and its values, so that one changed or moved (written, read again) is a new button and
+ * another entry never takes its old one (and the focus on it).
+ */
+const entryKey = (p: SchedulePiece) => [p.entry.index, p.entry.first, p.entry.last, ...Object.values(p.entry.row).map((v) => (v instanceof Date ? v.toISOString() : String(v)))].join("\u0001");
+
 function whenText(p: SchedulePiece): string {
   const { entry: e, starts, ends } = p;
   if (starts && ends) {
@@ -193,6 +213,113 @@ export function Schedule({ rows, fields, tile, format, label, loading, error }: 
     });
   }, [rows]);
 
+  // ── Write-back (options.actions under an opened entry, options.add from a cell, a day or the toolbar): the actions
+  // the viewer may run (api/schema; none on a server without write-back) ──
+  const writes = !!(options?.actions?.length || options?.add);
+  const { list: actionList, error: actionListError } = useDevbiActions(writes);
+  useInsertionEffect(() => {
+    if (writes) injectActionStyles();
+  }, [writes]);
+  useEffect(() => {
+    if (actionListError) console.warn(`DevBI: ${tile.id}: ${actionListError.message}（予定の入力を出しません）`);
+  }, [actionListError, tile.id]);
+  const fieldNames = useMemo(() => fields.map((f) => f.name), [fields]);
+  const { entryActions, adding, actionProblems } = useMemo(() => {
+    const out: RowAction[] = [];
+    const problems: string[] = [];
+    let add: { add: ScheduleAdd; info: ActionInfo } | undefined;
+    if (!actionList?.supported || !options) return { entryActions: out, adding: add, actionProblems: problems };
+    for (const a of options.actions ?? []) {
+      const info = actionList.actions.get(a.action);
+      // Not for this viewer (no role, nobody signed in): no button.
+      if (!info) continue;
+      if (info.error) problems.push(`options.actions の「${a.label}」: actions/${a.action}.sql: ${info.error}`);
+      else {
+        const wrong = fieldNames.length ? tableActionProblems(a, info, fieldNames) : [];
+        if (wrong.length) problems.push(...wrong);
+        else out.push({ a, info });
+      }
+    }
+    const info = options.add ? actionList.actions.get(options.add.action) : undefined;
+    if (options.add && info) {
+      if (info.error) problems.push(`options.add: actions/${info.name}.sql: ${info.error}`);
+      else {
+        const wrong = scheduleAddProblems(options.add, info);
+        if (wrong.length) problems.push(...wrong);
+        else add = { add: options.add, info };
+      }
+    }
+    return { entryActions: out, adding: add, actionProblems: problems };
+  }, [actionList, options, fieldNames]);
+  const [asking, setAsking] = useState<ActionStart | null>(null);
+  const [note, setNote] = useState<{ status?: string; error?: string } | null>(null);
+  const busy = useRef(false);
+  // The entry an action was started from (its box goes back to it, else to the tile).
+  const startedFrom = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!note?.status || note.status.endsWith("…")) return;
+    const t = setTimeout(() => setNote((n) => (n === note ? null : n)), 5000);
+    return () => clearTimeout(t);
+  }, [note]);
+  /** Back to where an action was started (the entry, a ＋), else (gone: read again, the entry moved) to the tile. */
+  const home = () => {
+    const from = startedFrom.current;
+    (from?.isConnected ? from : root.current)?.focus({ preventScroll: !from?.isConnected });
+  };
+  // Written: the dashboard reads again, and the entry the focus went back to may be gone then (moved, changed,
+  // deleted: its button is a new one). The focus, dropped to the page, goes to the tile.
+  const homeAfterRead = useRef(false);
+  const readRows = useRef(rows);
+  useEffect(() => {
+    if (readRows.current === rows) return;
+    readRows.current = rows;
+    if (!homeAfterRead.current) return;
+    homeAfterRead.current = false;
+    if (!document.activeElement || document.activeElement === document.body) home();
+  });
+  const written = (n: typeof note) => {
+    homeAfterRead.current = true;
+    setNote(n);
+  };
+  const begin = (start: ActionStart | string) => {
+    if (busy.current || asking) return home();
+    if (typeof start === "string") {
+      setNote({ error: start });
+      return home();
+    }
+    // Nothing to ask, nothing to confirm: at once.
+    if (!start.inputs.length && !start.action.a.confirm) {
+      busy.current = true;
+      setNote({ status: "保存しています…" });
+      home();
+      ctx.runAction(start.action.info.name, start.fixed).then(
+        () => {
+          busy.current = false;
+          written({ status: "保存しました" });
+        },
+        (e: unknown) => {
+          busy.current = false;
+          written({ error: actionErrorText(e, !!ctx.project.dev) });
+        },
+      );
+      return;
+    }
+    setNote(null);
+    setAsking(start);
+  };
+  /** A lane's first row (its columns that are the lane's own: a person's id). */
+  const laneRow = (l: string): Row | undefined => (options ? rows.find((r) => laneOf(r[options.lane]) === l) : undefined);
+  const addAt = (l: string | undefined, day: string): AddAt => {
+    const row = l === undefined ? undefined : laneRow(l);
+    return { day, ...(row ? { lane: row } : {}), laneLabel: options ? label(options.lane) : "", about: [withWeekday(day), l].filter(Boolean).join("、") };
+  };
+  /** Add for a lane (none: asked) and a day, from a button (focus goes back to it) or a cell (to the tile). */
+  const addFrom = (l: string | undefined, day: string, from: HTMLElement | null) => {
+    if (!adding || busy.current || asking) return;
+    startedFrom.current = from;
+    begin(addStartOf(adding.add, adding.info, addAt(l, day)));
+  };
+
   const todayButton = (
     <button type="button" onClick={() => move(periodOf(view ?? options?.view ?? "week", today))}>
       今日
@@ -228,7 +355,10 @@ export function Schedule({ rows, fields, tile, format, label, loading, error }: 
         data-color={color}
         // (the kind is in the name too: the color is never the only way to tell it)
         aria-label={[showLane ? p.entry.lane : "", when, what, kind && kind !== what ? `（${kind}）` : ""].filter(Boolean).join(" ")}
-        onClick={(e) => setOpen({ piece: p, from: e.currentTarget })}
+        onClick={(e) => {
+          startedFrom.current = e.currentTarget;
+          setOpen({ piece: p, from: e.currentTarget });
+        }}
       >
         {showLane && <span className="devbi-sch-lane">{p.entry.lane}</span>}
         {when && <span className="devbi-sch-time">{when}</span>}
@@ -258,6 +388,14 @@ export function Schedule({ rows, fields, tile, format, label, loading, error }: 
   // A read that failed (a timeout, too many rows): said here, under the toolbar, so the days can still be moved.
   if (error) notes.push(error.message);
   if (layout.invalid) notes.push(`${label(options.start)} が日付でない行が ${layout.invalid} 行あります（出していません）`);
+  // The toolbar's add: on the first day shown (today when it is shown), for the lane chosen on a phone.
+  const addDay = today >= first && today <= last ? today : first;
+  // (the one shown: chosen on a phone, or the only one)
+  const addLane = narrow && lane ? lane : layout.lanes.length === 1 ? layout.lanes[0] : undefined;
+  const freeAdd = adding && typeof addStartOf(adding.add, adding.info, addAt(addLane, addDay)) !== "string";
+  // An add that needs a lane (its hidden id), with several shown on a computer: a ＋ by each lane's name instead (the
+  // cells take the mouse only).
+  const laneAdd = !!adding && !freeAdd && !narrow;
 
   const toolbar = (
     <div className="devbi-sch-bar">
@@ -283,6 +421,11 @@ export function Schedule({ rows, fields, tile, format, label, loading, error }: 
           </button>
         ))}
       </div>
+      {freeAdd && (
+        <button type="button" className="devbi-sch-add" onClick={(e) => addFrom(addLane, addDay, e.currentTarget)}>
+          ＋ {adding.add.label}
+        </button>
+      )}
       {narrow && layout.lanes.length > 1 && (
         <select className="devbi-sch-who" aria-label={laneLabel} value={lane} onChange={(e) => setKeptLane(e.target.value)}>
           <option value="">全員</option>
@@ -322,10 +465,15 @@ export function Schedule({ rows, fields, tile, format, label, loading, error }: 
                 {withWeekday(d)}
                 {d === today && <span className="devbi-sch-today">今日</span>}
               </h3>
+              {adding && (
+                <button type="button" className="devbi-sch-add-day" aria-label={`${withWeekday(d)}に${adding.add.label}`} onClick={(e) => addFrom(addLane, d, e.currentTarget)}>
+                  ＋
+                </button>
+              )}
               {pieces.length ? (
                 <ul>
                   {pieces.map((p) => (
-                    <li key={`${p.entry.index}`}>{entryButton(p, !lane)}</li>
+                    <li key={entryKey(p)}>{entryButton(p, !lane)}</li>
                   ))}
                 </ul>
               ) : (
@@ -339,7 +487,7 @@ export function Schedule({ rows, fields, tile, format, label, loading, error }: 
   } else {
     body = (
       <div className="devbi-sch-scroll">
-        <table className="devbi-sch-table" data-view={view ?? "days"}>
+        <table className="devbi-sch-table" data-view={view ?? "days"} {...(adding ? { "data-add": "" } : {})}>
           <thead>
             <tr>
               <th scope="col" className="devbi-sch-corner">
@@ -358,13 +506,31 @@ export function Schedule({ rows, fields, tile, format, label, loading, error }: 
               const byDay = layout.cells.get(l);
               return (
                 <tr key={l}>
-                  <th scope="row">{l}</th>
+                  {laneAdd ? (
+                    // (named by the lane alone: the ＋ in it says what it does)
+                    <th scope="row" aria-label={l}>
+                      <button type="button" className="devbi-sch-add-lane" aria-label={`${l}に${adding.add.label}`} onClick={(e) => addFrom(l, addDay, e.currentTarget)}>
+                        ＋
+                      </button>
+                      {l}
+                    </th>
+                  ) : (
+                    <th scope="row">{l}</th>
+                  )}
                   {days.map((d) => {
                     const pieces = byDay?.get(d) ?? [];
                     return (
-                      <td key={d} data-day={d} data-weekday={weekdayOf(d)} {...(d === today ? { "data-today": "" } : {})}>
+                      <td
+                        key={d}
+                        data-day={d}
+                        data-weekday={weekdayOf(d)}
+                        {...(d === today ? { "data-today": "" } : {})}
+                        // A click on the cell beside its entries: add one for this lane and day (the toolbar's button
+                        // does the same from the keyboard).
+                        onClick={adding ? (e) => !(e.target as HTMLElement).closest(".devbi-sch-entry") && addFrom(l, d, null) : undefined}
+                      >
                         {pieces.map((p) => (
-                          <div key={p.entry.index}>{entryButton(p, false)}</div>
+                          <div key={entryKey(p)}>{entryButton(p, false)}</div>
                         ))}
                       </td>
                     );
@@ -383,7 +549,47 @@ export function Schedule({ rows, fields, tile, format, label, loading, error }: 
     <div ref={root} tabIndex={-1} className={`devbi-sch${narrow ? " devbi-sch-narrow" : ""}${loading ? " devbi-sch-reading" : ""}`}>
       {toolbar}
       {notes.length > 0 && <div className={`devbi-hint devbi-sch-note${error ? " devbi-error" : ""}`}>{notes.join("。")}</div>}
+      {(actionProblems.length > 0 || note) && (
+        <div className="devbi-sch-notes">
+          {actionProblems.length > 0 && <p className="devbi-error">{actionProblems.join("\n")}</p>}
+          {note?.error && (
+            <p className="devbi-error" role="alert">
+              {note.error}
+            </p>
+          )}
+          {note?.status && (
+            <p className="devbi-action-status" role="status">
+              {note.status}
+            </p>
+          )}
+        </div>
+      )}
       {body}
+      {asking && (
+        <Suspense fallback={null}>
+          <RowActionDialog
+            title={asking.action.a.label}
+            action={asking.action.info}
+            inputs={asking.inputs}
+            initial={asking.initial}
+            fixed={asking.fixed}
+            submit={asking.action.a.label}
+            kind={asking.action.a.kind}
+            {...(asking.action.a.confirm ? { message: asking.action.a.confirm } : {})}
+            onDone={() => {
+              setAsking(null);
+              written({ status: "保存しました" });
+            }}
+            // Changed by someone else first: the box closes, the message goes above the days (read again).
+            onStale={(message) => {
+              setAsking(null);
+              written({ error: message });
+            }}
+            onClose={() => setAsking(null)}
+            home={home}
+          />
+        </Suspense>
+      )}
       {open && (
         <ScheduleDetail
           piece={open.piece}
@@ -394,6 +600,19 @@ export function Schedule({ rows, fields, tile, format, label, loading, error }: 
           lane={open.piece.entry.lane}
           laneLabel={laneLabel}
           color={colorOf(open.piece.entry.row)}
+          buttons={entryActions
+            .filter((x) => whenMatches(x.a.when, open.piece.entry.row))
+            .map((x) => ({
+              label: x.a.label,
+              danger: x.a.kind === "danger",
+              run: () => {
+                // (the box's focus goes back to the entry: the sheet is gone, and the box's code may still be read)
+                startedFrom.current = open.from;
+                if (open.from.isConnected) open.from.focus({ preventScroll: true });
+                setOpen(null);
+                begin(startOf(x, [open.piece.entry.row], fieldNames));
+              },
+            }))}
           onClose={() => {
             const from = open.from;
             setOpen(null);
@@ -416,6 +635,7 @@ function ScheduleDetail({
   lane,
   laneLabel,
   color,
+  buttons,
   onClose,
 }: {
   piece: SchedulePiece;
@@ -426,6 +646,8 @@ function ScheduleDetail({
   lane: string;
   laneLabel: string;
   color: ScheduleColor | undefined;
+  /** Its row's actions (直す, 消す): under its columns. */
+  buttons: { label: string; danger: boolean; run(): void }[];
   onClose(): void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -449,9 +671,12 @@ function ScheduleDetail({
             e.stopPropagation();
             onClose();
           } else if (e.key === "Tab") {
-            // (Tab stays in the box: its one button)
+            // Tab stays in the box: its buttons.
+            const items = [...(ref.current?.querySelectorAll<HTMLElement>("button") ?? [])];
+            const at = items.indexOf(document.activeElement as HTMLElement);
             e.preventDefault();
-            close.current?.focus();
+            // (from the sheet itself: the first, or with Shift the last)
+            items[at < 0 ? (e.shiftKey ? items.length - 1 : 0) : (at + (e.shiftKey ? -1 : 1) + items.length) % items.length]?.focus();
           }
         }}
       >
@@ -473,6 +698,15 @@ function ScheduleDetail({
             </div>
           ))}
         </dl>
+        {buttons.length > 0 && (
+          <div className="devbi-sch-detail-actions">
+            {buttons.map((b, i) => (
+              <button key={i} type="button" className={`devbi-button${b.danger ? " devbi-button-danger" : ""}`} onClick={b.run}>
+                {b.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

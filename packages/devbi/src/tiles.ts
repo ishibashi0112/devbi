@@ -144,6 +144,43 @@ export interface TileTypeInfo {
   options: Record<string, TileOptionSchema>;
 }
 
+/** A row's buttons that run an action (a table's options.actions; the schedule's, under an opened entry). */
+const ROW_ACTIONS_SCHEMA = {
+  type: "array",
+  items: {
+    type: "object",
+    properties: {
+      label: { type: "string", description: "ボタンの文字" },
+      action: { type: "string", description: "実行する操作（サーバーの actions/<名前>.sql）の名前" },
+      params: {
+        type: "object",
+        additionalProperties: { type: "string" },
+        description: "操作のパラメーター → 入れる列の名前。書かないパラメーターは、同じ名前の列（大文字と小文字は区別しない）",
+      },
+      when: {
+        type: "object",
+        additionalProperties: { type: "array", items: { type: ["string", "number", "boolean", "null"] } },
+        description: '列の名前 → ボタンを出す値: { "状態": ["未入力", "差し戻し"] }。画面だけの決まりで、守るのはサーバー（SQL の WHERE と -- expect:）',
+      },
+      confirm: { type: "string", description: "押したときに確かめる文（「消しますか？」）。書かなければ聞かない（入力欄があればそこで実行）" },
+      kind: { enum: ["primary", "danger"], description: "primary（既定）か danger（消すときなど。赤い枠）" },
+      multiple: {
+        type: "boolean",
+        description: "true で、表の上のボタンにし、チェックした行をまとめて実行する。[] の型のパラメーターに、選んだ行の列の値をまとめて入れる",
+      },
+    },
+    required: ["label", "action"],
+    additionalProperties: false,
+  },
+} as const;
+
+/**
+ * Whether a built-in tile type reads the model's rows as they are (`TileTypeInfo.rows`: explore). Apart from
+ * TILE_TYPES so that the page's own script, which asks it for the ファイル出力 menu, leaves the list (its descriptions
+ * and option schemas, for the GUI editor and dash.schema.json) out.
+ */
+export const readsModelRows = (type: unknown): boolean => type === "explore";
+
 export const TILE_TYPES = {
   kpi: {
     label: "数字（KPI）",
@@ -307,34 +344,7 @@ export const TILE_TYPES = {
         label: "行のボタン",
         description:
           '行ごとのボタンで、データベースに書く操作（actions/<名前>.sql）を実行する: [{ "label": "消す", "action": "schedule_delete", "params": { "id": "予定ID" }, "confirm": "消しますか？", "kind": "danger" }]。hidden のパラメーターは列から、ほかは押したときの入力欄で聞く（列の値が最初の値）。使える役割のない人にはボタンを出さない',
-        schema: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: {
-              label: { type: "string", description: "ボタンの文字" },
-              action: { type: "string", description: "実行する操作（サーバーの actions/<名前>.sql）の名前" },
-              params: {
-                type: "object",
-                additionalProperties: { type: "string" },
-                description: "操作のパラメーター → 入れる列の名前。書かないパラメーターは、同じ名前の列（大文字と小文字は区別しない）",
-              },
-              when: {
-                type: "object",
-                additionalProperties: { type: "array", items: { type: ["string", "number", "boolean", "null"] } },
-                description: '列の名前 → ボタンを出す値: { "状態": ["未入力", "差し戻し"] }。画面だけの決まりで、守るのはサーバー（SQL の WHERE と -- expect:）',
-              },
-              confirm: { type: "string", description: "押したときに確かめる文（「消しますか？」）。書かなければ聞かない（入力欄があればそこで実行）" },
-              kind: { enum: ["primary", "danger"], description: "primary（既定）か danger（消すときなど。赤い枠）" },
-              multiple: {
-                type: "boolean",
-                description: "true で、表の上のボタンにし、チェックした行をまとめて実行する。[] の型のパラメーターに、選んだ行の列の値をまとめて入れる",
-              },
-            },
-            required: ["label", "action"],
-            additionalProperties: false,
-          },
-        },
+        schema: ROW_ACTIONS_SCHEMA,
       },
     },
   },
@@ -395,6 +405,32 @@ export const TILE_TYPES = {
         enumLabels: ["1週", "2週", "月"],
         label: "最初の表示",
         description: "開いたときの日の数: week（今日から 7 日）、two-weeks（14 日）、month（今月）。period があるときは、そのパラメーターの既定値の日",
+      },
+      actions: {
+        type: "array",
+        dataset: true,
+        input: "json",
+        label: "予定のボタン",
+        description: "開いた予定の下のボタン（直す・消す）。書き方は表の options.actions と同じ（multiple はなし）",
+        schema: ROW_ACTIONS_SCHEMA,
+      },
+      add: {
+        type: "object",
+        dataset: true,
+        input: "json",
+        label: "予定を足す",
+        description:
+          '空いたマス・日・上のボタンから足す操作: { "action": "schedule_add", "params": { "staff": "担当者ID", "starts_at": { "day": "09:00" } } }。列はその行（人）の値、day は選んだ日',
+        schema: {
+          type: "object",
+          properties: {
+            label: { type: "string" },
+            action: { type: "string" },
+            params: { type: "object", additionalProperties: { type: ["string", "object"] } },
+          },
+          required: ["action"],
+          additionalProperties: false,
+        },
       },
     },
   },

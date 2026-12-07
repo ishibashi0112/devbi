@@ -1,7 +1,7 @@
-import type { ActionInfo, TableAction } from "devbi";
+import type { ActionInfo, Row, ScheduleAdd, TableAction } from "devbi";
 import { beforeEach, describe, expect, it } from "vitest";
 import { ActionError, actionErrorText, forgetActions, loadActions, postAction } from "../src/actions.js";
-import { buttonsWidth, startOf } from "../src/tiles/row-actions.js";
+import { addStartOf, buttonsWidth, startOf } from "../src/tiles/row-actions.js";
 
 // Write-back from the page: the actions list (api/schema), running one (api/action), and what a row button sends.
 
@@ -145,5 +145,60 @@ describe("what a row button sends", () => {
   it("makes the buttons' column wide enough for their labels", () => {
     expect(buttonsWidth(["直す", "消す"])).toBe(2 * (24 + 18) + 4 + 16);
     expect(buttonsWidth(["x"])).toBe(56);
+  });
+});
+
+describe("what the schedule's add sends", () => {
+  const info: ActionInfo = {
+    name: "schedule_add",
+    parameters: [
+      { name: "staff", type: "integer", hidden: true },
+      { name: "title", type: "text", label: "行き先" },
+      { name: "starts_at", type: "datetime", label: "開始" },
+      { name: "ends_at", type: "datetime", label: "終了", optional: true },
+      { name: "day", type: "date", optional: true },
+      { name: "kind", type: "text", optional: true },
+      { name: "count", type: "integer", optional: true },
+      { name: "tags", type: "text", multiple: true, optional: true },
+      { name: "note", type: "text", hidden: true, optional: true },
+    ],
+  };
+  const lane = { 担当者: "山田", 担当者ID: 2, 予定ID: 12, title: "北斗商事", 開始: "2026-12-09 15:00:00" };
+  const add = (params: ScheduleAdd["params"]): ScheduleAdd => ({ label: "予定を足す", action: "schedule_add", params });
+  const at = (lane?: Row) => ({ day: "2026-12-10", ...(lane ? { lane } : {}), laneLabel: "担当者", about: "12/10（木）、山田" });
+
+  it("fills the lane's columns and the day chosen, asks the rest, and always opens its box", () => {
+    const start = addStartOf(
+      add({ staff: "担当者ID", starts_at: { day: "09:00" }, ends_at: { day: true }, day: { day: true }, kind: { value: "訪問" }, count: { value: "3" }, tags: { value: "急ぎ" } }),
+      info,
+      at(lane),
+    );
+    if (typeof start === "string") throw new Error(start);
+    expect(start.fixed).toEqual({ staff: 2, note: null });
+    expect(start.inputs.map((p) => p.name)).toEqual(["title", "starts_at", "ends_at", "day", "kind", "count", "tags"]);
+    expect(start.initial).toEqual({ starts_at: "2026-12-10T09:00", ends_at: "2026-12-10T00:00", day: "2026-12-10", kind: "訪問", count: 3, tags: ["急ぎ"] });
+    // (its message says the day and the lane: also the box of an add with nothing to ask, so a stray click adds nothing)
+    expect(start.action.a).toEqual({ label: "予定を足す", action: "schedule_add", kind: "primary", multiple: false, confirm: "12/10（木）、山田" });
+    expect(start.rows).toEqual([lane]);
+  });
+
+  it("takes no column that params leaves out: the lane's row is one of its entries", () => {
+    // (title is another entry's; staff is not written)
+    const start = addStartOf(add({ staff: { value: 5 } }), info, at({ ...lane, staff: 9 }));
+    if (typeof start === "string") throw new Error(start);
+    expect(start.fixed).toEqual({ staff: 5, note: null });
+    expect(start.initial).toEqual({});
+  });
+
+  it("will not add without the hidden values it needs", () => {
+    const a = add({ staff: "担当者ID", starts_at: { day: true } });
+    expect(addStartOf(a, info, at())).toBe("staffを決められないので、予定を足すはできません（先に担当者を選んでください）");
+    expect(addStartOf(a, info, at({ ...lane, 担当者ID: null }))).toBe("staffを決められないので、予定を足すはできません（「担当者ID」が空です）");
+    expect(addStartOf(add({ starts_at: { day: true } }), info, at(lane))).toBe("staffを決められないので、予定を足すはできません（先に担当者を選んでください）");
+    // a value written for a hidden one needs no lane
+    const fixed = addStartOf(add({ staff: { value: 7 } }), info, at());
+    if (typeof fixed === "string") throw new Error(fixed);
+    expect(fixed.fixed).toEqual({ staff: 7, note: null });
+    expect(fixed.rows).toEqual([]);
   });
 });

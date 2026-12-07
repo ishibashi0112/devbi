@@ -4,6 +4,7 @@ export {
   TILE_TYPE_NAMES,
   DATE_RANGE_PRESETS,
   dateRangePresets,
+  readsModelRows,
   type BuiltinTileType,
   type DateRangeOption,
   type DateRangePreset,
@@ -83,6 +84,8 @@ export {
   schedulePeriodParams,
   scheduleLayout,
   scheduleColor,
+  scheduleAddColumns,
+  scheduleAddProblems,
   dayAndTime,
   laneOf,
   addDays,
@@ -100,6 +103,8 @@ export {
   type ScheduleEntry,
   type SchedulePiece,
   type ScheduleLayout,
+  type ScheduleAdd,
+  type ScheduleAddValue,
 } from "./schedule.js";
 export {
   PARAM_TYPES,

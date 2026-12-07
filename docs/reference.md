@@ -301,7 +301,7 @@ revenue_fytd: { of: revenue, running: fiscal_year }   # 年度の始まりで戻
 | `area` | 積み上げ面グラフ | `bar` と同じ（系列は大きい順に積む） | | その値を選ぶ |
 | `barlist` | 横棒のランキング | 最初の軸を最初の指標で | | 行でその値を選ぶ |
 | `table` | 表（[spreadsheet-grid](https://github.com/ishibashi0112/datasheet-grid)、読み取り専用） | すべての列（数値の列は見出しも右寄せ）。列の見出しの ⋮（キーボードではセルで Alt+↓、Mac は Option+↓）で並べ替えと列幅の調整。セルを選んで Ctrl+C（Mac は ⌘+C）で、表示どおりの文字でコピーし、Excel に貼れる | | 行のクリック（またはセルで Enter かスペース）で、その行の軸と時間の値を選ぶ。もう一度で解除。Shift・⌘・Ctrl を押したままのクリックは、コピーする範囲を広げるだけ |
-| `schedule` | 予定表（担当者 × 日の表。狭い画面では日ごとの一覧） | データセット（`query.dataset`）の 1 行が 1 つの予定（[下記](#予定表schedule)） | `lane`・`start`・`end`・`text`・`color`・`colors`・`details`・`period`・`view` | 予定のクリックで、その行の列を出す |
+| `schedule` | 予定表（担当者 × 日の表。狭い画面では日ごとの一覧） | データセット（`query.dataset`）の 1 行が 1 つの予定（[下記](#予定表schedule)） | `lane`・`start`・`end`・`text`・`color`・`colors`・`details`・`period`・`view`・`actions`・`add` | 予定のクリックで、その行の列を出す（`actions` があれば、その下に「直す」「消す」）。`add` があれば、空いたところのクリックで予定を足す |
 | `form` | 入力欄とボタン（[書き戻し](#画面から書き込む表の行のボタンと入力のタイル)の操作を 1 つ実行する） | `query` は `{ "action": "<名前>" }` だけ（`actions/<名前>.sql`）。入力欄はその `-- param:` から | `submit`・`values`・`after` | なし |
 | `pivot` | クロス集計 | 1 つの項目を列に、残りの軸を行に、最初の指標をセルに。合計の行と列つき | `columns`: 列にする項目（既定は最後の軸か時間）。`totals: false` で合計を消す | 列見出し・行で選ぶ |
 | `explore` | 明細を自由に集計する表とグラフ（[Perspective](https://perspective.finos.org/)） | 指標ファイルの `model` の行をそのまま（集計しない）。`query` は `metrics`・`filters`・`limit`・`period` だけ（[下記](#探索explore)） | `layout`: 開いたときの並べ方 | なし（ほかのタイルの選択と期間で絞られる） |
@@ -1358,7 +1358,7 @@ SELECT u.region AS region, u.dept AS dept, u.roles AS roles
 
 画面から自社のデータベースに書き込むときは、サーバーに置いた `actions/<名前>.sql` に、書き込む文を 1 つ書きます（1 つのファイルが 1 つの操作）。ブラウザが送るのは、操作の名前とパラメーターの値だけです。読み取りの `api/*.sql` とは、フォルダ（`actions/`）、口（`POST …/api/action`）、データベースのユーザー（`DEVBI_WRITE_DB`）を分けます。`actions/` がなければ、今までと同じ読み取りだけのサーバーです。設計の考え方は [設計書](design/write-back.md) にあります。
 
-今は、Node のサーバー（`createApiHandler`、`devbi-serve`、開発サーバー）の API と、SQLite・PostgreSQL・SQL Server・Oracle・MySQL への書き込み、画面の部品（[表の行のボタンと入力のタイル](#画面から書き込む表の行のボタンと入力のタイル)）までです。C# のサーバーは、このあと足します（[設計書の作る順番](design/write-back.md#13-作る順番pr-の分け方)。それまでは、入力のタイルに「このサーバーは入力に対応していません」と出ます）。
+今は、Node のサーバー（`createApiHandler`、`devbi-serve`、開発サーバー）の API と、SQLite・PostgreSQL・SQL Server・Oracle・MySQL への書き込み、画面の部品（[表の行のボタンと入力のタイル、予定表](#画面から書き込む表の行のボタンと入力のタイル)）までです。C# のサーバーは、このあと足します（[設計書の作る順番](design/write-back.md#13-作る順番pr-の分け方)。それまでは、入力のタイルに「このサーバーは入力に対応していません」と出ます）。
 
 ```sql
 -- 訪問の結果を入れる。担当の本人だけ。
@@ -1525,7 +1525,7 @@ POST …/api/action
 
 #### 画面から書き込む（表の行のボタンと入力のタイル）
 
-`actions/*.sql` は、ダッシュボードの 2 つの部品から実行します。書いたあとは、ダッシュボードのデータを（スナップショットではなく）データベースから読み直します。見本は `examples/sales` の「担当者の予定」（`dashboards/schedule.dash.json` と `actions/schedule_*.sql`）です。
+`actions/*.sql` は、ダッシュボードの 2 つの部品と[予定表](#予定表から足す直す消す)から実行します。書いたあとは、ダッシュボードのデータを（スナップショットではなく）データベースから読み直します。見本は `examples/sales` の「担当者の予定」（`dashboards/schedule.dash.json` と `actions/schedule_*.sql`）です。
 
 ```json
 {
@@ -1588,6 +1588,41 @@ POST …/api/action
 - `optional` でない欄が空なら、送らずに「担当者、種類を入れてください」と出ます。`*` の付いた欄が要る欄です。
 - 見る人が実行してよくない操作のタイルは出しません（開発サーバーでは、わけをタイルに出します）。書き戻しを知らないサーバー（今の C# のサーバー、`api/` のない静的なサイト）では「このサーバーは入力に対応していません」と出します。
 - `options.values` の `"$<名前>"` は、ダッシュボードの欄にあるパラメーターです（ほかのデータセットのタイルが使うものか、dash.json の `params` に `type` を書いたもの）。
+
+##### 予定表から（足す・直す・消す）
+
+[予定表](#予定表schedule)の `options.actions` と `options.add` で、予定表の上から書き込みます。現場の人がスマホで予定を入れられます。
+
+```json
+"options": {
+  "lane": "担当者", "start": "開始", "end": "終了", "text": "行き先",
+  "actions": [
+    { "label": "直す", "action": "schedule_edit",
+      "params": { "id": "予定ID", "version": "版", "staff": "担当者ID", "kind": "種類", "title": "行き先", "starts_at": "開始", "ends_at": "終了", "note": "メモ" } },
+    { "label": "消す", "action": "schedule_delete", "params": { "id": "予定ID", "version": "版" },
+      "confirm": "この予定を消します。", "kind": "danger" }
+  ],
+  "add": { "action": "schedule_add", "params": { "staff": "担当者ID", "starts_at": { "day": "09:00" }, "ends_at": { "day": "10:00" } } }
+}
+```
+
+- `actions` は、予定を開いたとき（詳しい中身）の下に並ぶボタンです。書き方は表の行のボタンと同じで、その予定の行の列から値を取ります（`multiple` は使えません）。
+- `add` は、予定を足す操作です。パソコンでは、マスの予定のないところ（予定の横や下）をクリックすると、その人とその日で入力の箱を開きます（マスにカーソルを置くと、右下に ＋ が出ます）。スマホでは、日の見出しの右の「＋」で、その日で開きます（上で 1 人を選んでいれば、その人で）。上の「＋ 予定を足す」は、キーボードでも押せる入口で、出ている最初の日（今日が出ていれば今日）で開きます（人が 1 人だけのときや、スマホで 1 人を選んでいるときはその人。ほかは、人は入力欄で選びます）。
+- 箱の上には、日と人（「12/8（火）、佐藤 健」）が出ます。入力欄のない操作でも、いつも箱を開き、箱の「予定を足す」を押すまで書きません（うっかりのクリックで足さないため）。
+
+| `add` のキー | 中身 |
+| --- | --- |
+| `action` | 実行する `actions/<名前>.sql` の名前（要る） |
+| `label` | ボタンと入力欄の見出しの文字。既定は「予定を足す」 |
+| `params` | パラメーター → 入れる値: 列の名前（その人の行の列。担当者の ID など）、`{ "day": true }`（選んだ日）、`{ "day": "09:00" }`（選んだ日のその時刻。`datetime` のパラメーターだけ）、`{ "value": 値 }`（決まった値）。書かないパラメーターには何も入れません（人の行はその人の予定の 1 つなので、表の行のボタンと違い、同じ名前の列は使いません） |
+
+- `hidden` のパラメーターは、`params` の値をそのまま送ります。値がないとき（人を選ばずに押した、その人の行の列が空）は、`optional` なら NULL を送り、そうでなければ足せないわけを予定表の上に出します（「担当者を決められないので、予定を足すはできません（先に担当者を選んでください）」）。`hidden` でないパラメーターは入力欄で聞き、`params` の値が最初から入っています。
+- 人の ID を `hidden` にした操作（人は押したマスで決まり、箱では選ばない）では、人を決められない「＋ 予定を足す」を出さず、パソコンでは人の名前の横に小さな「＋」を出します（キーボードでも押せる入口。出ている最初の日で開きます）。スマホの「全員」で日の「＋」を押すと、先に人を選ぶように出ます。
+- `hidden` と `value` の値も、ブラウザが送るものです。見る人は変えて送れるので、守りたい決まり（自分の予定だけ、ある課の人だけ）は SQL に書きます（`:user.id`、`values=`、`WHERE`。[利用者と役割](#利用者と役割)）。
+- 列は、予定の SQL の結果の列です。人の ID と版の列を SQL に足しておきます（見本の `api/schedules.sql` の `担当者ID` と `版`。`details` に書かなければ、予定を開いても出ません）。人の行は、その人の最初の行です（予定のない人も、`LEFT JOIN` で 1 行あります）。
+- ボタンと「＋」は、見る人が実行してよい操作のものだけです。役割のない人には出ず、マスをクリックしても何もしません（予定を開くことはできます）。操作のファイルの誤りや、`params` が操作のパラメーターに合わない（ないパラメーター、日付でないパラメーターに `day`、`date` に時刻、型の違う `value`、何も入れない `hidden`。`optional` でない `hidden` に `{ "value": null }` も）ときは、予定表の上にその文を出し、足す入口を出しません（直す・消すは使えます）。
+- 保存できたら、予定表の上に「保存しました」と出し、予定を読み直します。`409`（ほかの人が先に直した）のときは、入力欄を閉じ、その文を予定表の上に出します。入力欄を閉じると、開いた予定か押した「＋」に戻ります（直して読み直し、その予定が動いたか消えたときは予定表に）。
+- `devbi-check` は、`options.actions`・`options.add` の書き方と、そこに書いた列が結果にあるか（データベースにつながるとき）を確かめます。
 
 **書いたあと、うまくいかなかったとき**:
 
@@ -2011,6 +2046,8 @@ SQL の結果の 1 行が 1 つの予定です。`options` で、どの列を何
 | `details` | 予定をクリックしたときに出す列とその順。書かなければ全部の列（`lane` の列は、いつもいちばん上） |
 | `period` | 出す日を、ダッシュボードの日付のパラメーターから読み、日を動かすときに書きかえる: `{ "from": "from", "until": "until" }` か `{ "from": "from", "to": "to" }`（下記）。書かなければ、タイルが自分で日を持ち、読んだ行のうちその日の分を出す |
 | `view` | `period` がないときの、開いたときの日の数: `week`（1 週。既定）・`two-weeks`（2 週）・`month`（月） |
+| `actions` | 予定を開いたときの下のボタン（「直す」「消す」）。書き方は[表の行のボタン](#画面から書き込む表の行のボタンと入力のタイル)と同じ（`multiple` はなし）。[予定表から書き込む](#予定表から足す直す消す) |
+| `add` | 空いたところのクリック（スマホは日の「＋」、上の「＋ 予定を足す」）で予定を足す操作: `{ "action": "schedule_add", "params": { "staff": "担当者ID", "starts_at": { "day": "09:00" } } }`（[予定表から書き込む](#予定表から足す直す消す)） |
 
 **日の動かし方**: 上の ‹ と › で前と次の期間、「今日」で今日からの期間（月なら今月）、「1週」「2週」「月」で日の数を変えます。1 週と 2 週は 7 日と 14 日で、今日が出ているときは今日から、出ていないときは出ている最初の日からです。月は 1 日から末日までです。今日は見る人の PC の日付で、その日の列に色が付きます。土曜と日曜は日付の色が変わります。62 日より長い期間は、最初の 62 日だけを出し、そう書きます。
 
@@ -2028,7 +2065,7 @@ SQL の結果の 1 行が 1 つの予定です。`options` で、どの列を何
 
 **狭い画面（スマホ）**: タイルの幅が 600px より狭いと、日ごとの一覧になります（横にスクロールしません）。「全員」では、その日の予定を、人の名前を付けて行の順に並べます。上の選び欄で 1 人を選ぶと、その人の予定だけになり、選んだ人はその端末に覚えておきます（現場の人が、毎回自分を選ばずに済むように）。予定のボタンは、指で押せる高さ（44px）です。
 
-**予定の詳しい中身**: 予定をクリック（Enter・Space）すると、その行の `details` の列を画面の上に出します（スマホでは画面の下から）。Escape、「閉じる」、外側のクリックで閉じ、クリックした予定に戻ります。空の値は「—」です。
+**予定の詳しい中身**: 予定をクリック（Enter・Space）すると、その行の `details` の列を画面の上に出します（スマホでは画面の下から）。Escape、「閉じる」、外側のクリックで閉じ、クリックした予定に戻ります。空の値は「—」です。`options.actions` があれば、その下に「直す」「消す」のボタンが並びます（Tab はこの中のボタンを回ります）。
 
 **読んでいる間と、読めなかったとき**: 日を動かしてから答えが来るまでは、表を薄くし、「予定なし」とは出しません。データベースが答えなかったとき（時間切れ、行が多すぎるなど）は、表の上にそのわけを出します。‹ › や「1週」で、ほかの日を読み直せます。
 
@@ -2770,7 +2807,7 @@ DuckDB-wasm のエンジンはページに 1 つで、ダッシュボードを�
 | `getMeasure(view, name)` / `getDimension(view, name)` | 名前で引く |
 | `defineQuery(query)` / `RowOf<typeof query>` | 名前を検査するクエリと、その行の型（[自作タイル](#自作タイルjsx)） |
 | `dashboardJsonSchema(names?)` / `metricsJsonSchema()` | dash.json と metrics.yaml の JSON Schema。`names`（`{ metrics, measures, dimensions, fields }`）を渡すと、その名前だけを許す |
-| `scheduleOptions(options)` / `scheduleColumnProblems(options, columns)` / `schedulePeriodParams(options)` / `scheduleLayout(rows, options, days)` / `scheduleColor(value, colors, assigned)` | [予定表](#予定表schedule)の `options` の読み取りと間違い（`{ options, problems }`）/ 結果にない列 / `period` のパラメーターの名前 / どの予定をどのマスに出すか（`{ lanes, cells, invalid }`）/ 値の色。日付は `YYYY-MM-DD` の文字で扱う（`dayAndTime(value)`、`addDays`、`daysOf`、`periodOf(view, day)`、`shiftPeriod`、`viewOf` も）。画面と `devbi-check` が使う |
+| `scheduleOptions(options)` / `scheduleColumnProblems(options, columns)` / `scheduleAddProblems(add, action)` / `schedulePeriodParams(options)` / `scheduleLayout(rows, options, days)` / `scheduleColor(value, colors, assigned)` | [予定表](#予定表schedule)の `options` の読み取りと間違い（`{ options, problems }`）/ 結果にない列（`actions`・`add` の列も）/ `options.add` が操作（`api/schema` の `actions` の 1 つ）のパラメーターに合わないところ / `period` のパラメーターの名前 / どの予定をどのマスに出すか（`{ lanes, cells, invalid }`）/ 値の色。日付は `YYYY-MM-DD` の文字で扱う（`dayAndTime(value)`、`addDays`、`daysOf`、`periodOf(view, day)`、`shiftPeriod`、`viewOf` も）。画面と `devbi-check` が使う |
 | `dateRangePresets(max, fiscalYearStart?)` | `date-range` の期間の一覧（`{ key, label, range: [始まり, 終わり) \| null }`）。データの最終日 `max` から数える。画面と `devbi-check` が使う |
 | `TILE_TYPES` / `TILE_TYPE_NAMES` / `DATE_RANGE_PRESETS` | 組み込みタイルの種類（`label` は短い名前、`description`、`options`、`size` は GUI エディタで足したときの大きさ）、`date-range` の期間の名前。`options` のそれぞれ（`TileOptionSchema`）には、GUI エディタの設定欄の名前 `label`、`enum` の値の名前 `enumLabels`（JSON Schema の `enumDescriptions` にもなり、VS Code の補完に出る）、入れ方 `input`（`text` は複数行、`field` は軸か時間の列、`metrics` は指標ファイル、`json` は JSON で書くオブジェクト）がある。`rows: true` の種類（`explore`）は、`model` の行を読み、`query` は `metrics`・`filters`・`limit`・`period` だけを使う |
 | 型 | `Query`、`Filter`、`Row`、`Scalar`、`FieldInfo`、`TileSpec`、`TileProps`、`Grain`、`MetricsView`、`Dashboard`、`MetricsRegistry`・`DatasetRegistry`（`.devbi/env.d.ts` が名前と行の型を足す）、`DatasetName`・`DatasetRow<名前>` など |

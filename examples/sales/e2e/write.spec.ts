@@ -1,7 +1,9 @@
 // Write-back on Vite's dev server (e2e/write.vite.config.ts): the schedule's input tile 「予定を足す」 and the row
 // buttons of 「この期間の予定」 run actions/*.sql on a copy of the SQLite, as one of devUsers (「表示する利用者」); then
 // the dashboard reads its data again, the schedule tile too.
-import { expect, test, type APIRequestContext, type BrowserContext, type Page } from "@playwright/test";
+import { devices, expect, test, type APIRequestContext, type BrowserContext, type Page } from "@playwright/test";
+import { rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
 
 const WEEK = "/#/schedule?from=2026-12-07&until=2026-12-14";
 /** This run's mark in the titles it writes: a server left running (reuseExistingServer) keeps an earlier run's rows. */
@@ -212,12 +214,206 @@ test("まとめて消す: the rows checked on the left, in one action", async ({
   await expect.poll(() => focusIn(page, "entries")).toBe(true);
 });
 
+test("the schedule: a click beside a cell's entries adds one for its person and day; an opened entry has 直す and 消す", async ({ page, context }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await signIn(context, "yamada");
+  const sent = actions(page);
+  await page.goto(WEEK);
+  const plan = tile(page, "plan");
+  // Beside the cell's entries (its bottom edge): the box asks with the person and the day filled in.
+  const target = cell(page, "佐藤 健", "2026-12-08");
+  const size = (await target.boundingBox())!;
+  await target.click({ position: { x: size.width - 6, y: size.height - 2 } });
+  const box = page.getByRole("dialog", { name: "予定を足す" });
+  await expect(box.locator(".devbi-action-message")).toHaveText("12/8（火）、佐藤 健");
+  await expect(box.getByLabel("担当者").locator("option:checked")).toHaveText("佐藤 健");
+  await expect(box.getByLabel("開始")).toHaveValue("2026-12-08T09:00");
+  await expect(box.getByLabel("終了")).toHaveValue("2026-12-08T10:00");
+  await box.getByLabel("種類").selectOption("作業");
+  await box.getByLabel("行き先").fill(t("西東物産 納品"));
+  await box.getByRole("button", { name: "予定を足す" }).click();
+  await expect(box).toHaveCount(0);
+  await expect(plan.locator(".devbi-sch-notes").getByRole("status")).toHaveText("保存しました");
+  expect(sent).toEqual([
+    { name: "schedule_add", params: { staff: 1, kind: "作業", title: t("西東物産 納品"), starts_at: "2026-12-08T09:00", ends_at: "2026-12-08T10:00", note: null } },
+  ]);
+  // Read again: in its cell (and in the table under it).
+  const entry = target.getByRole("button", { name: t("西東物産 納品") });
+  await expect(entry).toHaveText(`9:00–10:00${t("西東物産 納品")}`);
+  await find(page, t("西東物産 納品"));
+  // A click on an entry opens it (it adds nothing).
+  await entry.click();
+  const detail = page.getByRole("dialog", { name: `予定: ${t("西東物産 納品")}` });
+  await expect(detail.getByRole("button", { name: "直す" })).toBeVisible();
+  await expect(box).toHaveCount(0);
+  expect(sent).toHaveLength(1);
+
+  // 直す: from the opened entry, its values filled in; Tab stays in the sheet (閉じる, 直す, 消す).
+  await detail.getByRole("button", { name: "閉じる" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(detail.getByRole("button", { name: "直す" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(detail.getByRole("button", { name: "消す" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(detail.getByRole("button", { name: "閉じる" })).toBeFocused();
+  await detail.getByRole("button", { name: "直す" }).click();
+  await expect(detail).toHaveCount(0);
+  const edit = page.getByRole("dialog", { name: "直す" });
+  await expect(edit.getByLabel("担当者").locator("option:checked")).toHaveText("佐藤 健");
+  await expect(edit.getByLabel("行き先")).toHaveValue(t("西東物産 納品"));
+  await expect(edit.getByLabel("開始")).toHaveValue("2026-12-08T09:00");
+  await edit.getByLabel("開始").fill("2026-12-09T13:00");
+  await edit.getByLabel("終了").fill("2026-12-09T14:00");
+  await edit.getByRole("button", { name: "直す" }).click();
+  await expect(edit).toHaveCount(0);
+  await expect(plan.locator(".devbi-sch-notes").getByRole("status")).toHaveText("保存しました");
+  expect(sent[1]).toEqual({
+    name: "schedule_edit",
+    params: expect.objectContaining({ id: expect.any(Number), version: 0, staff: 1, kind: "作業", starts_at: "2026-12-09T13:00", ends_at: "2026-12-09T14:00" }),
+  });
+  await expect(target.getByRole("button", { name: t("西東物産 納品") })).toHaveCount(0);
+  const moved = cell(page, "佐藤 健", "2026-12-09").getByRole("button", { name: t("西東物産 納品") });
+  await expect(moved).toHaveText(`13:00–14:00${t("西東物産 納品")}`);
+  // The entry it was opened from is gone (moved, read again): the focus goes to the tile, not another entry.
+  await expect(plan.locator(".devbi-sch")).toBeFocused();
+
+  // 消す: asks first; キャンセル sends nothing.
+  await moved.click();
+  await detail.getByRole("button", { name: "消す" }).click();
+  const ask = page.getByRole("dialog", { name: "消す" });
+  await expect(ask).toContainText("この予定を消します。");
+  await ask.getByRole("button", { name: "キャンセル" }).click();
+  await expect(ask).toHaveCount(0);
+  expect(sent).toHaveLength(2);
+  await moved.click();
+  await detail.getByRole("button", { name: "消す" }).click();
+  await ask.getByRole("button", { name: "消す" }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(moved).toHaveCount(0);
+  expect(sent[2]).toEqual({ name: "schedule_delete", params: { id: (sent[1]!.params as { id: number }).id, version: 1 } });
+  await expect(row(page, t("西東物産 納品"))).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("the schedule's ＋ button adds from the keyboard: nobody chosen, the first day shown", async ({ page, context }) => {
+  await signIn(context, "yamada");
+  const sent = actions(page);
+  await page.goto(WEEK);
+  const button = tile(page, "plan").getByRole("button", { name: "＋ 予定を足す" });
+  await button.focus();
+  await page.keyboard.press("Enter");
+  const box = page.getByRole("dialog", { name: "予定を足す" });
+  await expect(box.getByLabel("担当者").locator("option:checked")).toHaveText("選んでください");
+  await expect(box.getByLabel("開始")).toHaveValue("2026-12-07T09:00");
+  await expect(box.locator(".devbi-action-message")).toHaveText("12/7（月）");
+  await page.keyboard.press("Escape");
+  await expect(box).toHaveCount(0);
+  await expect(button).toBeFocused();
+  expect(sent).toEqual([]);
+});
+
+test("an add whose person is hidden: a ＋ by each person's name on a computer; on a phone, pick the person first", async ({ page, context }) => {
+  // An action whose staff is not asked, and a dashboard that adds with it (written to the dev server's copy).
+  const work = path.resolve(import.meta.dirname, "../e2e-work-write");
+  const action = path.join(work, "actions/schedule_add_hidden.sql");
+  const dashboard = path.join(work, "dashboards/schedule-hidden.dash.json");
+  writeFileSync(
+    action,
+    [
+      "-- param: staff integer label=担当者 hidden",
+      "-- param: kind text label=種類 values=schedule_kinds",
+      "-- param: title text label=行き先 max=100",
+      "-- param: starts_at datetime label=開始",
+      "-- param: ends_at datetime label=終了",
+      "-- roles: 予定の入力",
+      "INSERT INTO schedules (staff_id, kind, title, starts_at, ends_at, version, updated_by, updated_at)",
+      "VALUES (:staff, :kind, :title, :starts_at, :ends_at, 0, :user.id, CURRENT_TIMESTAMP)",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(
+    dashboard,
+    JSON.stringify({
+      title: "担当者の予定（担当者はマスから）",
+      tiles: [
+        {
+          id: "plan",
+          x: 0,
+          y: 0,
+          w: 12,
+          h: 10,
+          type: "schedule",
+          query: { dataset: "schedules" },
+          options: {
+            lane: "担当者",
+            start: "開始",
+            end: "終了",
+            text: "行き先",
+            period: { from: "from", until: "until" },
+            add: { action: "schedule_add_hidden", params: { staff: "担当者ID", starts_at: { day: "09:00" }, ends_at: { day: "10:00" } } },
+          },
+        },
+      ],
+    }),
+  );
+  try {
+    await signIn(context, "yamada");
+    const sent = actions(page);
+    const url = "/#/schedule-hidden?from=2026-12-07&until=2026-12-14";
+    const plan = tile(page, "plan");
+    await expect(async () => {
+      await page.goto(url);
+      await expect(page.getByRole("rowheader", { name: "佐藤 健", exact: true })).toBeVisible({ timeout: 3000 });
+    }).toPass();
+    // No ＋ above (it could not say whose); one by each person's name, from the keyboard too.
+    await expect(plan.locator(".devbi-sch-add")).toHaveCount(0);
+    const add = plan.getByRole("button", { name: "佐藤 健に予定を足す" });
+    await add.focus();
+    await page.keyboard.press("Enter");
+    const box = page.getByRole("dialog", { name: "予定を足す" });
+    await expect(box.locator(".devbi-action-message")).toHaveText("12/7（月）、佐藤 健");
+    await expect(box.getByLabel("担当者")).toHaveCount(0);
+    await expect(box.getByLabel("開始")).toHaveValue("2026-12-07T09:00");
+    await box.getByLabel("種類").selectOption("社内");
+    await box.getByLabel("行き先").fill(t("朝礼"));
+    await box.getByRole("button", { name: "予定を足す" }).click();
+    await expect(box).toHaveCount(0);
+    expect(sent).toEqual([{ name: "schedule_add_hidden", params: { staff: 1, kind: "社内", title: t("朝礼"), starts_at: "2026-12-07T09:00", ends_at: "2026-12-07T10:00" } }]);
+    await expect(cell(page, "佐藤 健", "2026-12-07").getByRole("button", { name: t("朝礼") })).toBeVisible();
+    await expect(add).toBeFocused();
+
+    // On a phone, everyone's days: a day's ＋ asks for the person first.
+    await page.setViewportSize({ width: 412, height: 839 });
+    await expect(plan.locator(".devbi-sch-days")).toBeVisible();
+    await plan.getByRole("button", { name: "12/9（水）に予定を足す" }).click();
+    await expect(plan.locator(".devbi-sch-notes").getByRole("alert")).toHaveText("担当者を決められないので、予定を足すはできません（先に担当者を選んでください）");
+    await expect(box).toHaveCount(0);
+    await plan.getByLabel("担当者").selectOption("佐藤 健");
+    await plan.getByRole("button", { name: "12/9（水）に予定を足す" }).click();
+    await expect(box.locator(".devbi-action-message")).toHaveText("12/9（水）、佐藤 健");
+    await page.keyboard.press("Escape");
+    expect(sent).toHaveLength(1);
+  } finally {
+    rmSync(action, { force: true });
+    rmSync(dashboard, { force: true });
+  }
+});
+
 test("only someone with the role writes: tanaka sees no buttons, nobody signed in is told to pick someone", async ({ page, context }) => {
   await signIn(context, "tanaka");
   await page.goto(WEEK);
   await expect(row(page, "週次会議").first()).toBeVisible();
   await expect(tile(page, "entries").getByRole("button", { name: "直す" })).toHaveCount(0);
   await expect(tile(page, "entries").getByRole("button", { name: /まとめて消す/ })).toHaveCount(0);
+  // The schedule: no ＋, a cell adds nothing, an opened entry has only 閉じる.
+  const plan = tile(page, "plan");
+  await expect(plan.getByRole("button", { name: /予定を足す/ })).toHaveCount(0);
+  await expect(plan.locator("table[data-add]")).toHaveCount(0);
+  await plan.locator(".devbi-sch-entry").first().click();
+  const detail = page.getByRole("dialog", { name: /^予定: / });
+  await expect(detail.getByRole("button")).toHaveText(["閉じる"]);
+  await page.keyboard.press("Escape");
   // (the dev server says why the input tile is not there; elsewhere it is left out)
   await expect(tile(page, "add")).toContainText("操作 schedule_add がないか、この利用者にはその役割がありません");
 
@@ -226,4 +422,48 @@ test("only someone with the role writes: tanaka sees no buttons, nobody signed i
   await expect(tile(page, "add")).toContainText("表示する利用者");
   await expect(row(page, "週次会議").first()).toBeVisible();
   await expect(tile(page, "entries").getByRole("button", { name: "直す" })).toHaveCount(0);
+});
+
+test.describe("on a phone", () => {
+  // (a describe cannot change the browser: the rest of Pixel 7, in the write project's Chromium)
+  const { defaultBrowserType: _, ...phone } = devices["Pixel 7"];
+  test.use(phone);
+
+  test("a day's ＋ adds for the person chosen; the entry's sheet has 直す and 消す", async ({ page, context }) => {
+    await signIn(context, "yamada");
+    const sent = actions(page);
+    await page.goto(WEEK);
+    const plan = tile(page, "plan");
+    await expect(plan.locator(".devbi-sch-days")).toBeVisible();
+    await plan.getByLabel("担当者").selectOption("佐藤 健");
+    await plan.getByRole("button", { name: "12/10（木）に予定を足す" }).tap();
+    const box = page.getByRole("dialog", { name: "予定を足す" });
+    await expect(box.getByLabel("担当者").locator("option:checked")).toHaveText("佐藤 健");
+    await expect(box.getByLabel("開始")).toHaveValue("2026-12-10T09:00");
+    await box.getByLabel("種類").selectOption("訪問");
+    await box.getByLabel("行き先").fill(t("南町 現場"));
+    await box.getByRole("button", { name: "予定を足す" }).tap();
+    await expect(box).toHaveCount(0);
+    expect(sent[0]).toEqual({ name: "schedule_add", params: expect.objectContaining({ staff: 1, title: t("南町 現場"), starts_at: "2026-12-10T09:00", ends_at: "2026-12-10T10:00" }) });
+    const day = plan.locator('.devbi-sch-days > li[data-day="2026-12-10"]');
+    const entry = day.getByRole("button", { name: t("南町 現場") });
+    await expect(entry).toBeVisible();
+
+    // The sheet: its buttons are big enough to tap.
+    await entry.tap();
+    const detail = page.getByRole("dialog", { name: `予定: ${t("南町 現場")}` });
+    const edit = detail.getByRole("button", { name: "直す" });
+    expect((await edit.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await edit.tap();
+    const form = page.getByRole("dialog", { name: "直す" });
+    await form.getByLabel("メモ").fill("鍵を受け取る");
+    await form.getByRole("button", { name: "直す" }).tap();
+    await expect(form).toHaveCount(0);
+    expect(sent[1]).toEqual({ name: "schedule_edit", params: expect.objectContaining({ title: t("南町 現場"), note: "鍵を受け取る", version: 0 }) });
+    await entry.tap();
+    await detail.getByRole("button", { name: "消す" }).tap();
+    await page.getByRole("dialog", { name: "消す" }).getByRole("button", { name: "消す" }).tap();
+    await expect(entry).toHaveCount(0);
+    expect(sent[2]).toEqual({ name: "schedule_delete", params: expect.objectContaining({ version: 1 }) });
+  });
 });

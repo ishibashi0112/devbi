@@ -84,11 +84,13 @@
     ]
   },
   "schedules": {
-    "sql": "037775b44a151b11",
+    "sql": "fa89c12cd9464c1b",
     "columns": [
       { "name": "担当者", "type": "string" },
+      { "name": "担当者ID", "type": "int" },
       { "name": "課", "type": "string" },
       { "name": "予定ID", "type": "int" },
+      { "name": "版", "type": "int" },
       { "name": "種類", "type": "string" },
       { "name": "行き先", "type": "string" },
       { "name": "開始" },

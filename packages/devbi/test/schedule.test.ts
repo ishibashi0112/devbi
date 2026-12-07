@@ -6,6 +6,7 @@ import {
   defineDashboard,
   monthEnd,
   periodOf,
+  scheduleAddProblems,
   scheduleColor,
   scheduleColumnProblems,
   scheduleLayout,
@@ -13,6 +14,7 @@ import {
   shiftPeriod,
   viewOf,
   weekdayOf,
+  type ActionInfo,
   type ScheduleColor,
 } from "../src/index.js";
 
@@ -55,7 +57,7 @@ describe("schedule options", () => {
     const bad = scheduleOptions({ lane: "担当者", start: 1, colors: { 訪問: "teal" }, details: "メモ", period: { from: "from", to: "to", until: "u" }, view: "day", rows: "server" });
     expect(bad.options).toBeUndefined();
     expect(bad.problems).toEqual([
-      "options.rows はありません（予定表の options は lane・start・end・text・color・colors・details・period・view）",
+      "options.rows はありません（予定表の options は lane・start・end・text・color・colors・details・period・view・actions・add）",
       "options.start は列の名前（文字）で書きます",
       'options.colors の「訪問」の色 "teal" はありません（使えるのは blue・orange・aqua・yellow・magenta・green・violet・red・gray）',
       "options.colors は、options.color（色分けする列）と一緒に書きます",
@@ -75,6 +77,99 @@ describe("schedule options", () => {
     expect(scheduleColumnProblems(options!, ["担当者", "開始", "メモ"])).toEqual([
       "options.color の「種別」は結果の列にありません（列: 担当者、開始、メモ）",
       "options.details の「住所」は結果の列にありません（列: 担当者、開始、メモ）",
+    ]);
+  });
+
+  it("read the entry's buttons, one entry each (no multiple)", () => {
+    const { options, problems } = scheduleOptions({
+      lane: "担当者",
+      start: "開始",
+      actions: [
+        { label: "直す", action: "schedule_edit", params: { id: "予定ID" } },
+        { label: "まとめて消す", action: "schedule_delete_many", multiple: true },
+        { label: "消す", action: "schedule_delete", confirm: "消します。", kind: "danger" },
+      ],
+    });
+    expect(problems).toEqual(["options.actions の「まとめて消す」: 予定表のボタンは開いた予定 1 つに使います（multiple は表の options.actions だけ）"]);
+    expect(options?.actions?.map((a) => a.label)).toEqual(["直す", "消す"]);
+    expect(options?.actions?.[1]).toMatchObject({ kind: "danger", confirm: "消します。", multiple: false });
+    expect(scheduleOptions({ lane: "a", start: "b", actions: { label: "x" } }).problems).toEqual(['options.actions は配列で書きます（[{ "label": "消す", "action": "schedule_delete" }]）']);
+  });
+
+  it("read the add: a column, the day chosen (with a time), or a value", () => {
+    const { options, problems } = scheduleOptions({
+      lane: "担当者",
+      start: "開始",
+      add: { action: "schedule_add", params: { staff: "担当者ID", starts_at: { day: "09:00" }, day: { day: true }, kind: { value: "訪問" }, done: { value: false } } },
+    });
+    expect(problems).toEqual([]);
+    expect(options?.add).toEqual({
+      label: "予定を足す",
+      action: "schedule_add",
+      params: { staff: "担当者ID", starts_at: { day: "09:00" }, day: { day: true }, kind: { value: "訪問" }, done: { value: false } },
+    });
+    expect(scheduleOptions({ lane: "a", start: "b", add: { label: "訪問を足す", action: "x" } }).options?.add).toEqual({ label: "訪問を足す", action: "x", params: {} });
+    const bad = scheduleOptions({ lane: "a", start: "b", add: { action: "", params: { a: { day: "9:00" }, b: { value: [1] }, c: 1 }, button: "x" } });
+    expect(bad.options?.add).toBeUndefined();
+    expect(bad.problems).toEqual([
+      "options.add.button はありません（label・action・params）",
+      "options.add.action（actions/<名前>.sql の名前）が要ります",
+      'options.add.params の a: { "day": true }（選んだ日）か { "day": "09:00" }（選んだ日のその時刻）で書きます',
+      'options.add.params の b は、列の名前、{ "day": true }、{ "day": "09:00" }、{ "value": 値 } のどれかで書きます',
+      'options.add.params の c は、列の名前、{ "day": true }、{ "day": "09:00" }、{ "value": 値 } のどれかで書きます',
+    ]);
+    expect(scheduleOptions({ lane: "a", start: "b", add: "schedule_add" }).problems).toEqual([
+      'options.add は { "action": "操作の名前", "params": { "パラメーター": "列の名前" } } で書きます',
+    ]);
+  });
+
+  it("name what the add cannot fill for its action", () => {
+    const info: ActionInfo = {
+      name: "schedule_add",
+      parameters: [
+        { name: "staff", type: "integer", hidden: true },
+        { name: "title", type: "text" },
+        { name: "day", type: "date" },
+        { name: "starts_at", type: "datetime" },
+        { name: "count", type: "integer" },
+        { name: "made_by", type: "text", hidden: true },
+        { name: "note", type: "text", hidden: true, optional: true },
+      ],
+    };
+    const add = (params: Record<string, unknown>) => scheduleOptions({ lane: "a", start: "b", add: { action: "schedule_add", params } }).options!.add!;
+    const good = add({ staff: "担当者ID", day: { day: true }, starts_at: { day: "09:00" }, count: { value: "3" }, made_by: { value: "画面" } });
+    expect(scheduleAddProblems(good, info)).toEqual([]);
+    // a hidden one is filled only from params: the lane's row is one of its entries (a column of its name is not the new one's)
+    expect(scheduleAddProblems(add({ made_by: { value: "画面" } }), info)).toEqual([
+      "options.add: actions/schedule_add.sql の staff は hidden なので、params に列か { \"value\": 値 } を書きます",
+    ]);
+    expect(scheduleAddProblems(add({ who: "担当者", title: { day: true }, day: { day: "09:00" }, count: { value: "三" }, made_by: { value: null } }), info)).toEqual([
+      "options.add: params の who は actions/schedule_add.sql のパラメーターにありません（staff・title・day・starts_at・count・made_by・note）",
+      "options.add: actions/schedule_add.sql の staff は hidden なので、params に列か { \"value\": 値 } を書きます",
+      "options.add: title は text なので、選んだ日（day）は入れられません（date か datetime のパラメーターに）",
+      'options.add: day は日付（date）なので、時刻を付けずに { "day": true } と書きます',
+      'options.add: count は integer なので、{ "value": "三" } は入れられません',
+      "options.add: actions/schedule_add.sql の made_by は hidden なので、params に列か { \"value\": 値 } を書きます",
+    ]);
+    // values of another type than the parameter's
+    expect(scheduleAddProblems(add({ staff: { value: 1.5 }, title: { value: 5 }, count: { value: true }, made_by: { value: "x" }, note: { value: null } }), info)).toEqual([
+      'options.add: staff は integer なので、{ "value": 1.5 } は入れられません',
+      'options.add: title は text なので、{ "value": 5 } は入れられません',
+      'options.add: count は integer なので、{ "value": true } は入れられません',
+    ]);
+  });
+
+  it("name the columns the buttons and the add read that the result does not have", () => {
+    const { options } = scheduleOptions({
+      lane: "担当者",
+      start: "開始",
+      actions: [{ label: "直す", action: "schedule_edit", params: { id: "予定ID" }, when: { 種類: ["訪問"] } }],
+      add: { action: "schedule_add", params: { staff: "担当者ID", starts_at: { day: true } } },
+    });
+    expect(scheduleColumnProblems(options!, ["担当者", "開始"])).toEqual([
+      "options.actions（「直す」） の「予定ID」は結果の列にありません（列: 担当者、開始）",
+      "options.actions（「直す」） の「種類」は結果の列にありません（列: 担当者、開始）",
+      "options.add の「担当者ID」は結果の列にありません（列: 担当者、開始）",
     ]);
   });
 
