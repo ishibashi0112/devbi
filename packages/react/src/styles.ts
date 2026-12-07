@@ -293,6 +293,21 @@ html perspective-viewer, html perspective-dropdown {
 .devbi-dev-user { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--devbi-muted); }
 .devbi-dev-user select { font: inherit; color: var(--devbi-text); background: var(--devbi-card); border: 1px solid var(--devbi-border); border-radius: 6px; padding: 3px 8px; min-height: 30px; max-width: 20em; }
 .devbi-dev-user select:focus-visible { outline: 2px solid var(--devbi-accent); outline-offset: 1px; }
+/* A touch screen (a phone, a tablet; a PC with a mouse keeps the sizes above, even when narrow): what a finger presses
+   is at least 44px high (Apple's guideline, WCAG 2.5.5) and a list's row 40px; a field's text is 16px (iOS Safari
+   zooms the page into a field with smaller text when it gets the focus, and does not zoom back). */
+@media (pointer: coarse) {
+  .devbi-root .devbi-button, .devbi-root .devbi-param input:not([type="checkbox"]), .devbi-root .devbi-param select,
+  .devbi-root .devbi-multi-button, .devbi-root .devbi-dev-user select, .devbi-root .devbi-chips button, .devbi-root .devbi-chips select,
+  .devbi-root input[type="date"], .devbi-root input[type="search"], .devbi-root .devbi-select-head button,
+  .devbi-root .devbi-menu [role="menuitem"], .devbi-root .devbi-filters .devbi-chip, .devbi-root .devbi-filters .devbi-clear-all { min-height: 44px; }
+  .devbi-root .devbi-back { display: inline-flex; align-items: center; min-height: 44px; }
+  .devbi-root .devbi-chip button { align-self: stretch; min-width: 40px; }
+  .devbi-root .devbi-chips button { min-width: 44px; }
+  .devbi-root .devbi-barlist button, .devbi-root .devbi-select label, .devbi-root .devbi-multi-list label { min-height: 40px; align-items: center; }
+  .devbi-root .devbi-multi-tools button, .devbi-root .devbi-clear { min-height: 32px; }
+  .devbi-root input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), .devbi-root select, .devbi-root textarea { font-size: 16px; }
+}
 .devbi-index-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .devbi-printed { display: none; }
 /* On paper (ファイル出力 → 印刷・PDF's copy of the dashboard, or the browser's own print of the page): light colors on white,

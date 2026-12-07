@@ -38,7 +38,7 @@ import { actionErrorText } from "../actions.js";
 import { loadChunk } from "../chunk.js";
 import { apiFolder, makeFormatters, serverBlockOf, useDevbi, useParamsVersion, type TableExport } from "../context.js";
 import { injectActionStyles } from "./action-styles.js";
-import { popups, useTheme } from "./grid-theme.js";
+import { popups, useCoarsePointer, useTheme } from "./grid-theme.js";
 import { buttonsWidth, startOf, type ActionStart, type RowAction } from "./row-actions.js";
 import { openValues, typedValue } from "./open.js";
 import { aggregatesOf, ServerTable } from "./server-table.js";
@@ -199,6 +199,7 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
   const ref = useRef<HTMLDivElement>(null);
   const grid = useRef<SpreadsheetGridHandle<Row>>(null);
   const theme = useTheme(ref);
+  const coarse = useCoarsePointer();
   const { options, problems } = useMemo(() => tableOptions(tile.options), [tile.options]);
   // A server-side table: its first block (the tile's query read it so; otherwise every row, as a table in the browser).
   const block = options.rows === "server" ? serverBlockOf(rows) : undefined;
@@ -300,7 +301,7 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
     if (id === undefined) rowIds.current.set(r, (id = nextRowId.current++));
     return id;
   };
-  const signature = JSON.stringify([views, kinds, server, linkColumns, single.map((x) => [x.a.label, x.a.action])]);
+  const signature = JSON.stringify([views, kinds, server, linkColumns, single.map((x) => [x.a.label, x.a.action]), coarse]);
   const base = useMemo(
     () => {
       const cols = views.map((v, i) => gridColumn(v, kinds[i]!, format, server, linkColumns.includes(v.field.name) ? (r) => isLink.current(r, v.field.name) : undefined));
@@ -308,7 +309,7 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
       const buttons: GridColumn<Row> = {
         key: ACTIONS_KEY,
         title: "操作",
-        width: buttonsWidth(single.map((x) => x.a.label)),
+        width: buttonsWidth(single.map((x) => x.a.label), coarse),
         suppressAutoSize: true,
         pinned: "right",
         // Not written to Excel or CSV, not added up when cells are selected.
@@ -723,6 +724,8 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
         totalRow={totalRow}
         theme={theme}
         density="compact"
+        // (on a touch screen, a row with buttons is 44px high: buttons a finger can press, the text as small as before)
+        rowHeight={coarse && rowActions.length ? 44 : undefined}
         height="100%"
         autoSizeColumns={server ? false : "onMount"}
         noRowsText="行がありません"

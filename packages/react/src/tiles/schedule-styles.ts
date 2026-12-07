@@ -87,6 +87,15 @@ const css = `
 .devbi-sch-detail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--devbi-border); }
 .devbi-sch-detail-actions .devbi-button { min-height: 32px; }
 .devbi-sch-narrow .devbi-sch-detail-actions .devbi-button { min-height: 44px; flex: 1; }
+/* (a touch screen: as the rest of DevBI's controls, styles.ts; an entry in the lane × day table of a tablet 32px) */
+@media (pointer: coarse) {
+  .devbi-root .devbi-sch-nav button, .devbi-root .devbi-sch-detail header button, .devbi-root .devbi-sch-who, .devbi-root .devbi-sch-add,
+  .devbi-root .devbi-sch-detail-actions .devbi-button { min-height: 44px; }
+  .devbi-root .devbi-sch-nav button { min-width: 44px; }
+  .devbi-root .devbi-sch-who { font-size: 16px; }
+  .devbi-root .devbi-sch-add-lane { min-width: 32px; min-height: 32px; }
+  .devbi-root .devbi-sch-table .devbi-sch-entry { min-height: 32px; align-items: center; }
+}
 .devbi-sch-reading .devbi-sch-scroll, .devbi-sch-reading .devbi-sch-days { opacity: 0.55; }
 .devbi-sch-reading-note { font-size: 12px; }
 @media print {

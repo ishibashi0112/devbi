@@ -466,4 +466,27 @@ test.describe("on a phone", () => {
     await expect(entry).toHaveCount(0);
     expect(sent[2]).toEqual({ name: "schedule_delete", params: expect.objectContaining({ version: 1 }) });
   });
+
+  test("what a finger presses is 44px high, a field's text 16px (iOS zooms into a smaller one), a row with buttons 44px", async ({ page, context }) => {
+    await signIn(context, "yamada");
+    await page.goto(WEEK);
+    await expect(tile(page, "plan").locator(".devbi-sch-days")).toBeVisible();
+    const first = row(page, "週次会議").first();
+    await expect(first).toBeVisible();
+    expect(Math.round((await first.boundingBox())!.height)).toBe(44);
+    // DevBI's own controls: the toolbar, the parameter, the schedule, the input tile, the row buttons (36px in their
+    // 44px row). Not the grid's own (its search box, column menus and check boxes are the library's).
+    const small = await page.evaluate(() =>
+      [...document.querySelectorAll(".devbi-root :is(button, select, input, textarea, a[href])")].flatMap((el) => {
+        const r = el.getBoundingClientRect();
+        if (!r.width || !r.height || el.matches("[class*='ssg-'], [type='checkbox']")) return [];
+        const field = el.matches("select, input, textarea");
+        const least = el.closest(".devbi-row-actions") ? 36 : 44;
+        const size = parseFloat(getComputedStyle(el).fontSize);
+        return r.height < least - 0.5 || (field && size < 16) ? [`${el.outerHTML.slice(0, 80)} ${r.height}px, text ${size}px`] : [];
+      }),
+    );
+    expect(small).toEqual([]);
+    await expect(tile(page, "entries").locator(".devbi-row-actions").first()).toBeVisible();
+  });
 });

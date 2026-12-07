@@ -55,8 +55,12 @@ export function startOf(action: RowAction, rows: readonly Row[], columns: readon
   return { action, inputs, initial, fixed, rows: [...rows] };
 }
 
-/** The width of a cell of buttons with these labels (12px text, 8px padding each side, 4px between, the cell's 16px). */
-export const buttonsWidth = (labels: readonly string[]) => Math.max(56, labels.reduce((w, l) => w + l.length * 12 + 18, 0) + 4 * Math.max(0, labels.length - 1) + 16);
+/**
+ * The width of a cell of buttons with these labels (12px text, 8px padding each side, 4px between, the cell's 16px;
+ * on a touch screen 12px padding, action-styles.ts).
+ */
+export const buttonsWidth = (labels: readonly string[], touch = false) =>
+  Math.max(56, labels.reduce((w, l) => w + l.length * 12 + (touch ? 26 : 18), 0) + 4 * Math.max(0, labels.length - 1) + 16);
 
 /** Where the schedule's add was pressed: the day, and the lane when one was (a cell, or the one picked on a phone). */
 export interface AddAt {
