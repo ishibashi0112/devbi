@@ -1,5 +1,5 @@
 // catalog.json: what the admin console shows, as data (design 4). The page reads it; so may other tools.
-import type { DatasetParameter, RowLevelMode } from "@devbi/server/project";
+import type { ActionParameter, DatasetParameter, RowLevelMode, WriteKind } from "@devbi/server/project";
 import type { DatabaseKind } from "./config.js";
 import type { LinkTemplates, RemoteKind } from "./remote.js";
 
@@ -128,6 +128,8 @@ export interface ProjectEntry {
   dashboards: DashboardEntry[];
   metrics: MetricsEntry[];
   datasets: DatasetEntry[];
+  /** What it writes to the database (actions/*.sql, write-back). */
+  actions: ActionEntry[];
   data: DataEntry[];
   /** Every problem of this project's files. Data files that are not committed are not problems (see `data`). */
   problems: string[];
@@ -228,6 +230,8 @@ export interface ConnectionEntry {
   from?: "config" | string;
   /** The datasets that use it. */
   usedBy: string[];
+  /** The actions that write through it (a write connection: `DEVBI_WRITE_DB`). */
+  actions?: string[];
 }
 
 export interface DashboardEntry {
@@ -249,7 +253,9 @@ export interface DashboardEntry {
   datasets: string[];
   /** The data files it reads, through its metrics. */
   data: string[];
-  /** The connections of its SQL. */
+  /** The actions its tiles run (an input tile's `query.action`, the buttons of a table or a schedule). */
+  actions: string[];
+  /** The connections of its SQL (and of its actions: the write ones). */
   connections: string[];
   /** Its custom tiles' files (from the project): what they read in their .tsx is not known here. */
   components: string[];
@@ -258,7 +264,8 @@ export interface DashboardEntry {
   problems: string[];
   /**
    * The commits that changed it: its own files (`own`: the dash.json, `dashboards/<name>/`, its custom tiles, under
-   * their old names too) or the files it reads (its metrics files, SQL and data files as they are now).
+   * their old names too) or the files it reads (its metrics files, SQL and data files as they are now) and the actions
+   * its tiles run.
    */
   history: { commit: number; own: boolean }[];
   /**
@@ -290,6 +297,8 @@ export interface TileEntry {
   dataset?: string;
   /** Its query is Malloy or SQL (the metrics files it reads are those it names). */
   lang?: "malloy" | "sql";
+  /** The actions it runs: an input tile's (`query.action`), a table's or a schedule's buttons (`options.actions`, `options.add`). */
+  actions?: string[];
 }
 
 export interface MetricsEntry {
@@ -338,6 +347,37 @@ export interface DatasetEntry {
   usedBy: string[];
   /** The SQL files whose parameters take their choices from it. */
   valuesOf: string[];
+  /** The actions whose parameters take their choices from it (`values=`). */
+  valuesOfActions?: string[];
+  /** The file's text (not with `--no-sql`). */
+  sql?: string;
+  problems: string[];
+  /** The last commit that changed it (a place in `commits`). */
+  lastCommit?: number;
+}
+
+/** An action (`actions/<name>.sql`): one statement that writes to the database, run from a dashboard's tiles. */
+export interface ActionEntry {
+  name: string;
+  /** From the project: `actions/<name>.sql`. */
+  file: string;
+  /** The comment lines above the statement, without the `connection:`, `param:`… lines. */
+  description?: string;
+  /** The write connection's variable (`DEVBI_WRITE_DB`, `DEVBI_WRITE_DB_HR`). */
+  connection: string;
+  /** Its statement: insert, update, delete, merge, or a stored procedure (call, exec). */
+  kind?: WriteKind;
+  /** The table it writes, or the procedure it runs, as written (`schedules`, `dbo.close_order`). */
+  target?: string;
+  parameters: ActionParameter[];
+  /** The signed-in user's values it uses (`:user.id` → `id`). */
+  user?: string[];
+  /** `-- roles:`: only users with one of these may run it (`*`: anyone signed in). */
+  roles: string[];
+  /** The SQL files its parameters take their choices from (`values=`). */
+  values: string[];
+  /** The dashboards whose tiles run it. None: only the API's callers (useDevbiAction in a tile's code is not read here). */
+  usedBy: string[];
   /** The file's text (not with `--no-sql`). */
   sql?: string;
   problems: string[];

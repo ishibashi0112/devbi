@@ -35,6 +35,15 @@ export interface ActionInfo {
   error?: string;
 }
 
+/**
+ * An action as the dev server lists it for the GUI editor (`project.dev.actions`): every file in actions/, whatever
+ * the user's roles, with who may run it.
+ */
+export interface ProjectActionInfo extends ActionInfo {
+  /** `-- roles:` (`*`: anyone signed in). */
+  roles?: string[];
+}
+
 /** A dataset table's row button (`options.actions[i]`). */
 export interface TableAction {
   label: string;

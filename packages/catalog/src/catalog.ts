@@ -16,13 +16,17 @@ import {
   type MetricsView,
 } from "devbi";
 import {
+  actionNames,
   connectionOf,
   connectionVariable,
   datasetNames,
   dialectOf,
+  parseAction,
   parseDataset,
   readProjectFiles,
   rowLevelModeOf,
+  writeTarget,
+  writeVariable,
   type Dialect,
   type ProjectSource,
 } from "@devbi/server/project";
@@ -33,6 +37,7 @@ import { HistoryBuilder, MIN_GIT, gitVersion, hasDashboards, readLog, shallowCom
 import { parseRemote, remoteLinks } from "./remote.js";
 import {
   CATALOG_FORMAT,
+  type ActionEntry,
   type Catalog,
   type CommitEntry,
   type ConnectionEntry,
@@ -82,7 +87,8 @@ export const DEFAULT_MAX_COMMITS = 5000;
 const DEFAULT_TITLE = "DevBI 管理画面";
 
 const DASH = /^(?:(.*)\/)?dashboards\/[^/]+\.dash\.json$/;
-const ENV_NAME = /^DEVBI_DB(?:_[A-Z0-9_]+)?$/;
+/** A connection's variable: DEVBI_DB, DEVBI_DB_<NAME>, and the write ones (DEVBI_WRITE_DB…). */
+const ENV_NAME = /^DEVBI_(?:WRITE_)?DB(?:_[A-Z0-9_]+)?$/;
 /** Git LFS's stand-in for a file (what is committed instead of it). */
 const LFS = "version https://git-lfs.github.com/spec/v1";
 
@@ -230,6 +236,7 @@ function filesToRead(tree: GitTree, folder: string): string[] {
     ["dashboards", ".dash.json"],
     ["models", ".metrics.yaml"],
     ["api", ".sql"],
+    ["actions", ".sql"],
   ] as const) {
     for (const name of tree.list(at(sub))) if (name.endsWith(suffix)) out.push(at(`${sub}/${name}`));
   }
@@ -302,7 +309,26 @@ function tileEntry(file: string, d: Dashboard, t: Dashboard["tiles"][number], na
     ...(q?.time ? { time: q.time } : {}),
     ...(q?.dataset !== undefined ? { dataset: q.dataset } : {}),
     ...(custom ? { lang: custom.lang } : {}),
+    ...(tileActions(t).length ? { actions: tileActions(t) } : {}),
   };
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * The actions a tile runs, as its dash.json names them: an input tile's `query.action`, the buttons of a dataset's
+ * table or of a schedule (`options.actions[].action`), and a schedule's `options.add.action`.
+ */
+function tileActions(t: Dashboard["tiles"][number]): string[] {
+  const names: string[] = [];
+  const action = (t.query as { action?: unknown } | undefined)?.action;
+  if (t.type === "form" && typeof action === "string") names.push(action);
+  const o = t.options;
+  if ((t.type === "table" || t.type === "schedule") && isRecord(o)) {
+    if (Array.isArray(o.actions)) for (const a of o.actions) if (isRecord(a) && typeof a.action === "string") names.push(a.action);
+    if (t.type === "schedule" && isRecord(o.add) && typeof o.add.action === "string") names.push(o.add.action);
+  }
+  return unique(names);
 }
 
 function metricsEntry(name: string, file: string, view: MetricsView | undefined, data: string[], problems: string[]): MetricsEntry {
@@ -353,6 +379,42 @@ async function datasetEntry(source: ProjectSource, name: string, kinds: Map<stri
   }
 }
 
+/**
+ * An action (actions/<name>.sql), read with the quoting rules of the database its write connection names (else its
+ * read connection's: most likely the same database; all of them when neither kind is known).
+ */
+async function actionEntry(source: ProjectSource, name: string, kinds: Map<string, { kind?: DatabaseKind }>, sql: boolean): Promise<ActionEntry> {
+  const file = `actions/${name}.sql`;
+  let text: string;
+  try {
+    text = await source.read(file);
+  } catch (e) {
+    return { name, file, connection: "DEVBI_WRITE_DB", parameters: [], roles: [], values: [], usedBy: [], problems: [`${file}: ${(e as Error).message}`] };
+  }
+  const connection = connectionOf(text);
+  const variable = writeVariable(connection);
+  const kind = kinds.get(variable)?.kind ?? kinds.get(connectionVariable(connection))?.kind;
+  const dialect = kind ? dialectOf(SCHEME_OF_KIND[kind]) : undefined;
+  const base = { name, file, connection: variable, usedBy: [], ...(sql ? { sql: text } : {}) };
+  try {
+    const a = parseAction(name, text, dialect);
+    const target = writeTarget(a.sql, dialect);
+    return {
+      ...base,
+      ...(a.description ? { description: a.description } : {}),
+      kind: a.kind,
+      ...(target ? { target } : {}),
+      parameters: a.parameters,
+      ...(a.user?.length ? { user: a.user } : {}),
+      roles: a.roles,
+      values: unique(a.parameters.flatMap((p) => (p.values ? [p.values] : []))),
+      problems: [],
+    };
+  } catch (e) {
+    return { ...base, parameters: [], roles: [], values: [], problems: [(e as Error).message] };
+  }
+}
+
 /** One project's catalog (design 6.2). */
 async function projectEntry(ctx: ProjectContext): Promise<ProjectEntry> {
   const { tree, folder, projects, config } = ctx;
@@ -389,6 +451,16 @@ async function projectEntry(ctx: ProjectContext): Promise<ProjectEntry> {
   for (const name of datasetNames(source)) datasets.push(await datasetEntry(source, name, kinds, ctx.sql));
   const datasetBy = new Map(datasets.map((d) => [d.name, d]));
   for (const d of datasets) for (const v of d.values) datasetBy.get(v)?.valuesOf.push(d.name);
+  const actions: ActionEntry[] = [];
+  for (const name of actionNames(source)) actions.push(await actionEntry(source, name, kinds, ctx.sql));
+  const actionBy = new Map(actions.map((a) => [a.name, a]));
+  for (const a of actions) {
+    for (const v of a.values) {
+      const d = datasetBy.get(v);
+      if (d) (d.valuesOfActions ??= []).push(a.name);
+      else a.problems.push(`${a.file}: values=${v} のデータセット api/${v}.sql がありません`);
+    }
+  }
   /**
    * The SQL files a dashboard's parameter bar takes its choices from: as the page decides them (dash.json's
    * `params.<name>.values` first, else the SQL's `-- param: … values=`, and the choices' own parameters' choices).
@@ -407,6 +479,9 @@ async function projectEntry(ctx: ProjectContext): Promise<ProjectEntry> {
       ...tiles.flatMap((t) => (t.dataset !== undefined ? [t.dataset] : [])),
       ...(d ? choicesOf(d) : []),
     ]).filter((n) => datasetBy.has(n));
+    const runs = unique(tiles.flatMap((t) => t.actions ?? []));
+    // (an action that is not there: its tile says so on the page; devbi-check fails)
+    const missing = tiles.flatMap((t) => (t.actions ?? []).filter((n) => !actionBy.has(n)).map((n) => `${r.file}: タイル ${t.id}: 操作 actions/${n}.sql がありません`));
     return {
       name,
       file: r.file,
@@ -417,10 +492,11 @@ async function projectEntry(ctx: ProjectContext): Promise<ProjectEntry> {
       metrics: usesMetrics,
       datasets: sql,
       data: unique(usesMetrics.flatMap((m) => metricsBy.get(m)?.data ?? [])),
-      connections: unique(sql.map((n) => datasetBy.get(n)!.connection)),
+      actions: runs.filter((n) => actionBy.has(n)),
+      connections: unique([...sql.map((n) => datasetBy.get(n)!.connection), ...runs.flatMap((n) => actionBy.get(n)?.connection ?? [])]),
       components: unique(tiles.flatMap((t) => (t.component && !t.type ? [t.component] : []))),
       open: placesOfDashboard(pc, name),
-      problems: r.problems,
+      problems: unique([...r.problems, ...missing]),
       history: [],
       renamedFrom: [],
     };
@@ -428,18 +504,21 @@ async function projectEntry(ctx: ProjectContext): Promise<ProjectEntry> {
   for (const d of dashboards) {
     for (const m of d.metrics) metricsBy.get(m)?.usedBy.push(d.name);
     for (const n of d.datasets) datasetBy.get(n)!.usedBy.push(d.name);
+    for (const n of d.actions) actionBy.get(n)!.usedBy.push(d.name);
   }
 
-  const connections: ConnectionEntry[] = unique([...kinds.keys(), ...datasets.map((d) => d.connection)])
-    .filter((v) => datasets.some((d) => d.connection === v) || kinds.get(v)?.inEnv)
+  const connections: ConnectionEntry[] = unique([...kinds.keys(), ...datasets.map((d) => d.connection), ...actions.map((a) => a.connection)])
+    .filter((v) => datasets.some((d) => d.connection === v) || actions.some((a) => a.connection === v) || kinds.get(v)?.inEnv)
     .sort(byName)
     .map((variable) => {
       const k = kinds.get(variable);
+      const writes = actions.filter((a) => a.connection === variable).map((a) => a.name);
       return {
         variable,
         ...(k?.kind ? { kind: k.kind } : {}),
         ...(k?.from ? { from: k.from } : {}),
         usedBy: datasets.filter((d) => d.connection === variable).map((d) => d.name),
+        ...(writes.length ? { actions: writes } : {}),
       };
     });
 
@@ -452,6 +531,7 @@ async function projectEntry(ctx: ProjectContext): Promise<ProjectEntry> {
     ...metrics.flatMap((m) => m.problems),
     ...dashboards.flatMap((d) => d.problems),
     ...datasets.flatMap((d) => d.problems),
+    ...actions.flatMap((a) => a.problems),
     ...(pkg.problem ? [pkg.problem] : []),
   ]);
   const last = folder.slice(folder.lastIndexOf("/") + 1);
@@ -467,6 +547,7 @@ async function projectEntry(ctx: ProjectContext): Promise<ProjectEntry> {
     dashboards,
     metrics,
     datasets,
+    actions,
     data,
     problems,
     history: [],

@@ -677,6 +677,47 @@ export function writeStatement(sql: string, dialect?: string): { kind?: WriteKin
   return { kind };
 }
 
+/** Words between an action's first word and the table (or procedure) it names. */
+const BEFORE_TARGET = new Set(["INTO", "FROM", "IGNORE", "LOW_PRIORITY", "DELAYED", "HIGH_PRIORITY", "QUICK", "ONLY"]);
+
+/**
+ * What an action's statement writes to, as written (`schedules`, `dbo.schedules`, `"Sales"."Orders"`): the table of
+ * an INSERT, UPDATE, DELETE or MERGE, or the procedure a CALL or EXEC runs. For the admin console; undefined when the
+ * statement does not say it where it starts (`DELETE t FROM …` gives `t`, which may be a name given in the FROM).
+ */
+export function writeTarget(sql: string, dialect?: string): string | undefined {
+  const toks = tokens(sql, dialect);
+  const first = toks[0];
+  const kind = first?.kind === "word" ? WRITE_FIRST[first.upper] : undefined;
+  if (!kind) return undefined;
+  const word = (i: number) => (toks[i]?.kind === "word" ? toks[i]!.upper : "");
+  let i = 1;
+  for (;;) {
+    const w = word(i);
+    if (BEFORE_TARGET.has(w)) i++;
+    // SQLite's INSERT OR REPLACE (OR IGNORE …)
+    else if (w === "OR" && kind === "insert") i += 2;
+    // SQL Server's TOP (n) [PERCENT]
+    else if (w === "TOP" && toks[i + 1]?.text === "(") {
+      const depth = toks[i + 1]!.depth;
+      i += 2;
+      while (toks[i] && !(toks[i]!.text === ")" && toks[i]!.depth === depth)) i++;
+      i++;
+      if (word(i) === "PERCENT") i++;
+    }
+    // EXEC @result = procedure
+    else if (kind === "exec" && toks[i]?.text.startsWith("@") && toks[i + 1]?.text === "=") i += 2;
+    else break;
+  }
+  const parts: string[] = [];
+  while (toks[i] && (toks[i]!.kind === "word" || toks[i]!.kind === "name")) {
+    parts.push(toks[i]!.text);
+    if (toks[i + 1]?.text !== ".") break;
+    i += 2;
+  }
+  return parts.length ? parts.join(".") : undefined;
+}
+
 /**
  * Whether an INSERT writes exactly one row whatever the data: `INSERT … VALUES (…)` with one row (or `DEFAULT VALUES`,
  * MySQL's `INSERT … SET`), without `ON CONFLICT` / `ON DUPLICATE KEY` (they may change a row instead), `OR …` / `IGNORE`

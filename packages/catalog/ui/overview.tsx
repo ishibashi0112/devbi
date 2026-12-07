@@ -19,7 +19,11 @@ function versionGaps(c: Catalog): { name: string; versions: { version: string; p
 }
 
 /** SQL files no dashboard reads (the API still serves them, to anyone who can reach it). */
-const unusedSql = (c: Catalog) => c.projects.flatMap((p) => p.datasets.filter((d) => !d.usedBy.length && !d.valuesOf.length).map((d) => ({ p, d })));
+const unusedSql = (c: Catalog) =>
+  c.projects.flatMap((p) => p.datasets.filter((d) => !d.usedBy.length && !d.valuesOf.length && !d.valuesOfActions?.length).map((d) => ({ p, d })));
+
+/** Actions no dashboard's tiles run (the API still runs them, for the users with their roles). */
+const unusedActions = (c: Catalog) => c.projects.flatMap((p) => (p.actions ?? []).filter((a) => !a.usedBy.length).map((a) => ({ p, a })));
 
 function RowLevel({ p }: { p: ProjectEntry }) {
   return p.rowLevel.on ? (
@@ -39,6 +43,7 @@ export function Overview() {
   const problems = problemTotal(c);
   const gaps = versionGaps(c);
   const unused = unusedSql(c);
+  const unusedWrites = unusedActions(c);
   const notCommitted = c.projects.flatMap((p) => p.data.filter((d) => !d.committed).map((d) => ({ p, d })));
   const notOpened = unopened(c);
   const views30 = c.viewCounts?.dashboards.reduce((n, d) => n + d.periods["30"].views, 0);
@@ -94,6 +99,7 @@ export function Overview() {
                   <th>名前</th>
                   <th className="r">ダッシュボード</th>
                   <th className="r">SQL</th>
+                  <th className="r">書き込み</th>
                   <th>行レベル制御</th>
                   <th>最後の変更</th>
                   <th className="r">問題</th>
@@ -110,6 +116,7 @@ export function Overview() {
                       <td>{p.title}</td>
                       <td className="r">{p.dashboards.length}</td>
                       <td className="r">{p.datasets.length}</td>
+                      <td className="r">{p.actions?.length ?? 0}</td>
                       <td>
                         <RowLevel p={p} />
                       </td>
@@ -136,7 +143,7 @@ export function Overview() {
         {c.excluded.length ? <p className="note">設定の exclude で外したもの: {c.excluded.map(placeOf).join("、")}</p> : null}
       </section>
       <ViewsCard />
-      {gaps.length || unused.length || notCommitted.length || notOpened.length ? (
+      {gaps.length || unused.length || unusedWrites.length || notCommitted.length || notOpened.length ? (
         <section className="card" aria-labelledby="watch">
           <h2 id="watch">
             見ておきたいもの<span className="sub">問題ではありません（わざとそうしていることもあります）</span>
@@ -164,6 +171,17 @@ export function Overview() {
                     {placeOf(p.path)}/{d.file}
                   </Link>{" "}
                   ダッシュボードからは使っていません（API からは読めます）
+                </span>
+              </li>
+            ))}
+            {unusedWrites.map(({ p, a }) => (
+              <li key={`${p.path}/${a.name}`}>
+                <span className="pill off">使っていない書き込み</span>
+                <span>
+                  <Link to={{ page: "project", path: p.path, tab: "actions" }} className="mono">
+                    {placeOf(p.path)}/{a.file}
+                  </Link>{" "}
+                  ダッシュボードのタイルからは使っていません（役割のある人は API から実行できます）
                 </span>
               </li>
             ))}

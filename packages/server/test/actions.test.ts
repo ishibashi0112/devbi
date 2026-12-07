@@ -4,7 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { actionValues, connectWrite, createApiHandler, crossSiteProblem, parseAction, writeStatement, WriteBusy } from "../src/index.js";
-import { insertsOneRow } from "../src/sqltext.js";
+import { insertsOneRow, writeTarget } from "../src/sqltext.js";
 import { writeBackTests, type WriteDatabase } from "./write-cases.js";
 
 describe("writeStatement: what an action may hold", () => {
@@ -156,6 +156,30 @@ describe("writeStatement: what an action may hold", () => {
     expect(ok("DELETE FROM t").problem).toEqual({ code: "no-where", word: "DELETE" });
     expect(ok("UPDATE t SET a = (SELECT b FROM u WHERE u.id = 1)").problem?.code).toBe("no-where");
     expect(ok("DELETE TOP (10) FROM t", "mssql").problem?.code).toBe("no-where");
+  });
+});
+
+describe("writeTarget: the table an action writes, or the procedure it runs (the admin console)", () => {
+  it("names it as written, after the words that come before it", () => {
+    expect(writeTarget("INSERT INTO schedules (a) VALUES (:a)")).toBe("schedules");
+    expect(writeTarget("insert into dbo.schedules (a) values (:a)", "mssql")).toBe("dbo.schedules");
+    expect(writeTarget('UPDATE "Sales"."Orders" SET a = :a WHERE id = :id', "postgres")).toBe('"Sales"."Orders"');
+    expect(writeTarget("UPDATE [予定].[一覧] SET a = :a WHERE id = :id", "mssql")).toBe("[予定].[一覧]");
+    expect(writeTarget("UPDATE ONLY t SET a = :a WHERE id = :id", "postgres")).toBe("t");
+    expect(writeTarget("DELETE FROM t WHERE id = :id")).toBe("t");
+    expect(writeTarget("DELETE TOP (10) FROM t WHERE id = :id", "mssql")).toBe("t");
+    expect(writeTarget("UPDATE TOP (5) PERCENT t SET a = 1 WHERE b = 2", "mssql")).toBe("t");
+    expect(writeTarget("INSERT LOW_PRIORITY IGNORE INTO `t` SET a = :a", "mysql")).toBe("`t`");
+    expect(writeTarget("INSERT OR REPLACE INTO t (a) VALUES (:a)", "sqlite")).toBe("t");
+    expect(writeTarget("MERGE INTO t USING (SELECT 1 AS a) s ON (t.a = s.a) WHEN NOT MATCHED THEN INSERT (a) VALUES (s.a)", "oracle")).toBe("t");
+    expect(writeTarget("-- 説明\nCALL sales.close_order(:id)", "postgres")).toBe("sales.close_order");
+    expect(writeTarget("EXEC dbo.close_order @id = :id", "mssql")).toBe("dbo.close_order");
+    expect(writeTarget("EXECUTE @r = close_order :id", "mssql")).toBe("close_order");
+  });
+  it("is undefined for what is not a write, or names nothing", () => {
+    expect(writeTarget("SELECT 1")).toBeUndefined();
+    expect(writeTarget("INSERT INTO")).toBeUndefined();
+    expect(writeTarget("")).toBeUndefined();
   });
 });
 

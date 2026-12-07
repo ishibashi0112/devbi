@@ -14,8 +14,8 @@ export function useCatalog(): Catalog {
 
 // ---- Routes ----------------------------------------------------------------------------------------------------
 
-export type Tab = "dashboards" | "metrics" | "sql" | "data" | "access" | "history";
-export const TABS: readonly Tab[] = ["dashboards", "metrics", "sql", "data", "access", "history"];
+export type Tab = "dashboards" | "metrics" | "sql" | "actions" | "data" | "access" | "history";
+export const TABS: readonly Tab[] = ["dashboards", "metrics", "sql", "actions", "data", "access", "history"];
 
 export type Route =
   | { page: "overview" }

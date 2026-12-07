@@ -78,9 +78,12 @@ export default function setup() {
     // A long name, in the SQL tab's lists: it must wrap on a narrow phone.
     "reports/sales/api/orders.sql": "-- 受注の明細\n-- param: region text label=地域 values=regions_for_the_choice_list_of_the_orders_report\nSELECT * FROM orders WHERE region = :region\n",
     "reports/sales/api/regions_for_the_choice_list_of_the_orders_report.sql": "-- 地域の一覧\nSELECT DISTINCT region FROM orders\n",
+    // What a tile writes (write-back): the 書き込み tab, and the dashboard's flow.
+    "reports/sales/actions/order_note.sql": "-- 受注にメモを残す\n-- param: id integer hidden\n-- param: note text label=メモ\n-- roles: 営業\n-- expect: 1\nUPDATE orders SET note = :note, noted_by = :user.id WHERE id = :id\n",
     "reports/sales/dashboards/sales-db.dash.json": dash("売上 <i>ダッシュボード</i>", [
       { id: "total", type: "kpi", title: "売上", x: 0, y: 0, w: 6, h: 2, query: { metrics: "sales", measures: ["amount"] } },
       { id: "orders", type: "table", title: "明細", x: 6, y: 0, w: 6, h: 4, query: { dataset: "orders" } },
+      { id: "note", type: "form", title: "メモ", x: 0, y: 2, w: 6, h: 3, query: { action: "order_note" }, options: { values: { id: 1 } } },
     ]),
     "reports/sales/dashboards/old.dash.json": dash("古い", []),
     "reports/hr/package.json": JSON.stringify({ name: "hr", dependencies: { devbi: "^0.1.0" } }),

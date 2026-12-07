@@ -42,8 +42,9 @@ export const configSchema = z.strictObject({
   exclude: z.array(z.string().min(1)).optional().describe("プロジェクトにしないフォルダ（雛形、テストの材料など）。* と ** が使える"),
   links: linksSchema.optional().describe("リモートへのリンクの形: auto（既定。リモートの URL から）、none、または { commit, file, folder, branchFile, branchFolder, pr }"),
   connections: z
-    .record(z.string().regex(/^DEVBI_DB(?:_[A-Z0-9_]+)?$/), z.enum(DATABASE_KINDS), {
-      error: (issue) => (issue.code === "invalid_key" ? "接続先の変数の名前は DEVBI_DB か DEVBI_DB_<名前> です" : undefined),
+    .record(z.string().regex(/^DEVBI_(?:WRITE_)?DB(?:_[A-Z0-9_]+)?$/), z.enum(DATABASE_KINDS), {
+      error: (issue) =>
+        issue.code === "invalid_key" ? "接続先の変数の名前は DEVBI_DB か DEVBI_DB_<名前>（書き込み用は DEVBI_WRITE_DB か DEVBI_WRITE_DB_<名前>）です" : undefined,
     })
     .optional()
     .describe("接続先のデータベースの種類（本物の URL は .env.local にあって読めないため）"),

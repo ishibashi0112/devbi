@@ -5,6 +5,7 @@ import path from "node:path";
 import type { ApiHandler, ColumnType, DescribedColumn, ParamType } from "@devbi/server";
 import { dashboardJsonSchema, metricsJsonSchema, MetricsError, parseMetricsYaml, type MetricsView, type SchemaNames } from "devbi";
 import { askColumns, type Described } from "./describe.js";
+import { actionList } from "./action-list.js";
 
 export interface GenerateOptions {
   /** Write nothing: `changed` lists the files that are out of date. */
@@ -301,35 +302,12 @@ async function datasetTypes(
   return { datasets, known, unasked };
 }
 
-/**
- * The actions (actions/*.sql, by file name: one that does not parse is still a name) with their parameters, read with
- * the quoting rules of the database their write connection names (else their read connection's; all, when neither is set).
- */
+/** The actions (actions/*.sql, by file name: one that does not parse is still a name) with their parameters' types. */
 async function actionTypes(dir: string, options: GenerateOptions): Promise<ActionTypes[]> {
-  if (!existsSync(path.join(dir, "actions"))) return [];
-  const server = await import("@devbi/server");
-  const env = options.env ?? server.loadEnv(dir);
-  const out: ActionTypes[] = [];
-  for (const name of await server.listActions(dir)) {
-    let text: string;
-    try {
-      text = await server.readActionText(dir, name);
-    } catch {
-      continue; // removed since it was listed
-    }
-    try {
-      // the write connection's quoting rules, else the read one's (most likely the same database)
-      const connection = server.connectionOf(text);
-      const url = env[server.writeVariable(connection)]?.trim() || env[server.connectionVariable(connection)]?.trim() || "";
-      const a = server.parseAction(name, text, server.dialectOf(url));
-      out.push({
-        name,
-        params: a.parameters.map((p) => ({ name: p.name, type: p.type, ...(p.multiple ? { multiple: true } : {}), ...(p.optional ? { optional: true } : {}) })),
-      });
-    } catch {
-      // Any values while the file does not parse (devbi-check and the API report it).
-      out.push({ name });
-    }
-  }
-  return out;
+  return (await actionList(dir, options.env)).map((a) =>
+    // Any values while the file does not parse (devbi-check and the API report it).
+    a.error
+      ? { name: a.name }
+      : { name: a.name, params: a.parameters.map((p) => ({ name: p.name, type: p.type, ...(p.multiple ? { multiple: true } : {}), ...(p.optional ? { optional: true } : {}) })) },
+  );
 }

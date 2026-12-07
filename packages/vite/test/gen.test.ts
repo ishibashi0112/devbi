@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { DatasetColumns } from "@devbi/server";
+import { actionList } from "../src/action-list.js";
 import { generate } from "../src/gen.js";
 
 async function project(files: Record<string, string>): Promise<string> {
@@ -174,5 +175,23 @@ describe("generate (.devbi/)", () => {
     const none = JSON.parse(await readFile(path.join(plain, ".devbi/dash.schema.json"), "utf8")).properties.tiles.items;
     expect(none.properties.query.properties.action.enum).toBeUndefined();
     expect(await readFile(path.join(plain, ".devbi/env.d.ts"), "utf8")).toContain("  interface ActionRegistry {\n\n  }");
+  });
+
+  it("lists every action for the GUI editor (project.dev.actions): what each asks, who may run it, where it writes", async () => {
+    const dir = await project({
+      "actions/add.sql": "-- 予定を足す\n-- param: title text label=行き先\n-- param: id integer hidden\n-- roles: 予定の入力\nINSERT INTO t (id, title) VALUES (:id, :title)\n",
+      "actions/hr_close.sql": "-- connection: hr\n-- param: id integer\n-- roles: *\nCALL close_it(:id)\n",
+      "actions/broken.sql": "UPDATE visits SET x = 1\n",
+    });
+    const list = await actionList(dir, {});
+    expect(list.map((a) => [a.name, a.connection, a.roles, a.error === undefined])).toEqual([
+      ["add", "DEVBI_WRITE_DB", ["予定の入力"], true],
+      ["broken", "DEVBI_WRITE_DB", undefined, false],
+      ["hr_close", "DEVBI_WRITE_DB_HR", ["*"], true],
+    ]);
+    expect(list[0]).toMatchObject({ description: "予定を足す", parameters: [{ name: "title", type: "text", label: "行き先" }, { name: "id", type: "integer", hidden: true }] });
+    expect(list[1]!.error).toMatch(/^actions\/broken\.sql: /);
+    // without actions/: none
+    expect(await actionList(await project({ "dashboards/d.dash.json": "{}" }), {})).toEqual([]);
   });
 });

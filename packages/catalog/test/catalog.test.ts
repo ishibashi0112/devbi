@@ -335,6 +335,70 @@ describe("a project's contents", () => {
     expect(project(mssql, "p").dashboards[0]!.problems).toEqual([]);
   });
 
+  it("lists the actions (actions/*.sql): what each writes, who may run it, and the dashboards whose tiles run it", async () => {
+    const dir = repo({
+      "p/dashboards/plan.dash.json": dash({
+        title: "予定",
+        tiles: [
+          { id: "add", x: 0, y: 0, w: 4, h: 4, type: "form", title: "足す", query: { action: "plan_add" } },
+          {
+            id: "list",
+            x: 4,
+            y: 0,
+            w: 8,
+            h: 4,
+            type: "table",
+            query: { dataset: "plans" },
+            options: { actions: [{ label: "消す", action: "plan_delete", params: { id: "ID" } }, { label: "閉じる", action: "plan_close", multiple: true }] },
+          },
+          { id: "cal", x: 0, y: 4, w: 12, h: 6, type: "schedule", query: { dataset: "plans" }, options: { lane: "担当", start: "開始", add: { action: "plan_add" } } },
+        ],
+      }),
+      "p/api/plans.sql": "SELECT id AS ID, staff AS 担当, starts_at AS 開始 FROM plans\n",
+      "p/api/staff.sql": "SELECT id FROM staff\n",
+      "p/actions/plan_add.sql":
+        "-- 予定を足す\n-- param: staff integer label=担当者 values=staff\n-- param: title text\n-- roles: 予定の入力\nINSERT INTO dbo.plans (staff, title, by_user) VALUES (:staff, :title, :user.id)\n",
+      "p/actions/plan_delete.sql": "-- param: id integer hidden\n-- roles: 管理, 予定の入力\n-- expect: 1\nDELETE FROM plans WHERE id = :id\n",
+      "p/actions/plan_unused.sql": "-- connection: hr\n-- param: id integer\n-- roles: *\nEXEC hr.close_plan @id = :id\n",
+      "p/actions/plan_wrong.sql": "-- param: id integer\n-- param: note text values=nothing\n-- roles: *\n-- expect: 1\nUPDATE plans SET a = :note WHERE id = :id\n",
+      // (a file the server would refuse: its problem, nothing else)
+      "p/actions/plan_bad.sql": "-- roles: *\nDELETE FROM plans\n",
+    });
+    const c = await buildCatalog({ repo: dir, env, config: defineConfig({ connections: { DEVBI_WRITE_DB_HR: "mssql" } }) });
+    const p = project(c, "p");
+    expect(p.actions.map((a) => [a.name, a.kind, a.target, a.connection, a.roles, a.usedBy])).toEqual([
+      ["plan_add", "insert", "dbo.plans", "DEVBI_WRITE_DB", ["予定の入力"], ["plan"]],
+      ["plan_bad", undefined, undefined, "DEVBI_WRITE_DB", [], []],
+      ["plan_delete", "delete", "plans", "DEVBI_WRITE_DB", ["管理", "予定の入力"], ["plan"]],
+      ["plan_unused", "exec", "hr.close_plan", "DEVBI_WRITE_DB_HR", ["*"], []],
+      ["plan_wrong", "update", "plans", "DEVBI_WRITE_DB", ["*"], []],
+    ]);
+    const add = p.actions[0]!;
+    expect(add).toMatchObject({ file: "actions/plan_add.sql", description: "予定を足す", user: ["id"], values: ["staff"], problems: [] });
+    expect(add.parameters.map((x) => x.name)).toEqual(["staff", "title"]);
+    expect(add.sql).toContain("INSERT INTO dbo.plans");
+    expect(p.datasets.find((d) => d.name === "staff")).toMatchObject({ usedBy: [], valuesOfActions: ["plan_add"] });
+    expect(p.actions[4]!.problems).toEqual(["actions/plan_wrong.sql: values=nothing のデータセット api/nothing.sql がありません"]);
+    expect(p.actions[1]!.problems).toEqual([expect.stringMatching(/^actions\/plan_bad\.sql: .*WHERE/)]);
+    // The tiles that run them (a form's action, a table's buttons, a schedule's add); plan_close is not there.
+    const d = p.dashboards[0]!;
+    expect(d.tiles.map((t) => [t.id, t.actions])).toEqual([
+      ["add", ["plan_add"]],
+      ["list", ["plan_delete", "plan_close"]],
+      ["cal", ["plan_add"]],
+    ]);
+    expect(d.actions).toEqual(["plan_add", "plan_delete"]);
+    expect(d.connections).toEqual(["DEVBI_DB", "DEVBI_WRITE_DB"]);
+    expect(d.problems).toEqual(["dashboards/plan.dash.json: タイル list: 操作 actions/plan_close.sql がありません"]);
+    expect(p.problems).toEqual(expect.arrayContaining([...d.problems, ...p.actions[1]!.problems, ...p.actions[4]!.problems]));
+    // The write connections, with the actions that write through them.
+    expect(p.connections).toEqual([
+      { variable: "DEVBI_DB", usedBy: ["plans", "staff"] },
+      { variable: "DEVBI_WRITE_DB", usedBy: [], actions: ["plan_add", "plan_bad", "plan_delete", "plan_wrong"] },
+      { variable: "DEVBI_WRITE_DB_HR", kind: "mssql", from: "config", usedBy: [], actions: ["plan_unused"] },
+    ]);
+  });
+
   it("tells row-level mode from an access/ folder and :user.", async () => {
     const dir = repo({
       "a/dashboards/d.dash.json": dash({ title: "d", tiles: [] }),

@@ -61,6 +61,11 @@ export function freeId(base: string, taken: Iterable<string>): string {
   for (let n = 2; ; n++) if (!used.has(`${base}-${n}`)) return `${base}-${n}`;
 }
 
+/** What an action does, in a few words: its description's first words (up to 。 or a parenthesis), else undefined. */
+export function actionSummary(action: { description?: string }): string | undefined {
+  return action.description?.split(/[\n。（(]/)[0]?.trim() || undefined;
+}
+
 const label = (defs: Record<string, { label: string }>, name: string | undefined) => (name ? (defs[name]?.label ?? name) : "");
 
 /**
@@ -74,6 +79,8 @@ export function newTile(
   needsMetrics: boolean,
   /** The dataset a new schedule reads (it lays out a dataset's rows): the project's first. */
   dataset?: string,
+  /** The action a new input tile runs: the project's first that can be used (actions/<name>.sql). */
+  action?: { name: string; description?: string },
 ): RawTile {
   const info = TILE_TYPES[type];
   const columns = spec.columns ?? 12;
@@ -132,6 +139,11 @@ export function newTile(
       // A dataset's rows, never a metrics file's: the columns (lane, start…) are chosen in the panel.
       tile.title = "予定表";
       if (dataset !== undefined) tile.query = { dataset };
+      return tile;
+    case "form":
+      // Writes, never reads: its action, titled with what the file says it does (its first words).
+      tile.title = (action && actionSummary(action)) || "入力";
+      if (action) tile.query = { action: action.name };
       return tile;
   }
   if (title) tile.title = title;

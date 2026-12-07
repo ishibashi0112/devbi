@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import type { ProjectActionInfo } from "devbi";
 import type { Theme } from "./Dashboard.js";
 import type { Project, TileModule } from "./project.js";
 
@@ -73,6 +74,8 @@ export interface DevServer {
    * API answers as that user.
    */
   users?: DevUserInfo[];
+  /** The project's actions (actions/*.sql), every one whatever the user's roles: the GUI editor's 入力 tile chooses one. */
+  actions?: ProjectActionInfo[];
 }
 
 /** One of `devUsers`, as the page lists it. */

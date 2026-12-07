@@ -16,6 +16,7 @@ import {
   readProjectFiles,
   type DatasetFiles,
 } from "@devbi/server/project";
+import { actionList } from "./action-list.js";
 import { checkDevUsers, devUserOf, type DevbiPluginApi } from "./dev-users.js";
 import { createEditorHandler, sameMachine, versionOf } from "./editor.js";
 import { generate } from "./gen.js";
@@ -637,7 +638,8 @@ export default function devbi(options: DevbiOptions = {}): Plugin {
         ].join("\n");
       }
       if (id !== RESOLVED) return;
-      const project = await readProject(dir, { ...process.env, ...loadEnv(config.mode, config.envDir || config.root, "DEVBI_") });
+      const env = { ...process.env, ...loadEnv(config.mode, config.envDir || config.root, "DEVBI_") };
+      const project = await readProject(dir, env);
       lastData = project.data;
       for (const f of project.watched) this.addWatchFile(f);
       const duck = resolveDuckdb(config.root);
@@ -649,6 +651,8 @@ export default function devbi(options: DevbiOptions = {}): Plugin {
       const dev = config.command === "serve";
       // devUsers for the page's 「表示する利用者」: names, and what each is (the API reads the cookie, not these).
       const devUsers = dev ? devUserList(options.devUsers) : [];
+      // The GUI editor's 入力 tile chooses one of these (every action, whatever the user's roles: dev server only).
+      const actions = dev ? await actionList(dir, env) : [];
       return [
         `import mainModule from ${JSON.stringify(`${posix(duck.wasm)}?url`)};`,
         `import mainWorker from ${JSON.stringify(`${posix(duck.worker)}?url`)};`,
@@ -689,6 +693,7 @@ export default function devbi(options: DevbiOptions = {}): Plugin {
               `    importTile: (path) => import(/* @vite-ignore */ import.meta.env.BASE_URL + ${JSON.stringify(base)} + encodeURI(path.slice(1))),`,
               `    onChange(listener) { devbiListeners.add(listener); return () => devbiListeners.delete(listener); },`,
               devUsers.length ? `    users: ${JSON.stringify(devUsers)},` : "",
+              actions.length ? `    actions: ${JSON.stringify(actions)},` : "",
               `  },`,
             ].join("\n")
           : "",
