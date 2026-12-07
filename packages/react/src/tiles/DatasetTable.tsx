@@ -34,7 +34,7 @@ import {
 } from "devbi";
 import { lazy, Suspense, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useDevbiActions } from "../action-hooks.js";
-import { actionErrorText } from "../actions.js";
+import { ActionError, actionErrorText } from "../actions.js";
 import { loadChunk } from "../chunk.js";
 import { apiFolder, makeFormatters, serverBlockOf, useDevbi, useParamsVersion, type TableExport } from "../context.js";
 import { injectActionStyles } from "./action-styles.js";
@@ -444,7 +444,25 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
     grid.current?.clearRowSelection();
     setChecked([]);
   }, [rows]);
+  // Written: the dashboard reads again, and the row whose button the focus went back to may be gone then (deleted,
+  // or changed so that the search box no longer finds it). The focus, dropped to the page, goes to the table.
+  const homeAfterRead = useRef(false);
+  const readRows = useRef(rows);
+  useEffect(() => {
+    if (readRows.current === rows) return;
+    readRows.current = rows;
+    if (!homeAfterRead.current) return;
+    homeAfterRead.current = false;
+    const dropped = () => {
+      if (!document.activeElement || document.activeElement === document.body) grid.current?.focus();
+    };
+    dropped();
+    // (and once the grid has drawn the new rows, if it draws them after this)
+    const frame = requestAnimationFrame(dropped);
+    return () => cancelAnimationFrame(frame);
+  }, [rows]);
   const saved = (start: ActionStart, done: { rows?: number }) => {
+    homeAfterRead.current = true;
     setNote({ status: done.rows !== undefined && done.rows > 1 ? `保存しました（${done.rows.toLocaleString("ja-JP")} 行）` : "保存しました" });
     if (start.action.a.multiple) grid.current?.clearRowSelection();
   };
@@ -466,6 +484,8 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
         },
         (e: unknown) => {
           busy.current = false;
+          // (changed by someone else first: read again too)
+          if (e instanceof ActionError && e.status === 409) homeAfterRead.current = true;
           setNote({ error: actionErrorText(e, !!ctx.project.dev) });
         },
       );
@@ -686,6 +706,7 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
             // Changed by someone else first: what it would send is the old row's, so the box closes and the
             // message goes above the table (the rows are being read again).
             onStale={(message) => {
+              homeAfterRead.current = true;
               setAsking(null);
               setNote({ error: message });
             }}

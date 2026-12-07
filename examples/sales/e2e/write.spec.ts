@@ -116,6 +116,9 @@ test("a row's 直す asks its inputs filled from the row; 消す asks first", as
   await box.getByRole("button", { name: "直す" }).click();
   await expect(box).toHaveCount(0);
   await expect(tile(page, "entries").getByRole("status")).toHaveText("保存しました");
+  // Read again, the row is no longer what the search box finds (its 行き先 changed): its button is gone, and the
+  // focus goes to the table, not the page.
+  await expect(row(page, t("南北工業 見積"))).toHaveCount(0);
   await expect.poll(() => focusIn(page, "entries")).toBe(true);
   expect(sent[0]).toEqual({
     name: "schedule_edit",
