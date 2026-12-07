@@ -1,5 +1,5 @@
 import type { ActionInfo, Row, ScheduleAdd, TableAction } from "devbi";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ActionError, actionErrorText, forgetActions, loadActions, postAction } from "../src/actions.js";
 import { addStartOf, buttonsWidth, startOf } from "../src/tiles/row-actions.js";
 
@@ -65,6 +65,20 @@ describe("running an action", () => {
     expect(JSON.parse(asked[0]!.init?.body as string)).toEqual({ name: "schedule_edit", params: { id: 3, version: 0 } });
     // a procedure: no rows
     expect(await postAction({ apiUrl: API, fetch }, "approve", {})).toEqual({});
+  });
+
+  it("sends the host's antiforgery token (the XSRF-TOKEN cookie) to the page's own origin only", async () => {
+    vi.stubGlobal("location", new URL("http://localhost/reports/"));
+    vi.stubGlobal("document", { cookie: "theme=dark; XSRF-TOKEN=CfDJ8%2Babc_-; other=1" });
+    try {
+      const { fetch, asked } = fakeFetch(json(200, { rows: 1 }), json(200, { rows: 1 }));
+      await postAction({ apiUrl: API, fetch }, "schedule_edit", {});
+      expect((asked[0]!.init?.headers as Record<string, string>)["X-XSRF-TOKEN"]).toBe("CfDJ8+abc_-");
+      await postAction({ apiUrl: "https://reports.example.local/api/", fetch }, "schedule_edit", {});
+      expect(asked[1]!.init?.headers as Record<string, string>).not.toHaveProperty("X-XSRF-TOKEN");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("throws the server's message with its status (and the rows of a 409)", async () => {

@@ -689,6 +689,22 @@ cd -
 | 353 | （SQL Server があるとき）338 と同じように起動して 340〜343 | SQLite と同じに足せて、直せて、消せる。済んだら `copy-db` をもう一度 |
 | 354 | `examples/sales/actions/schedule_add.sql` の `-- param: staff …` の行の終わりに ` hidden` を足して保存し、ページを読み直す。Tab で人の名前の横の「＋」に移って Enter。次にスマートフォンほどの幅で、選び欄を「全員」にして日の「＋」。終わったら戻す | 「＋ 予定を足す」がなくなり、人の名前の横に小さな「＋」。Enter で、その人と出ている最初の日の箱（上に「12/7（月）、佐藤 健」のように出て、担当者の欄はない）。スマホの「全員」の日の「＋」では、予定表の上に「担当者を決められないので、予定を足すはできません（先に担当者を選んでください）」。戻すと元どおり |
 
+### 書き戻し（ASP.NET（C#））
+
+ASP.NET Core の見本（[55](#aspnetcの見本net-10-sdk-があるとき)）で、予定表から SQL Server に書きます（[リファレンス](reference.md#aspnet-で書き込む書き戻し)）。50 の `copy-db` と `pnpm example:build` を済ませておきます。見本にはログインがないので、試すときだけ `DevBI__TryUser` で、すべてのリクエストをその人にします（`ASPNETCORE_ENVIRONMENT=Development` のときだけ使えます）。PowerShell では、それぞれ `$env:名前="値"` を先に実行します。
+
+| # | すること | 期待する結果 |
+| --- | --- | --- |
+| 355 | 55 のコマンドの前に `ConnectionStrings__DEVBI_WRITE_DB="（DEVBI_DB と同じ）" DevBI__TryUser='CORP\yamada' DevBI__TryRoles=予定の入力 ASPNETCORE_ENVIRONMENT=Development` を足して起動する | `Now listening on: http://127.0.0.1:4179` |
+| 356 | <http://127.0.0.1:4179/api/schema> を開き、開発者ツールの「アプリケーション」で Cookie を見る | `"actions"` に schedule_add・schedule_delete・schedule_delete_many・schedule_edit、`"user":{"id":"CORP\\yamada"}`。Cookie に `XSRF-TOKEN` と `.AspNetCore.Antiforgery.…` |
+| 357 | <http://127.0.0.1:4179/#/schedule?from=2026-12-07&until=2026-12-14> で 340〜343（足す・直す・消す） | 開発サーバーと同じに足せて、直せて、消せる。ターミナルに `書き戻し schedule_add CORP\yamada 200 {"at":…}` の行。開発者ツールのネットワークで、`api/action` の要求ヘッダーに `X-XSRF-TOKEN` |
+| 358 | 開発者ツールで `XSRF-TOKEN` の Cookie を消し、「＋ 予定を足す」で予定を足す | 箱に「書き込みの確認（偽造防止のトークン）が合わないので断りました。ページを読み直してから、もう一度送ってください」。ページを読み直すと足せる |
+| 359 | 345 と同じく、2 つのタブで同じ予定を直す | 2 つ目のタブに「ほかの人が先に直したか、もう対象ではありません。読み直してください（変わる行が 0 行で、…）」。ターミナルに `409` の記録 |
+| 360 | `DevBI__TryRoles` を外して起動し直し、ページを読み直す | 「＋ 予定を足す」がなく、予定を開くと「閉じる」だけ。<http://127.0.0.1:4179/api/schema> は `"actions":[]` |
+| 361 | 55 のコマンドだけで起動し直す（書き込みの接続なし） | 予定表は見られるが、書き込みのボタンがない。`api/schema` に `actions` がない（書き戻しが閉じている） |
+| 362 | `ASPNETCORE_ENVIRONMENT=Development` を外し、`DevBI__TryUser` を付けたまま起動する | 起動せずに「DevBI:TryUser は試すとき（ASPNETCORE_ENVIRONMENT=Development）だけ使えます」 |
+| 363 | 済んだら 50 の `copy-db` をもう一度 | 予定が元に戻る |
+
 ### ファイル出力の CSV
 
 `pnpm example:serve` で <http://localhost:8080/#/sales>（売上ダッシュボード）を開きます。CSV は、ほかのプログラムに読ませるための、表示形式のない値です（[リファレンス](reference.md#csv)）。

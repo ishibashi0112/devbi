@@ -92,13 +92,28 @@ export function forgetActions(): void {
   lists.clear();
 }
 
+/**
+ * The host's antiforgery token for a write to the page's own origin: the `XSRF-TOKEN` cookie, sent back in the
+ * `X-XSRF-TOKEN` header (ASP.NET Core's convention, docs/reference.md). None elsewhere: a token is never sent away.
+ */
+function xsrfHeader(url: string): Record<string, string> {
+  try {
+    if (new URL(url, location.href).origin !== location.origin) return {};
+    const m = /(?:^|;\s*)XSRF-TOKEN=([^;]*)/.exec(document.cookie);
+    return m ? { "X-XSRF-TOKEN": decodeURIComponent(m[1]!) } : {};
+  } catch {
+    // no page (a test), or a cookie that is not URL-encoded text
+    return {};
+  }
+}
+
 /** Run an action: `{ rows }` (the rows it changed; none for a procedure), or throws {@link ActionError}. */
 export async function postAction(api: ActionApi, name: string, params: Record<string, unknown>): Promise<{ rows?: number }> {
   let res: Response;
   try {
     res = await api.fetch(`${api.apiUrl}action`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      headers: { "Content-Type": "application/json", Accept: "application/json", ...xsrfHeader(`${api.apiUrl}action`) },
       body: JSON.stringify({ name, params }),
     });
   } catch (e) {

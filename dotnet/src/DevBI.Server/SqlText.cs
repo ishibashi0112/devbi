@@ -30,7 +30,10 @@ namespace DevBI.Server
         public int Line { get; }
     }
 
-    /// <summary>Why a statement is not run: <c>not-select</c>, <c>several</c>, <c>writes</c>, <c>locks</c> or <c>sequence</c>.</summary>
+    /// <summary>
+    /// Why a statement is not run: <c>not-select</c>, <c>several</c>, <c>writes</c>, <c>locks</c> or <c>sequence</c>
+    /// (a dataset), or why it may not be an action (<see cref="SqlText.WriteStatement"/>).
+    /// </summary>
     public sealed class SqlProblem
     {
         public SqlProblem(string code, string? word)
@@ -41,7 +44,7 @@ namespace DevBI.Server
 
         public string Code { get; }
 
-        /// <summary>The statement's first word (not-select), or the word that writes or locks.</summary>
+        /// <summary>The statement's first word (not-select, not-write), or the word that writes or locks.</summary>
         public string? Word { get; }
     }
 
@@ -492,6 +495,226 @@ namespace DevBI.Server
                 i++;
             }
             return output;
+        }
+
+        /// <summary>What an action's statement does, by its first word: one of <c>insert</c>, <c>update</c>, <c>delete</c>, <c>merge</c>, <c>call</c>, <c>exec</c>.</summary>
+        private static readonly Dictionary<string, string> WriteFirst = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["INSERT"] = "insert", ["UPDATE"] = "update", ["DELETE"] = "delete", ["MERGE"] = "merge", ["CALL"] = "call", ["EXEC"] = "exec", ["EXECUTE"] = "exec",
+        };
+
+        /// <summary>Words an action may not hold (outside quotes and comments; a name after a dot, <c>o.backup</c>, is a column).</summary>
+        private static readonly HashSet<string> WriteRefused = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "CREATE", "ALTER", "DROP", "TRUNCATE", "RENAME", "GRANT", "REVOKE", "DENY", "BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT",
+            "PREPARE", "DECLARE", "USE", "SHUTDOWN", "KILL", "BACKUP", "RESTORE", "DBCC", "ATTACH", "DETACH", "PRAGMA", "LOCK",
+            "UNLOCK", "VACUUM", "RECONFIGURE", "SETUSER",
+        };
+
+        /// <summary>
+        /// Names refused after a dot and in quotes too (<c>master.dbo.xp_cmdshell</c>, <c>[sp_executesql]</c>): they run SQL
+        /// from text, change the server's settings or jobs, or reach outside the database. <c>XP_</c>, <c>SP_OA</c>,
+        /// <c>SP_MSFOREACH</c> and <c>SP_CURSOR</c> start more of them.
+        /// </summary>
+        private static readonly HashSet<string> WriteRefusedNames = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "SP_EXECUTESQL", "SP_EXECUTE", "SP_PREPARE", "SP_PREPEXEC", "SP_PREPEXECRPC", "SP_UNPREPARE", "SP_CONFIGURE", "SP_START_JOB",
+            "SP_ADDEXTENDEDPROC", "SP_ADDLINKEDSERVER", "SP_ADDLINKEDSRVLOGIN", "SP_SERVEROPTION", "SP_SETAPPROLE", "OPENROWSET",
+            "OPENDATASOURCE", "OPENQUERY",
+        };
+
+        private static bool IsRefusedName(string upper) =>
+            WriteRefusedNames.Contains(upper) || new[] { "XP_", "SP_OA", "SP_MSFOREACH", "SP_CURSOR" }.Any(p => upper.StartsWith(p, StringComparison.Ordinal));
+
+        /// <summary>A quoted name's text without its quotes (<c>[a]]b]</c> is a]b).</summary>
+        private static string Unquoted(SqlToken t)
+        {
+            var last = t.Text[t.Text.Length - 1].ToString();
+            var inner = t.Text.Length >= 2 ? t.Text.Substring(1, t.Text.Length - 2) : "";
+            return inner.Replace(last + last, last);
+        }
+
+        /// <summary>Words that start a statement: past the first word, only where the first one's own syntax has them.</summary>
+        private static readonly HashSet<string> StatementWords = new HashSet<string>(StringComparer.Ordinal) { "INSERT", "UPDATE", "DELETE", "MERGE", "CALL", "EXEC", "EXECUTE" };
+
+        /// <summary>
+        /// Words that start a statement of their own (T-SQL needs no <c>;</c> between statements), refused past the first word
+        /// outside parentheses. <c>FETCH</c> after <c>OFFSET … ROWS</c> is not one.
+        /// </summary>
+        private static readonly HashSet<string> TsqlStatementWords = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "IF", "WHILE", "WAITFOR", "PRINT", "RAISERROR", "GOTO", "RETURN", "BREAK", "CONTINUE", "REVERT", "OPEN", "FETCH", "CLOSE",
+            "DEALLOCATE", "CHECKPOINT", "READTEXT", "WRITETEXT", "UPDATETEXT", "BULK", "TRIGGER", "SAVE", "TRAN", "TRANSACTION", "ADD",
+        };
+
+        /// <summary>
+        /// Statements that start with a word a column may be named (not reserved): a statement unless the word before is one
+        /// a name follows (<c>SET send = 1</c>, <c>WHERE receive = 0</c>). END, GET and MOVE start one before CONVERSATION.
+        /// </summary>
+        private static readonly HashSet<string> TsqlUnreservedStatementWords = new HashSet<string>(StringComparer.Ordinal) { "SEND", "RECEIVE" };
+
+        private static readonly HashSet<string> NameFollows = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "SET", "WHERE", "AND", "OR", "NOT", "ON", "BY", "SELECT", "DISTINCT", "WHEN", "THEN", "ELSE", "CASE", "AS", "FROM", "JOIN",
+            "INTO", "UPDATE", "USING", "OUTPUT", "EXEC", "EXECUTE", "HAVING",
+        };
+
+        /// <summary>
+        /// What may end a statement right before a <c>(</c>, so that <c>(SELECT …)</c> after it is a statement of its own
+        /// (<c>… WHERE id = 1 (SELECT …)</c>). After any other word, <c>(</c> is a function's (<c>ISNULL((SELECT …), 0)</c>);
+        /// after <c>=</c>, <c>IN</c> or <c>,</c> it is a subquery. Checked on SQL Server 2022.
+        /// </summary>
+        private static readonly HashSet<string> TsqlEndsBeforeParen = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "NULL", "END", "DEFAULT", "CURRENT_TIMESTAMP", "CURRENT_USER", "SESSION_USER", "SYSTEM_USER", "USER", "IDENTITYCOL", "ROWGUIDCOL",
+        };
+
+        /// <summary>Words after which an INSERT's or MERGE's INTO is not the table it writes (<c>INSERT … SELECT … INTO</c>).</summary>
+        private static readonly HashSet<string> PastTarget = new HashSet<string>(StringComparer.Ordinal) { "SELECT", "FROM", "VALUES", "SET", "WHERE", "RETURNING", "OUTPUT", "USING", "ON", "DEFAULT" };
+
+        private static readonly string[] SetOperators = { "UNION", "ALL", "EXCEPT", "INTERSECT" };
+
+        /// <summary>
+        /// Whether a statement may be an action (<c>actions/*.sql</c>), and its kind: one INSERT, UPDATE (with WHERE), DELETE
+        /// (with WHERE), MERGE or EXEC, without the words that change tables or rights, run their own transaction, build SQL
+        /// from text or reach outside the database. A check against mistakes: the write user's rights in the database are
+        /// the guard. packages/server/src/sqltext.ts <c>writeStatement</c> with SQL Server's rules: SQL Server runs every
+        /// statement of the text with or without a <c>;</c> between them, so a second one that starts with SET, SELECT, IF,
+        /// WAITFOR … is refused too. Problem codes: <c>not-write</c>, <c>dialect</c>, <c>several</c>, <c>refused</c>,
+        /// <c>late</c>, <c>into</c>, <c>no-where</c>, <c>dynamic</c>.
+        /// </summary>
+        public static (string? kind, SqlProblem? problem) WriteStatement(string sql)
+        {
+            var toks = Tokens(sql);
+            SqlToken? At(int i) => i >= 0 && i < toks.Count ? toks[i] : null;
+            var first = At(0);
+            string? k = null;
+            if (first != null && first.Kind == SqlTokenKind.Word) WriteFirst.TryGetValue(first.Upper, out k);
+            if (k == null) return (null, new SqlProblem("not-write", first == null ? null : first.Kind == SqlTokenKind.Word ? first.Upper : first.Text));
+            // SQL Server has no CALL (EXEC instead)
+            if (k == "call") return (k, new SqlProblem("dialect", first!.Upper));
+            if (toks.Any(t => t.Kind == SqlTokenKind.Char && t.Text == ";")) return (k, new SqlProblem("several", null));
+            if (k == "exec")
+            {
+                var next = At(1);
+                if (next == null || (next.Kind != SqlTokenKind.Word && next.Kind != SqlTokenKind.Name)) return (k, new SqlProblem("dynamic", first!.Upper));
+                // EXECUTE AS USER = …: runs what follows as someone else
+                if (next.Kind == SqlTokenKind.Word && next.Upper == "AS") return (k, new SqlProblem("refused", first!.Upper + " AS"));
+            }
+            bool intoSeen = false, pastTarget = false, where = false, setSeen = false, selectSeen = false, valuesSeen = false;
+            for (var i = 1; i < toks.Count; i++)
+            {
+                var t = toks[i];
+                if (t.Kind == SqlTokenKind.Name && IsRefusedName(Unquoted(t).ToUpperInvariant())) return (k, new SqlProblem("refused", t.Text));
+                // `(SELECT …)` where a statement may end before it is a statement of its own
+                if (t.Depth == 0 && t.Kind == SqlTokenKind.Char && t.Text == "(")
+                {
+                    var inner = i + 1;
+                    while (At(inner) is SqlToken p && p.Kind == SqlTokenKind.Char && p.Text == "(") inner++;
+                    if (At(inner) is SqlToken s && s.Kind == SqlTokenKind.Word && s.Upper == "SELECT")
+                    {
+                        var prev = toks[i - 1];
+                        var before = At(i - 2);
+                        // INSERT INTO t (a, b) (SELECT …): the INSERT's own rows
+                        var own = k == "insert" && !selectSeen && !valuesSeen && prev.Kind == SqlTokenKind.Char && prev.Text == ")";
+                        var ends =
+                            prev.Kind == SqlTokenKind.Number || prev.Kind == SqlTokenKind.String || prev.Kind == SqlTokenKind.Param || prev.Kind == SqlTokenKind.Name ||
+                            (prev.Kind == SqlTokenKind.Char && (prev.Text == ")" || (prev.Text == "*" && before?.Text == "."))) ||
+                            (prev.Kind == SqlTokenKind.Word &&
+                                (TsqlEndsBeforeParen.Contains(prev.Upper) || prev.Upper.StartsWith("@", StringComparison.Ordinal) || before?.Text == "$" ||
+                                    (prev.Upper == "VALUES" && before?.Kind == SqlTokenKind.Word && before.Upper == "DEFAULT") ||
+                                    (before?.Kind == SqlTokenKind.Word && (before.Upper == "COLLATE" || before.Upper == "FOR"))));
+                        if (own) selectSeen = true;
+                        else if (ends) return (k, new SqlProblem("late", "(SELECT"));
+                    }
+                }
+                if (t.Kind != SqlTokenKind.Word) continue;
+                var w = t.Upper;
+                if (IsRefusedName(w)) return (k, new SqlProblem("refused", t.Text));
+                var previous = toks[i - 1];
+                if (previous.Kind == SqlTokenKind.Char && previous.Text == ".") continue;
+                if (WriteRefused.Contains(w)) return (k, new SqlProblem("refused", w));
+                var wordBefore = previous.Kind == SqlTokenKind.Word ? previous.Upper : "";
+                if (StatementWords.Contains(w))
+                {
+                    var ok =
+                        (k == "merge" && (wordBefore == "THEN" || (w == "DELETE" && At(i + 1)?.Upper == "WHERE"))) ||
+                        (k == "insert" && w == "UPDATE" && (wordBefore == "DO" || wordBefore == "KEY")) ||
+                        // a lock on the rows a subquery reads: FOR UPDATE, FOR NO KEY UPDATE
+                        (w == "UPDATE" && (wordBefore == "FOR" || (wordBefore == "KEY" && At(i - 2)?.Upper == "NO")));
+                    if (!ok) return (k, new SqlProblem("late", w));
+                }
+                if (w == "INTO")
+                {
+                    if ((k != "insert" && k != "merge") || intoSeen || pastTarget) return (k, new SqlProblem("into", w));
+                    intoSeen = true;
+                }
+                if (PastTarget.Contains(w)) pastTarget = true;
+                if (w == "WHERE" && t.Depth == 0) where = true;
+                // Outside parentheses, SET is UPDATE's own (its first SET, or right after UPDATE in a MERGE), and SELECT is an
+                // INSERT's (its first, or after UNION, EXCEPT, INTERSECT).
+                if (t.Depth == 0)
+                {
+                    var nextWord = At(i + 1) is SqlToken n && n.Kind == SqlTokenKind.Word ? n.Upper : "";
+                    if (TsqlStatementWords.Contains(w) && !(w == "FETCH" && (wordBefore == "ROWS" || wordBefore == "ROW"))) return (k, new SqlProblem("late", w));
+                    if (TsqlUnreservedStatementWords.Contains(w) && !(previous.Kind == SqlTokenKind.Char && previous.Text != ")") && !NameFollows.Contains(wordBefore)) return (k, new SqlProblem("late", w));
+                    if ((w == "END" || w == "GET" || w == "MOVE") && nextWord == "CONVERSATION") return (k, new SqlProblem("late", w + " CONVERSATION"));
+                    if (w == "SET")
+                    {
+                        if (!(wordBefore == "UPDATE" || (k == "update" && !setSeen))) return (k, new SqlProblem("late", w));
+                        setSeen = true;
+                    }
+                    if (w == "VALUES") valuesSeen = true;
+                    // an INSERT's own SELECT: its first (not after VALUES: INSERT … VALUES (…) SELECT … is two statements), or after UNION …
+                    if (w == "SELECT")
+                    {
+                        if (!(k == "insert" && ((!selectSeen && !valuesSeen) || SetOperators.Contains(wordBefore)))) return (k, new SqlProblem("late", w));
+                        selectSeen = true;
+                    }
+                }
+            }
+            if ((k == "update" || k == "delete") && !where) return (k, new SqlProblem("no-where", first!.Upper));
+            return (k, null);
+        }
+
+        /// <summary>
+        /// Whether an INSERT writes exactly one row whatever the data: <c>INSERT … VALUES (…)</c> with one row (or
+        /// <c>DEFAULT VALUES</c>), without a SELECT. Its <c>-- expect:</c> is then 1 when the file does not say.
+        /// </summary>
+        public static bool InsertsOneRow(string sql)
+        {
+            var toks = Tokens(sql).Where(t => t.Depth == 0).ToList();
+            var values = -1;
+            var set = false;
+            for (var i = 1; i < toks.Count; i++)
+            {
+                var t = toks[i];
+                if (t.Kind != SqlTokenKind.Word) continue;
+                if (t.Upper == "SELECT" || t.Upper == "WITH" || t.Upper == "ON" || t.Upper == "OR" || t.Upper == "IGNORE" || t.Upper == "EXEC" || t.Upper == "EXECUTE") return false;
+                if (t.Upper == "VALUES" && values < 0) values = i;
+                if (t.Upper == "SET" && values < 0) set = true;
+            }
+            if (values < 0) return set;
+            // after VALUES: one (…) and no comma between rows (DEFAULT VALUES: none), up to RETURNING's columns
+            var returning = toks.FindIndex(values + 1, t => t.Kind == SqlTokenKind.Word && t.Upper == "RETURNING");
+            var rest = toks.Skip(values + 1).Take((returning < 0 ? toks.Count : returning) - values - 1).ToList();
+            return rest.Count(t => t.Kind == SqlTokenKind.Char && t.Text == "(") <= 1 && !rest.Any(t => t.Kind == SqlTokenKind.Char && t.Text == ",");
+        }
+
+        /// <summary>
+        /// How many result sets an action may give: one for an OUTPUT clause (outside parentheses), none otherwise, any for
+        /// EXEC (a procedure's own; <see cref="int.MaxValue"/>). More means a second statement ran
+        /// (<c>… WHERE id = 1 (SELECT …)</c>): nothing is committed.
+        /// </summary>
+        internal static int ResultSetsAllowed(string sql)
+        {
+            var top = Tokens(sql).Where(t => t.Depth == 0).ToList();
+            if (top.Count > 0 && top[0].Kind == SqlTokenKind.Word && (top[0].Upper == "EXEC" || top[0].Upper == "EXECUTE")) return int.MaxValue;
+            for (var i = 0; i < top.Count; i++)
+            {
+                if (top[i].Kind == SqlTokenKind.Word && top[i].Upper == "OUTPUT" && !(i > 0 && top[i - 1].Text == ".")) return 1;
+            }
+            return 0;
         }
 
         /// <summary>

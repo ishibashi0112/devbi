@@ -1,4 +1,4 @@
-// DevBI's read-only API in ASP.NET on .NET Framework (WebForms, MVC 5, Web API 2). Set the API once when the app
+// DevBI's API in ASP.NET on .NET Framework (WebForms, MVC 5, Web API 2). Set the API once when the app
 // starts (Global.asax):
 //
 //   protected void Application_Start(object sender, EventArgs e)
@@ -12,7 +12,9 @@
 //
 // and send the requests under the dashboards' api/ folder to it (web.config, IIS integrated pipeline). The signed-in
 // user (HttpContext.User: Windows authentication's CORP\yamada and AD groups) goes to the API for row-level security;
-// to take it from elsewhere, derive from DevBIHttpHandler, override UserOf and register that type instead.
+// to take it from elsewhere, derive from DevBIHttpHandler, override UserOf and register that type instead. The same for
+// write-back (api/action, with DevBIOptions.ConnectWrite): override MayWrite to check the app's antiforgery token
+// (docs/reference.md).
 //
 //   <location path="Scripts/devbi/api">
 //     <system.webServer>
@@ -46,16 +48,22 @@ namespace DevBI.Server.SystemWeb
             ApiResponse answer;
             try
             {
-                answer = await api.HandleAsync(
+                var action = DevBIApi.ActionOf(request.Path) ?? "";
+                // (POST in any case: the API reads the method so)
+                answer = action == "action" && string.Equals(request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase) && !MayWrite(context) ? DevBIApi.ErrorResponse(403, DevBIApi.WriteRefused) : await api.HandleAsync(
                     new ApiRequest
                     {
-                        Action = DevBIApi.ActionOf(request.Path) ?? "",
+                        Action = action,
                         Method = request.HttpMethod,
                         ContentType = request.ContentType,
                         AcceptEncoding = request.Headers["Accept-Encoding"],
                         Body = request.GetBufferlessInputStream(),
                         User = UserOf(context),
                         Client = request.UserHostAddress,
+                        // api/action: another site's page is refused
+                        Origin = request.Headers["Origin"],
+                        SecFetchSite = request.Headers["Sec-Fetch-Site"],
+                        Host = request.Headers["Host"],
                     },
                     cancel);
             }
@@ -98,6 +106,13 @@ namespace DevBI.Server.SystemWeb
             if (principal?.Identity?.IsAuthenticated != true) return null;
             return new DevBIUser { Id = principal.Identity.Name, IsInRole = principal.IsInRole };
         }
+
+        /// <summary>
+        /// Whether a write (<c>POST api/action</c>) may go to the API: override it to check the app's antiforgery token
+        /// (MVC 5: <c>AntiForgery.Validate(cookie, header)</c>). No: 403 with <see cref="DevBIApi.WriteRefused"/>. Default: yes (the
+        /// API itself still refuses another site's page and anyone not signed in).
+        /// </summary>
+        protected virtual bool MayWrite(HttpContext context) => true;
 
         /// <summary>Cancelled when the browser goes away (IIS integrated pipeline); elsewhere never.</summary>
         private static CancellationToken Disconnected(HttpResponse response)

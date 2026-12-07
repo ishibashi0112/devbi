@@ -5353,6 +5353,1900 @@
       }
     }
   ],
+  "writeStatements": [
+    {
+      "sql": "INSERT INTO t (a) VALUES (:a)",
+      "kind": "insert",
+      "problem": null
+    },
+    {
+      "sql": "insert into t select * from u where x = 1",
+      "kind": "insert",
+      "problem": null
+    },
+    {
+      "sql": "UPDATE t SET a = 1 WHERE id = :id",
+      "kind": "update",
+      "problem": null
+    },
+    {
+      "sql": "UPDATE t SET a = (SELECT b FROM u WHERE u.id = t.id) WHERE 1 = 1",
+      "kind": "update",
+      "problem": null
+    },
+    {
+      "sql": "DELETE FROM t WHERE id IN (:ids)",
+      "kind": "delete",
+      "problem": null
+    },
+    {
+      "sql": "MERGE INTO t USING s ON (t.id = s.id) WHEN MATCHED THEN UPDATE SET a = s.a WHEN NOT MATCHED THEN INSERT (id, a) VALUES (s.id, s.a)",
+      "kind": "merge",
+      "problem": null
+    },
+    {
+      "sql": "EXEC dbo.reserve_stock @order_no = :order_no, @user = :user.id",
+      "kind": "exec",
+      "problem": null
+    },
+    {
+      "sql": "EXECUTE dbo.p",
+      "kind": "exec",
+      "problem": null
+    },
+    {
+      "sql": "UPDATE t SET [begin] = 1 WHERE id = :id",
+      "kind": "update",
+      "problem": null
+    },
+    {
+      "sql": "UPDATE t SET t.backup = 1 WHERE t.id = :id",
+      "kind": "update",
+      "problem": null
+    },
+    {
+      "sql": "UPDATE t SET \"drop\" = 'DELETE; CREATE', o.update_date = 1 /* GRANT */ WHERE id = :id -- TRUNCATE",
+      "kind": "update",
+      "problem": null
+    },
+    {
+      "sql": "SELECT * FROM t",
+      "kind": null,
+      "problem": {
+        "code": "not-write",
+        "word": "SELECT"
+      }
+    },
+    {
+      "sql": "WITH a AS (SELECT 1) UPDATE t SET x = 1 WHERE 1 = 1",
+      "kind": null,
+      "problem": {
+        "code": "not-write",
+        "word": "WITH"
+      }
+    },
+    {
+      "sql": "",
+      "kind": null,
+      "problem": {
+        "code": "not-write",
+        "word": null
+      }
+    },
+    {
+      "sql": "-- 何もない",
+      "kind": null,
+      "problem": {
+        "code": "not-write",
+        "word": null
+      }
+    },
+    {
+      "sql": "(UPDATE t SET a = 1 WHERE 1 = 1)",
+      "kind": null,
+      "problem": {
+        "code": "not-write",
+        "word": "("
+      }
+    },
+    {
+      "sql": "CALL p()",
+      "kind": "call",
+      "problem": {
+        "code": "dialect",
+        "word": "CALL"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = 1 WHERE id = 1 DROP TABLE t",
+      "kind": "update",
+      "problem": {
+        "code": "refused",
+        "word": "DROP"
+      }
+    },
+    {
+      "sql": "DELETE FROM t WHERE id = 1 COMMIT",
+      "kind": "delete",
+      "problem": {
+        "code": "refused",
+        "word": "COMMIT"
+      }
+    },
+    {
+      "sql": "INSERT INTO t SELECT * FROM OPENROWSET('SQLNCLI', 'x', 'SELECT 1')",
+      "kind": "insert",
+      "problem": {
+        "code": "refused",
+        "word": "OPENROWSET"
+      }
+    },
+    {
+      "sql": "EXEC master..xp_cmdshell 'dir'",
+      "kind": "exec",
+      "problem": {
+        "code": "refused",
+        "word": "xp_cmdshell"
+      }
+    },
+    {
+      "sql": "EXEC sys.sp_executesql N'DELETE FROM t'",
+      "kind": "exec",
+      "problem": {
+        "code": "refused",
+        "word": "sp_executesql"
+      }
+    },
+    {
+      "sql": "EXEC ('DELETE FROM t')",
+      "kind": "exec",
+      "problem": {
+        "code": "dynamic",
+        "word": "EXEC"
+      }
+    },
+    {
+      "sql": "EXEC 'DELETE FROM t'",
+      "kind": "exec",
+      "problem": {
+        "code": "dynamic",
+        "word": "EXEC"
+      }
+    },
+    {
+      "sql": "EXEC",
+      "kind": "exec",
+      "problem": {
+        "code": "dynamic",
+        "word": "EXEC"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = 1 WHERE id = 1; DELETE FROM t WHERE 1 = 1",
+      "kind": "update",
+      "problem": {
+        "code": "several",
+        "word": null
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = 1 WHERE id = 1 DELETE FROM u WHERE 1 = 1",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "DELETE"
+      }
+    },
+    {
+      "sql": "INSERT INTO t VALUES (1) EXEC p",
+      "kind": "insert",
+      "problem": {
+        "code": "late",
+        "word": "EXEC"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = 1 WHERE id = 1 SET XACT_ABORT OFF",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "SET"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = 1 WHERE id = 1 SELECT * FROM secret",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "SELECT"
+      }
+    },
+    {
+      "sql": "DELETE FROM t WHERE id = 1 WAITFOR DELAY '00:00:10'",
+      "kind": "delete",
+      "problem": {
+        "code": "late",
+        "word": "WAITFOR"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = 1 WHERE id = 1 IF 1 = 1 PRINT 'x'",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "IF"
+      }
+    },
+    {
+      "sql": "EXEC dbo.p @a = 1 DISABLE TRIGGER tr ON t",
+      "kind": "exec",
+      "problem": {
+        "code": "late",
+        "word": "TRIGGER"
+      }
+    },
+    {
+      "sql": "INSERT INTO t (a) VALUES (1) SET IDENTITY_INSERT t ON",
+      "kind": "insert",
+      "problem": {
+        "code": "late",
+        "word": "SET"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = (SELECT MAX(b) FROM u), c = 2 WHERE id = 1",
+      "kind": "update",
+      "problem": null
+    },
+    {
+      "sql": "INSERT INTO t (a) SELECT a FROM u UNION ALL SELECT b FROM v",
+      "kind": "insert",
+      "problem": null
+    },
+    {
+      "sql": "INSERT INTO t (a) SELECT a FROM u ORDER BY a OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY",
+      "kind": "insert",
+      "problem": null
+    },
+    {
+      "sql": "UPDATE t SET a = 1 /* old /* note */ WHERE id = 1 */",
+      "kind": "update",
+      "problem": {
+        "code": "no-where",
+        "word": "UPDATE"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = 1 /* /* */ ' */ WHERE id = 1 DELETE FROM t WHERE 1 = 1 -- '",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "DELETE"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = 1 WHERE id = 1DROP TABLE t",
+      "kind": "update",
+      "problem": {
+        "code": "refused",
+        "word": "DROP"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = 1 WHERE id = 1e1SELECT * FROM u",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "SELECT"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = 1 WHERE id = 1eSET XACT_ABORT OFF",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "SET"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = 1 WHERE id = 0xTRUNCATE TABLE t",
+      "kind": "update",
+      "problem": {
+        "code": "refused",
+        "word": "TRUNCATE"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = 1 WHERE id = $1DELETE FROM t WHERE 1 = 1",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "DELETE"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = 1 WHERE id = 1 - ¥DELETE FROM t WHERE 1 = 1",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "DELETE"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = 1 WHERE id = 1.DELETE FROM t WHERE 1 = 1",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "DELETE"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = 1 WHERE id = 1​DELETE FROM t WHERE 1 = 1",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "DELETE"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = 1 WHERE id = 1DELETE FROM t WHERE 1 = 1",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "DELETE"
+      }
+    },
+    {
+      "sql": "UPDATE t SET 受注DELETE = 1, a1SET = 2 WHERE id = 1",
+      "kind": "update",
+      "problem": null
+    },
+    {
+      "sql": "EXEC [sp_executesql] N'DROP TABLE t'",
+      "kind": "exec",
+      "problem": {
+        "code": "refused",
+        "word": "[sp_executesql]"
+      }
+    },
+    {
+      "sql": "EXEC [master].[sys].[xp_cmdshell] 'dir'",
+      "kind": "exec",
+      "problem": {
+        "code": "refused",
+        "word": "[xp_cmdshell]"
+      }
+    },
+    {
+      "sql": "EXEC \"sp_MSforeachtable\" 'x'",
+      "kind": "exec",
+      "problem": {
+        "code": "refused",
+        "word": "\"sp_MSforeachtable\""
+      }
+    },
+    {
+      "sql": "EXEC sp_OACreate 'x', 1",
+      "kind": "exec",
+      "problem": {
+        "code": "refused",
+        "word": "sp_OACreate"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = 1 (SELECT secret FROM u)",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "(SELECT"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = N'x' (SELECT secret FROM u)",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "(SELECT"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = :id (SELECT secret FROM u)",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "(SELECT"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = [c] (SELECT secret FROM u)",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "(SELECT"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = f(x) (SELECT secret FROM u)",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "(SELECT"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = NULL (SELECT secret FROM u)",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "(SELECT"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = CASE WHEN 1 = 1 THEN 1 END (SELECT secret FROM u)",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "(SELECT"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = @@ROWCOUNT (SELECT secret FROM u)",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "(SELECT"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = CURRENT_TIMESTAMP (SELECT secret FROM u)",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "(SELECT"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = DEFAULT (SELECT secret FROM u)",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "(SELECT"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = x COLLATE Latin1_General_CI_AS (SELECT secret FROM u)",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "(SELECT"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = NEXT VALUE FOR s (SELECT secret FROM u)",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "(SELECT"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = 1 WHERE id = 1 ((SELECT secret FROM u))",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "(SELECT"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = 2 OUTPUT inserted.* (SELECT 1)",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "(SELECT"
+      }
+    },
+    {
+      "sql": "INSERT INTO t DEFAULT VALUES (SELECT 1)",
+      "kind": "insert",
+      "problem": {
+        "code": "late",
+        "word": "(SELECT"
+      }
+    },
+    {
+      "sql": "INSERT INTO t (a) VALUES (1) (SELECT 2)",
+      "kind": "insert",
+      "problem": {
+        "code": "late",
+        "word": "(SELECT"
+      }
+    },
+    {
+      "sql": "INSERT INTO t (a) VALUES (1) SELECT secret FROM u",
+      "kind": "insert",
+      "problem": {
+        "code": "late",
+        "word": "SELECT"
+      }
+    },
+    {
+      "sql": "INSERT INTO t (a) (SELECT 1) (SELECT 2)",
+      "kind": "insert",
+      "problem": {
+        "code": "late",
+        "word": "(SELECT"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = 1 WHERE id = 1 ADD SIGNATURE TO p BY CERTIFICATE c",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "ADD"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = 1 WHERE id = 1 END CONVERSATION :h",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "END CONVERSATION"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = 1 WHERE id = x RECEIVE * FROM q",
+      "kind": "update",
+      "problem": {
+        "code": "late",
+        "word": "RECEIVE"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = ISNULL((SELECT SUM(b) FROM u WHERE u.id = t.id), 0), c = 2 * (SELECT 1) WHERE id IN (SELECT id FROM v)",
+      "kind": "update",
+      "problem": null
+    },
+    {
+      "sql": "UPDATE t SET a = 1 WHERE EXISTS (SELECT 1 FROM u) AND b = (SELECT 2) OR c = dbo.f((SELECT 3))",
+      "kind": "update",
+      "problem": null
+    },
+    {
+      "sql": "INSERT INTO t (a, b) (SELECT a, b FROM u)",
+      "kind": "insert",
+      "problem": null
+    },
+    {
+      "sql": "INSERT INTO t (a, b) VALUES ((SELECT MAX(a) FROM u), 1)",
+      "kind": "insert",
+      "problem": null
+    },
+    {
+      "sql": "MERGE INTO t USING (SELECT :id AS id) AS s ON t.id = s.id WHEN NOT MATCHED THEN INSERT (id) VALUES (s.id)",
+      "kind": "merge",
+      "problem": null
+    },
+    {
+      "sql": "UPDATE mails SET send = 1, receive = 0 WHERE send = 0 AND receive IS NULL",
+      "kind": "update",
+      "problem": null
+    },
+    {
+      "sql": "EXECUTE AS USER = 'dbo'",
+      "kind": "exec",
+      "problem": {
+        "code": "refused",
+        "word": "EXECUTE AS"
+      }
+    },
+    {
+      "sql": "INSERT INTO t SELECT * INTO u FROM v",
+      "kind": "insert",
+      "problem": {
+        "code": "into",
+        "word": "INTO"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = 1",
+      "kind": "update",
+      "problem": {
+        "code": "no-where",
+        "word": "UPDATE"
+      }
+    },
+    {
+      "sql": "DELETE FROM t",
+      "kind": "delete",
+      "problem": {
+        "code": "no-where",
+        "word": "DELETE"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = (SELECT b FROM u WHERE u.id = 1)",
+      "kind": "update",
+      "problem": {
+        "code": "no-where",
+        "word": "UPDATE"
+      }
+    },
+    {
+      "sql": "DELETE TOP (10) FROM t",
+      "kind": "delete",
+      "problem": {
+        "code": "no-where",
+        "word": "DELETE"
+      }
+    },
+    {
+      "sql": "UPDATE t SET a = :a OUTPUT inserted.id WHERE id = :id",
+      "kind": "update",
+      "problem": null
+    },
+    {
+      "sql": "INSERT INTO t (a) OUTPUT inserted.id VALUES (:a)",
+      "kind": "insert",
+      "problem": null
+    }
+  ],
+  "insertsOneRow": [
+    {
+      "sql": "INSERT INTO t (a, b) VALUES (:a, (SELECT MAX(x) FROM u))",
+      "one": true
+    },
+    {
+      "sql": "INSERT INTO t DEFAULT VALUES",
+      "one": true
+    },
+    {
+      "sql": "INSERT INTO t (a) OUTPUT inserted.id VALUES (:a)",
+      "one": true
+    },
+    {
+      "sql": "INSERT INTO t (a) VALUES (1), (2)",
+      "one": false
+    },
+    {
+      "sql": "INSERT INTO t (a) SELECT a FROM u",
+      "one": false
+    },
+    {
+      "sql": "INSERT INTO t (a) EXEC p",
+      "one": false
+    },
+    {
+      "sql": "INSERT INTO t (a) VALUES (1) -- , (2)",
+      "one": true
+    },
+    {
+      "sql": "INSERT INTO t (a, b) VALUES (N'x, y', '(1), (2)')",
+      "one": true
+    },
+    {
+      "sql": "INSERT t VALUES (1)",
+      "one": true
+    },
+    {
+      "sql": "WITH a AS (SELECT 1 AS x) INSERT INTO t SELECT x FROM a",
+      "one": false
+    }
+  ],
+  "actions": [
+    {
+      "name": "visit_result",
+      "text": "-- 訪問の結果を入れる。\n-- connection: erp\n-- param: id integer hidden\n-- param: note text label=メモ optional max=400 min=2\n-- param: amount number min=0 max=1e6\n-- param: at datetime min=2026-01-01 max=2026-12-31T23:59\n-- param: kind text values=kinds default=訪問\n-- roles: 営業, 営業課長\n-- expect: 0-1\n-- log: no-values\nUPDATE visits SET note = :note, amount = :amount, at = :at, kind = :kind, by = :user.id WHERE id = :id AND section = :user.Section;",
+      "action": {
+        "description": "訪問の結果を入れる。",
+        "connection": "erp",
+        "sql": "UPDATE visits SET note = :note, amount = :amount, at = :at, kind = :kind, by = :user.id WHERE id = :id AND section = :user.Section",
+        "kind": "update",
+        "params": [
+          "note",
+          "amount",
+          "at",
+          "kind",
+          "id"
+        ],
+        "user": [
+          "id",
+          "section"
+        ],
+        "roles": [
+          "営業",
+          "営業課長"
+        ],
+        "expect": {
+          "min": 0,
+          "max": 1,
+          "text": "0-1"
+        },
+        "logValues": false,
+        "parameters": [
+          {
+            "name": "id",
+            "type": "integer",
+            "hidden": true
+          },
+          {
+            "name": "note",
+            "type": "text",
+            "label": "メモ",
+            "optional": true,
+            "max": "400",
+            "min": "2"
+          },
+          {
+            "name": "amount",
+            "type": "number",
+            "max": "1e6",
+            "min": "0"
+          },
+          {
+            "name": "at",
+            "type": "datetime",
+            "max": "2026-12-31 23:59:00",
+            "min": "2026-01-01 00:00:00"
+          },
+          {
+            "name": "kind",
+            "type": "text",
+            "default": "訪問",
+            "values": "kinds"
+          }
+        ]
+      }
+    },
+    {
+      "name": "many",
+      "text": "-- param: id integer hidden\n-- roles: 営業\n-- expect: 1+\nUPDATE t SET a = 1 WHERE id = :id",
+      "action": {
+        "description": "",
+        "connection": null,
+        "sql": "UPDATE t SET a = 1 WHERE id = :id",
+        "kind": "update",
+        "params": [
+          "id"
+        ],
+        "user": null,
+        "roles": [
+          "営業"
+        ],
+        "expect": {
+          "min": 1,
+          "max": null,
+          "text": "1+"
+        },
+        "logValues": true,
+        "parameters": [
+          {
+            "name": "id",
+            "type": "integer",
+            "hidden": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "any",
+      "text": "-- param: id integer hidden\n-- roles: 営業\n-- expect: any\nDELETE FROM t WHERE id = :id",
+      "action": {
+        "description": "",
+        "connection": null,
+        "sql": "DELETE FROM t WHERE id = :id",
+        "kind": "delete",
+        "params": [
+          "id"
+        ],
+        "user": null,
+        "roles": [
+          "営業"
+        ],
+        "expect": {
+          "min": 0,
+          "max": null,
+          "text": "any"
+        },
+        "logValues": true,
+        "parameters": [
+          {
+            "name": "id",
+            "type": "integer",
+            "hidden": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "one_insert",
+      "text": "-- roles: *\nINSERT INTO t (a) VALUES (:user.id)",
+      "action": {
+        "description": "",
+        "connection": null,
+        "sql": "INSERT INTO t (a) VALUES (:user.id)",
+        "kind": "insert",
+        "params": [],
+        "user": [
+          "id"
+        ],
+        "roles": [
+          "*"
+        ],
+        "expect": {
+          "min": 1,
+          "max": 1,
+          "text": "1"
+        },
+        "logValues": true,
+        "parameters": []
+      }
+    },
+    {
+      "name": "procedure",
+      "text": "-- param: id integer\n-- roles: *\nEXEC dbo.close_visit @id = :id, @by = :user.id",
+      "action": {
+        "description": "",
+        "connection": null,
+        "sql": "EXEC dbo.close_visit @id = :id, @by = :user.id",
+        "kind": "exec",
+        "params": [
+          "id"
+        ],
+        "user": [
+          "id"
+        ],
+        "roles": [
+          "*"
+        ],
+        "expect": null,
+        "logValues": true,
+        "parameters": [
+          {
+            "name": "id",
+            "type": "integer"
+          }
+        ]
+      }
+    },
+    {
+      "name": "merge",
+      "text": "-- param: code text max=40\n-- roles: 管理\n-- expect: 0-1\nMERGE INTO r USING (SELECT :code AS code) AS s ON r.code = s.code WHEN NOT MATCHED THEN INSERT (code) VALUES (s.code)",
+      "action": {
+        "description": "",
+        "connection": null,
+        "sql": "MERGE INTO r USING (SELECT :code AS code) AS s ON r.code = s.code WHEN NOT MATCHED THEN INSERT (code) VALUES (s.code)",
+        "kind": "merge",
+        "params": [
+          "code"
+        ],
+        "user": null,
+        "roles": [
+          "管理"
+        ],
+        "expect": {
+          "min": 0,
+          "max": 1,
+          "text": "0-1"
+        },
+        "logValues": true,
+        "parameters": [
+          {
+            "name": "code",
+            "type": "text",
+            "max": "40"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ids",
+      "text": "-- param: ids integer[]\n-- roles: 管理\n-- expect: any\nDELETE FROM t WHERE id IN (:ids)",
+      "action": {
+        "description": "",
+        "connection": null,
+        "sql": "DELETE FROM t WHERE id IN (:ids)",
+        "kind": "delete",
+        "params": [
+          "ids"
+        ],
+        "user": null,
+        "roles": [
+          "管理"
+        ],
+        "expect": {
+          "min": 0,
+          "max": null,
+          "text": "any"
+        },
+        "logValues": true,
+        "parameters": [
+          {
+            "name": "ids",
+            "type": "integer",
+            "multiple": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "dates",
+      "text": "-- param: on date min=2026-01-01 max=2026-12-31 optional\n-- param: ok boolean optional\n-- roles: *\nINSERT INTO t (on_day, ok) VALUES (:on, :ok)",
+      "action": {
+        "description": "",
+        "connection": null,
+        "sql": "INSERT INTO t (on_day, ok) VALUES (:on, :ok)",
+        "kind": "insert",
+        "params": [
+          "on",
+          "ok"
+        ],
+        "user": null,
+        "roles": [
+          "*"
+        ],
+        "expect": {
+          "min": 1,
+          "max": 1,
+          "text": "1"
+        },
+        "logValues": true,
+        "parameters": [
+          {
+            "name": "on",
+            "type": "date",
+            "optional": true,
+            "max": "2026-12-31",
+            "min": "2026-01-01"
+          },
+          {
+            "name": "ok",
+            "type": "boolean",
+            "optional": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "bom",
+      "text": "﻿-- 先頭に BOM\r\n-- roles: *\r\n-- expect: 1\r\nUPDATE t SET a = :user.id WHERE id = 1\r\n",
+      "action": {
+        "description": "先頭に BOM",
+        "connection": null,
+        "sql": "UPDATE t SET a = :user.id WHERE id = 1",
+        "kind": "update",
+        "params": [],
+        "user": [
+          "id"
+        ],
+        "roles": [
+          "*"
+        ],
+        "expect": {
+          "min": 1,
+          "max": 1,
+          "text": "1"
+        },
+        "logValues": true,
+        "parameters": []
+      }
+    },
+    {
+      "name": "no_type",
+      "text": "UPDATE t SET a = :a WHERE id = 1",
+      "action": {
+        "error": "actions/no_type.sql: パラメーター :a の型がありません。書き戻しでは、SQL のパラメーターごとに -- param: a text のように型を書きます",
+        "status": 500
+      }
+    },
+    {
+      "name": "no_roles",
+      "text": "-- param: a text\nUPDATE t SET a = :a WHERE id = 1",
+      "action": {
+        "error": "actions/no_roles.sql: -- roles: がありません。この操作をしてよい役割を書きます（ログインした人ならだれでもよいときは、-- roles: * とわざと書きます）",
+        "status": 500
+      }
+    },
+    {
+      "name": "star_and_role",
+      "text": "-- roles: *, 営業\n-- expect: 1\nUPDATE t SET a = 1 WHERE id = 1",
+      "action": {
+        "error": "actions/star_and_role.sql: -- roles: の * （ログインした人すべて）は、ほかの役割と一緒には書けません",
+        "status": 500
+      }
+    },
+    {
+      "name": "no_expect",
+      "text": "-- param: id integer hidden\n-- roles: 営業\nUPDATE t SET a = 1 WHERE id = :id",
+      "action": {
+        "error": "actions/no_expect.sql: -- expect: がありません。変わるはずの行の数を -- expect: 1 のように書きます（0-1、1+、any も書けます。変わる行の数で、ほかの人が先に直したことに気づくため）",
+        "status": 500
+      }
+    },
+    {
+      "name": "insert_select",
+      "text": "-- param: id integer hidden\n-- roles: 営業\nINSERT INTO t SELECT * FROM u WHERE id = :id",
+      "action": {
+        "error": "actions/insert_select.sql: -- expect: がありません。変わるはずの行の数を -- expect: 1 のように書きます（0-1、1+、any も書けます。INSERT … SELECT・ON CONFLICT・ON DUPLICATE KEY・2 行以上の VALUES は、変わる行の数が決まらないため）",
+        "status": 500
+      }
+    },
+    {
+      "name": "exec_expect",
+      "text": "-- param: id integer hidden\n-- roles: 営業\n-- expect: 1\nEXEC p @id = :id",
+      "action": {
+        "error": "actions/exec_expect.sql: EXEC には -- expect: を書けません（データベースが変わった行の数を正しく返さないため。確かめはストアドプロシージャの中に書き、合わなければエラーを出します）",
+        "status": 500
+      }
+    },
+    {
+      "name": "bad_expect",
+      "text": "-- param: id integer hidden\n-- roles: 営業\n-- expect: some\nUPDATE t SET a = 1 WHERE id = :id",
+      "action": {
+        "error": "actions/bad_expect.sql（3 行目）: -- expect: には、変わるはずの行の数を 1、0-1、1+、any のように書きます（some が書いてあります）",
+        "status": 500
+      }
+    },
+    {
+      "name": "two_expects",
+      "text": "-- param: id integer hidden\n-- roles: 営業\n-- expect: 1\n-- expect: 2\nUPDATE t SET a = 1 WHERE id = :id",
+      "action": {
+        "error": "actions/two_expects.sql（4 行目）: -- expect: が 2 つあります（3 行目にも）",
+        "status": 500
+      }
+    },
+    {
+      "name": "expect_typo",
+      "text": "-- param: id integer hidden\n-- roles: 営業\n-- expct: 1\nUPDATE t SET a = 1 WHERE id = :id",
+      "action": {
+        "error": "actions/expect_typo.sql（3 行目）: -- expct: は -- expect: の書き間違いではありませんか（このままでは読みません。説明の文なら、言い回しを変えてください）",
+        "status": 500
+      }
+    },
+    {
+      "name": "wide",
+      "text": "-- param: id integer hidden\n-- roles: 営業\n-- ｅｘｐｅｃｔ: 1\nUPDATE t SET a = 1 WHERE id = :id",
+      "action": {
+        "error": "actions/wide.sql（3 行目）: -- expect: と -- log: は半角の英字と : で書いてください（このままでは読みません）",
+        "status": 500
+      }
+    },
+    {
+      "name": "log_values",
+      "text": "-- param: id integer hidden\n-- roles: 営業\n-- log: values\n-- expect: 1\nUPDATE t SET a = 1 WHERE id = :id",
+      "action": {
+        "error": "actions/log_values.sql（3 行目）: -- log: に書けるのは no-values だけです（values が書いてあります）",
+        "status": 500
+      }
+    },
+    {
+      "name": "log_late",
+      "text": "-- param: id integer hidden\n-- roles: 営業\n-- expect: 1\nUPDATE t SET a = 1 WHERE id = :id\n-- log: no-values",
+      "action": {
+        "error": "actions/log_late.sql（5 行目）: -- log: は、ファイルの先頭から続く -- のコメントの中に書いてください（SQL や /* */ よりあとの行は読みません）",
+        "status": 500
+      }
+    },
+    {
+      "name": "snapshot",
+      "text": "-- param: id integer hidden\n-- roles: 営業\n-- snapshot: 06:00\nINSERT INTO t VALUES (:id)",
+      "action": {
+        "error": "actions/snapshot.sql（3 行目）: -- snapshot: は書き戻しの SQL には書けません（書き込みにスナップショットはありません）",
+        "status": 500
+      }
+    },
+    {
+      "name": "key",
+      "text": "-- param: id integer hidden\n-- roles: 営業\n-- key: id\nINSERT INTO t VALUES (:id)",
+      "action": {
+        "error": "actions/key.sql（3 行目）: -- key: は書き戻しの SQL には書けません（表の行を見分ける行は、読み取りの api/*.sql に書きます）",
+        "status": 500
+      }
+    },
+    {
+      "name": "access",
+      "text": "-- access: all\n-- roles: *\nINSERT INTO t VALUES (1)",
+      "action": {
+        "error": "actions/access.sql（1 行目）: -- access: は書き戻しの SQL には書けません（だれが書けるかは -- roles: で決めます）",
+        "status": 500
+      }
+    },
+    {
+      "name": "bare_user",
+      "text": "-- param: user text\n-- roles: *\nINSERT INTO t VALUES (:user)",
+      "action": {
+        "error": "actions/bare_user.sql: 書き戻しでは :user は使えません。ログインした人の ID なら :user.id と書きます",
+        "status": 500
+      }
+    },
+    {
+      "name": "list_not_in",
+      "text": "-- param: ids integer[]\n-- roles: *\n-- expect: any\nDELETE FROM t WHERE id = :ids",
+      "action": {
+        "error": "actions/list_not_in.sql（4 行目）: :ids は複数の値（integer[]）なので、IN (:ids) の形でだけ使えます",
+        "status": 500
+      }
+    },
+    {
+      "name": "two",
+      "text": "-- roles: *\nUPDATE t SET a = 1; UPDATE t SET b = 2",
+      "action": {
+        "error": "actions/two.sql: 1 つのファイルに書ける文は 1 つだけです（2 個あります）。込み入った処理はストアドプロシージャに書きます",
+        "status": 500
+      }
+    },
+    {
+      "name": "nothing",
+      "text": "-- roles: *\n-- nothing",
+      "action": {
+        "error": "actions/nothing.sql: 書き込む文がありません（INSERT・UPDATE・DELETE などを 1 つ書きます）",
+        "status": 500
+      }
+    },
+    {
+      "name": "select",
+      "text": "-- roles: *\nSELECT 1",
+      "action": {
+        "error": "actions/select.sql: INSERT・UPDATE・DELETE・MERGE・CALL（SQL Server は EXEC）で始まる文だけ使えます（SELECT で始まっています）",
+        "status": 500
+      }
+    },
+    {
+      "name": "call",
+      "text": "-- roles: *\nCALL p()",
+      "action": {
+        "error": "actions/call.sql: CALL はこのデータベースでは使えません（SQL Server は EXEC で書きます。SQLite にはストアドプロシージャがありません）",
+        "status": 500
+      }
+    },
+    {
+      "name": "role_typo",
+      "text": "-- role: *\nINSERT INTO t VALUES (1)",
+      "action": {
+        "error": "actions/role_typo.sql（1 行目）: -- role: は -- roles: の書き間違いではありませんか（このままでは読みません。説明の文なら、言い回しを変えてください）",
+        "status": 500
+      }
+    },
+    {
+      "name": "unused_param",
+      "text": "-- param: a text\n-- param: b text\n-- roles: *\nINSERT INTO t VALUES (:a)",
+      "action": {
+        "error": "actions/unused_param.sql（2 行目）: パラメーター b は SQL にありません（SQL に :b と書くか、この行を消してください）",
+        "status": 500
+      }
+    },
+    {
+      "name": "limit_0",
+      "text": "-- param: a text max=0\n-- roles: *\nINSERT INTO t VALUES (:a)",
+      "action": {
+        "error": "actions/limit_0.sql（1 行目）: max=0 は読めません。文字の数（1 から 50,000 まで）を書いてください",
+        "status": 500
+      }
+    },
+    {
+      "name": "limit_1",
+      "text": "-- param: a text max=50001\n-- roles: *\nINSERT INTO t VALUES (:a)",
+      "action": {
+        "error": "actions/limit_1.sql（1 行目）: max=50001 は読めません。文字の数（1 から 50,000 まで）を書いてください",
+        "status": 500
+      }
+    },
+    {
+      "name": "limit_2",
+      "text": "-- param: a integer max=1.5\n-- roles: *\nINSERT INTO t VALUES (:a)",
+      "action": {
+        "error": "actions/limit_2.sql（1 行目）: max=1.5 は読めません。integer の値を書いてください",
+        "status": 500
+      }
+    },
+    {
+      "name": "limit_3",
+      "text": "-- param: a date min=today\n-- roles: *\nINSERT INTO t VALUES (:a)",
+      "action": {
+        "error": "actions/limit_3.sql（1 行目）: min=today は読めません。2024-04-01 の形の日付を書いてください",
+        "status": 500
+      }
+    },
+    {
+      "name": "limit_4",
+      "text": "-- param: a boolean max=1\n-- roles: *\nINSERT INTO t VALUES (:a)",
+      "action": {
+        "error": "actions/limit_4.sql（1 行目）: boolean のパラメーターには max を付けられません",
+        "status": 500
+      }
+    },
+    {
+      "name": "limit_5",
+      "text": "-- param: a integer min=10 max=5\n-- roles: *\nINSERT INTO t VALUES (:a)",
+      "action": {
+        "error": "actions/limit_5.sql（1 行目）: min=10 が max=5 より大きくなっています",
+        "status": 500
+      }
+    },
+    {
+      "name": "limit_6",
+      "text": "-- param: a integer max=5 default=6\n-- roles: *\nINSERT INTO t VALUES (:a)",
+      "action": {
+        "error": "actions/limit_6.sql（1 行目）: default=6 が max=5 より大きくなっています",
+        "status": 500
+      }
+    },
+    {
+      "name": "limit_7",
+      "text": "-- param: a text max=3 default=abcd\n-- roles: *\nINSERT INTO t VALUES (:a)",
+      "action": {
+        "error": "actions/limit_7.sql（1 行目）: default=abcd が max=3 より大きくなっています",
+        "status": 500
+      }
+    },
+    {
+      "name": "limit_8",
+      "text": "-- param: a datetime min=2026-04-01T09:00 default=2026-04-01 08:59\n-- roles: *\nINSERT INTO t VALUES (:a)",
+      "action": {
+        "error": "actions/limit_8.sql（1 行目）: 08:59 は知らない指定です。label・default・values・optional・hidden・max・min を書けます",
+        "status": 500
+      }
+    },
+    {
+      "name": "limit_9",
+      "text": "-- param: a number min=-1.5 max=2e3\n-- roles: *\nINSERT INTO t VALUES (:a)",
+      "action": {
+        "description": "",
+        "connection": null,
+        "sql": "INSERT INTO t VALUES (:a)",
+        "kind": "insert",
+        "params": [
+          "a"
+        ],
+        "user": null,
+        "roles": [
+          "*"
+        ],
+        "expect": {
+          "min": 1,
+          "max": 1,
+          "text": "1"
+        },
+        "logValues": true,
+        "parameters": [
+          {
+            "name": "a",
+            "type": "number",
+            "max": "2e3",
+            "min": "-1.5"
+          }
+        ]
+      }
+    }
+  ],
+  "actionValues": [
+    {
+      "text": "-- param: n integer min=1 max=10\n-- param: memo text optional max=5 min=2\n-- roles: *\nINSERT INTO t VALUES (:n, :memo)",
+      "sent": {
+        "N": 3
+      },
+      "values": {
+        "values": {
+          "n": 3,
+          "memo": null
+        },
+        "checked": {
+          "n": 3,
+          "memo": null
+        }
+      }
+    },
+    {
+      "text": "-- param: n integer min=1 max=10\n-- param: memo text optional max=5 min=2\n-- roles: *\nINSERT INTO t VALUES (:n, :memo)",
+      "sent": {
+        "n": 0
+      },
+      "values": {
+        "error": "actions/x.sql: パラメーター n は 1 以上にしてください（0 が来ました）",
+        "status": 400,
+        "param": "n"
+      }
+    },
+    {
+      "text": "-- param: n integer min=1 max=10\n-- param: memo text optional max=5 min=2\n-- roles: *\nINSERT INTO t VALUES (:n, :memo)",
+      "sent": {
+        "n": 11
+      },
+      "values": {
+        "error": "actions/x.sql: パラメーター n は 10 以下にしてください（11 が来ました）",
+        "status": 400,
+        "param": "n"
+      }
+    },
+    {
+      "text": "-- param: n integer min=1 max=10\n-- param: memo text optional max=5 min=2\n-- roles: *\nINSERT INTO t VALUES (:n, :memo)",
+      "sent": {
+        "n": 1,
+        "memo": "a"
+      },
+      "values": {
+        "error": "actions/x.sql: パラメーター memo は 2 文字以上にしてください（\"a\" が来ました）",
+        "status": 400,
+        "param": "memo"
+      }
+    },
+    {
+      "text": "-- param: n integer min=1 max=10\n-- param: memo text optional max=5 min=2\n-- roles: *\nINSERT INTO t VALUES (:n, :memo)",
+      "sent": {
+        "n": 1,
+        "memo": "abcdef"
+      },
+      "values": {
+        "error": "actions/x.sql: パラメーター memo の文字が長すぎます（5 文字まで）",
+        "status": 400,
+        "param": "memo"
+      }
+    },
+    {
+      "text": "-- param: n integer min=1 max=10\n-- param: memo text optional max=5 min=2\n-- roles: *\nINSERT INTO t VALUES (:n, :memo)",
+      "sent": {
+        "n": 1,
+        "memo": ""
+      },
+      "values": {
+        "values": {
+          "n": 1,
+          "memo": null
+        },
+        "checked": {
+          "n": 1,
+          "memo": null
+        }
+      }
+    },
+    {
+      "text": "-- param: n integer min=1 max=10\n-- param: memo text optional max=5 min=2\n-- roles: *\nINSERT INTO t VALUES (:n, :memo)",
+      "sent": {
+        "n": 1,
+        "memo": "　"
+      },
+      "values": {
+        "values": {
+          "n": 1,
+          "memo": null
+        },
+        "checked": {
+          "n": 1,
+          "memo": null
+        }
+      }
+    },
+    {
+      "text": "-- param: n integer min=1 max=10\n-- param: memo text optional max=5 min=2\n-- roles: *\nINSERT INTO t VALUES (:n, :memo)",
+      "sent": {
+        "n": 1,
+        "N": 2
+      },
+      "values": {
+        "error": "actions/x.sql: パラメーター N が 2 回あります",
+        "status": 400,
+        "param": null
+      }
+    },
+    {
+      "text": "-- param: n integer min=1 max=10\n-- param: memo text optional max=5 min=2\n-- roles: *\nINSERT INTO t VALUES (:n, :memo)",
+      "sent": {
+        "n": 1,
+        "user.id": "x"
+      },
+      "values": {
+        "error": "actions/x.sql: パラメーター user.id は渡せません（user. で始まる名前は、ログインした人の値のために取ってあります）",
+        "status": 400,
+        "param": null
+      }
+    },
+    {
+      "text": "-- param: n integer min=1 max=10\n-- param: memo text optional max=5 min=2\n-- roles: *\nINSERT INTO t VALUES (:n, :memo)",
+      "sent": {
+        "n": 1,
+        "other": 2
+      },
+      "values": {
+        "error": "actions/x.sql: パラメーター other はありません（使えるのは n, memo）",
+        "status": 400,
+        "param": null
+      }
+    },
+    {
+      "text": "-- param: n integer min=1 max=10\n-- param: memo text optional max=5 min=2\n-- roles: *\nINSERT INTO t VALUES (:n, :memo)",
+      "sent": {
+        "n": "3"
+      },
+      "values": {
+        "error": "actions/x.sql: パラメーター n には整数を渡してください（\"3\" が来ました）",
+        "status": 400,
+        "param": "n"
+      }
+    },
+    {
+      "text": "-- param: n integer min=1 max=10\n-- param: memo text optional max=5 min=2\n-- roles: *\nINSERT INTO t VALUES (:n, :memo)",
+      "sent": {
+        "n": 2.5
+      },
+      "values": {
+        "error": "actions/x.sql: パラメーター n には整数を渡してください（2.5 が来ました）",
+        "status": 400,
+        "param": "n"
+      }
+    },
+    {
+      "text": "-- param: n integer min=1 max=10\n-- param: memo text optional max=5 min=2\n-- roles: *\nINSERT INTO t VALUES (:n, :memo)",
+      "sent": {
+        "memo": "abc"
+      },
+      "values": {
+        "error": "actions/x.sql: パラメーター n の値がありません",
+        "status": 400,
+        "param": "n"
+      }
+    },
+    {
+      "text": "-- param: n integer min=1 max=10\n-- param: memo text optional max=5 min=2\n-- roles: *\nINSERT INTO t VALUES (:n, :memo)",
+      "sent": {
+        "n": null
+      },
+      "values": {
+        "error": "actions/x.sql: パラメーター n の値がありません（null にできるのは -- param: に optional を付けたパラメーターだけです）",
+        "status": 400,
+        "param": "n"
+      }
+    },
+    {
+      "text": "-- param: n integer\n-- param: on date optional\n-- param: ok boolean optional\n-- roles: *\nINSERT INTO t VALUES (:n, :on, :ok)",
+      "sent": {
+        "n": 1,
+        "on": "",
+        "ok": " "
+      },
+      "values": {
+        "values": {
+          "n": 1,
+          "on": null,
+          "ok": null
+        },
+        "checked": {
+          "n": 1,
+          "on": null,
+          "ok": null
+        }
+      }
+    },
+    {
+      "text": "-- param: n integer\n-- param: on date optional\n-- param: ok boolean optional\n-- roles: *\nINSERT INTO t VALUES (:n, :on, :ok)",
+      "sent": {
+        "n": ""
+      },
+      "values": {
+        "error": "actions/x.sql: パラメーター n に値を入れてください（空にできるのは -- param: に optional を付けたパラメーターだけです）",
+        "status": 400,
+        "param": "n"
+      }
+    },
+    {
+      "text": "-- param: n integer\n-- param: on date optional\n-- param: ok boolean optional\n-- roles: *\nINSERT INTO t VALUES (:n, :on, :ok)",
+      "sent": {
+        "n": 1,
+        "on": "12/7"
+      },
+      "values": {
+        "error": "actions/x.sql: パラメーター on には日付（'2024-04-01' の形の文字）を渡してください（\"12/7\" が来ました）",
+        "status": 400,
+        "param": "on"
+      }
+    },
+    {
+      "text": "-- param: n integer\n-- param: on date optional\n-- param: ok boolean optional\n-- roles: *\nINSERT INTO t VALUES (:n, :on, :ok)",
+      "sent": {
+        "n": 1,
+        "on": "2026-12-07",
+        "ok": true
+      },
+      "values": {
+        "values": {
+          "n": 1,
+          "on": "2026-12-07",
+          "ok": true
+        },
+        "checked": {
+          "n": 1,
+          "on": "2026-12-07",
+          "ok": true
+        }
+      }
+    },
+    {
+      "text": "-- param: n integer\n-- param: on date optional\n-- param: ok boolean optional\n-- roles: *\nINSERT INTO t VALUES (:n, :on, :ok)",
+      "sent": {
+        "n": 1,
+        "ok": "true"
+      },
+      "values": {
+        "error": "actions/x.sql: パラメーター ok には真偽（true か false）を渡してください（\"true\" が来ました）",
+        "status": 400,
+        "param": "ok"
+      }
+    },
+    {
+      "text": "-- param: at datetime min=2026-01-01T09:00 max=2026-12-31T23:59\n-- roles: *\nINSERT INTO t VALUES (:at)",
+      "sent": {
+        "at": "2026-12-31T23:59:00.000"
+      },
+      "values": {
+        "values": {
+          "at": "2026-12-31T23:59:00.000"
+        },
+        "checked": {
+          "at": "2026-12-31 23:59:00.000"
+        }
+      }
+    },
+    {
+      "text": "-- param: at datetime min=2026-01-01T09:00 max=2026-12-31T23:59\n-- roles: *\nINSERT INTO t VALUES (:at)",
+      "sent": {
+        "at": "2026-01-01 09:00:00.000000"
+      },
+      "values": {
+        "values": {
+          "at": "2026-01-01 09:00:00.000000"
+        },
+        "checked": {
+          "at": "2026-01-01 09:00:00.000000"
+        }
+      }
+    },
+    {
+      "text": "-- param: at datetime min=2026-01-01T09:00 max=2026-12-31T23:59\n-- roles: *\nINSERT INTO t VALUES (:at)",
+      "sent": {
+        "at": "2026-12-31T23:59:00.001"
+      },
+      "values": {
+        "error": "actions/x.sql: パラメーター at は 2026-12-31 23:59:00 以前にしてください（\"2026-12-31 23:59:00.001\" が来ました）",
+        "status": 400,
+        "param": "at"
+      }
+    },
+    {
+      "text": "-- param: at datetime min=2026-01-01T09:00 max=2026-12-31T23:59\n-- roles: *\nINSERT INTO t VALUES (:at)",
+      "sent": {
+        "at": "2026-01-01T08:59:59.999"
+      },
+      "values": {
+        "error": "actions/x.sql: パラメーター at は 2026-01-01 09:00:00 以降にしてください（\"2026-01-01 08:59:59.999\" が来ました）",
+        "status": 400,
+        "param": "at"
+      }
+    },
+    {
+      "text": "-- param: at datetime min=2026-01-01T09:00 max=2026-12-31T23:59\n-- roles: *\nINSERT INTO t VALUES (:at)",
+      "sent": {
+        "at": "2026-06-01"
+      },
+      "values": {
+        "values": {
+          "at": "2026-06-01"
+        },
+        "checked": {
+          "at": "2026-06-01 00:00:00"
+        }
+      }
+    },
+    {
+      "text": "-- param: ids integer[]\n-- roles: *\n-- expect: any\nDELETE FROM t WHERE id IN (:ids)",
+      "sent": {
+        "ids": [
+          1,
+          2,
+          3
+        ]
+      },
+      "values": {
+        "values": {
+          "ids": [
+            1,
+            2,
+            3
+          ]
+        },
+        "checked": {
+          "ids": [
+            1,
+            2,
+            3
+          ]
+        }
+      }
+    },
+    {
+      "text": "-- param: ids integer[]\n-- roles: *\n-- expect: any\nDELETE FROM t WHERE id IN (:ids)",
+      "sent": {
+        "ids": []
+      },
+      "values": {
+        "error": "actions/x.sql: パラメーター ids に 1 つ以上の値を渡してください",
+        "status": 400,
+        "param": "ids"
+      }
+    },
+    {
+      "text": "-- param: ids integer[]\n-- roles: *\n-- expect: any\nDELETE FROM t WHERE id IN (:ids)",
+      "sent": {
+        "ids": 1
+      },
+      "values": {
+        "values": {
+          "ids": 1
+        },
+        "checked": {
+          "ids": [
+            1
+          ]
+        }
+      }
+    },
+    {
+      "text": "-- param: ids integer[]\n-- roles: *\n-- expect: any\nDELETE FROM t WHERE id IN (:ids)",
+      "sent": {
+        "ids": [
+          1,
+          "x"
+        ]
+      },
+      "values": {
+        "error": "actions/x.sql: パラメーター ids には整数を渡してください（\"x\" が来ました）",
+        "status": 400,
+        "param": "ids"
+      }
+    },
+    {
+      "text": "-- param: ids integer[]\n-- roles: *\n-- expect: any\nDELETE FROM t WHERE id IN (:ids)",
+      "sent": {},
+      "values": {
+        "error": "actions/x.sql: パラメーター ids の値がありません",
+        "status": 400,
+        "param": "ids"
+      }
+    },
+    {
+      "text": "-- param: title text max=100\n-- roles: *\nINSERT INTO t VALUES (:title)",
+      "sent": {
+        "title": ""
+      },
+      "values": {
+        "error": "actions/x.sql: パラメーター title に値を入れてください（空にできるのは -- param: に optional を付けたパラメーターだけです）",
+        "status": 400,
+        "param": "title"
+      }
+    },
+    {
+      "text": "-- param: title text max=100\n-- roles: *\nINSERT INTO t VALUES (:title)",
+      "sent": {
+        "title": "  "
+      },
+      "values": {
+        "error": "actions/x.sql: パラメーター title に値を入れてください（空にできるのは -- param: に optional を付けたパラメーターだけです）",
+        "status": 400,
+        "param": "title"
+      }
+    },
+    {
+      "text": "-- param: title text max=100\n-- roles: *\nINSERT INTO t VALUES (:title)",
+      "sent": {
+        "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "values": {
+        "error": "actions/x.sql: パラメーター title の文字が長すぎます（100 文字まで）",
+        "status": 400,
+        "param": "title"
+      }
+    },
+    {
+      "text": "-- param: title text max=100\n-- roles: *\nINSERT INTO t VALUES (:title)",
+      "sent": {
+        "title": "日本語"
+      },
+      "values": {
+        "values": {
+          "title": "日本語"
+        },
+        "checked": {
+          "title": "日本語"
+        }
+      }
+    },
+    {
+      "text": "-- param: title text max=100\n-- roles: *\nINSERT INTO t VALUES (:title)",
+      "sent": {
+        "title": 12
+      },
+      "values": {
+        "error": "actions/x.sql: パラメーター title には文字を渡してください（12 が来ました）",
+        "status": 400,
+        "param": "title"
+      }
+    },
+    {
+      "text": "-- roles: *\nINSERT INTO t (a) VALUES (:user.id)",
+      "sent": {
+        "a": 1
+      },
+      "values": {
+        "error": "actions/x.sql: パラメーター a はありません（この操作にはパラメーターがありません）",
+        "status": 400,
+        "param": null
+      }
+    }
+  ],
+  "crossSites": [
+    {
+      "headers": {
+        "sec-fetch-site": "same-origin",
+        "origin": "https://x.example"
+      },
+      "host": "proxy.local:8080",
+      "allowed": [],
+      "problem": null
+    },
+    {
+      "headers": {
+        "sec-fetch-site": "same-site"
+      },
+      "host": "a.example",
+      "allowed": [],
+      "problem": "ほかのサイトのページからの書き込みなので断りました（Sec-Fetch-Site: same-site）。埋め込み先のページから書くときは、そのオリジンを allowedOrigins（devbi-serve は --allowed-origin）に書きます"
+    },
+    {
+      "headers": {
+        "sec-fetch-site": "none"
+      },
+      "host": "a.example",
+      "allowed": [],
+      "problem": "ほかのサイトのページからの書き込みなので断りました（Sec-Fetch-Site: none）。埋め込み先のページから書くときは、そのオリジンを allowedOrigins（devbi-serve は --allowed-origin）に書きます"
+    },
+    {
+      "headers": {
+        "sec-fetch-site": " Same-Origin "
+      },
+      "host": "a.example",
+      "allowed": [],
+      "problem": null
+    },
+    {
+      "headers": {
+        "origin": "https://Reports.example"
+      },
+      "host": "reports.example",
+      "allowed": [],
+      "problem": null
+    },
+    {
+      "headers": {
+        "origin": "https://reports.example"
+      },
+      "host": "reports.example:443",
+      "allowed": [],
+      "problem": null
+    },
+    {
+      "headers": {
+        "origin": "http://reports.example:80"
+      },
+      "host": "reports.example",
+      "allowed": [],
+      "problem": null
+    },
+    {
+      "headers": {
+        "origin": "http://localhost:5173"
+      },
+      "host": "localhost:5173",
+      "allowed": [],
+      "problem": null
+    },
+    {
+      "headers": {
+        "origin": "http://localhost:5174"
+      },
+      "host": "localhost:5173",
+      "allowed": [],
+      "problem": "ほかのサイトのページからの書き込みなので断りました（Origin: http://localhost:5174）。埋め込み先のページから書くときは、そのオリジンを allowedOrigins（devbi-serve は --allowed-origin）に書きます"
+    },
+    {
+      "headers": {
+        "origin": "http://127.0.0.1:4179"
+      },
+      "host": "127.0.0.1:4179",
+      "allowed": [],
+      "problem": null
+    },
+    {
+      "headers": {
+        "origin": "http://[::1]:4179"
+      },
+      "host": "[::1]:4179",
+      "allowed": [],
+      "problem": null
+    },
+    {
+      "headers": {
+        "origin": "https://xn--r8jz45g.example"
+      },
+      "host": "例え.example",
+      "allowed": [],
+      "problem": null
+    },
+    {
+      "headers": {
+        "origin": "null"
+      },
+      "host": "localhost",
+      "allowed": [],
+      "problem": "ほかのサイトのページからの書き込みなので断りました（Origin: null）。埋め込み先のページから書くときは、そのオリジンを allowedOrigins（devbi-serve は --allowed-origin）に書きます"
+    },
+    {
+      "headers": {
+        "origin": "file://"
+      },
+      "host": "localhost",
+      "allowed": [],
+      "problem": "ほかのサイトのページからの書き込みなので断りました（Origin: file://）。埋め込み先のページから書くときは、そのオリジンを allowedOrigins（devbi-serve は --allowed-origin）に書きます"
+    },
+    {
+      "headers": {
+        "origin": ""
+      },
+      "host": "localhost",
+      "allowed": [],
+      "problem": null
+    },
+    {
+      "headers": {
+        "origin": "https://reports.example"
+      },
+      "host": null,
+      "allowed": [],
+      "problem": "ほかのサイトのページからの書き込みなので断りました（Origin: https://reports.example）。埋め込み先のページから書くときは、そのオリジンを allowedOrigins（devbi-serve は --allowed-origin）に書きます"
+    },
+    {
+      "headers": {},
+      "host": "localhost",
+      "allowed": [],
+      "problem": null
+    },
+    {
+      "headers": {
+        "origin": "https://evil.example\r\nX: 1"
+      },
+      "host": "localhost",
+      "allowed": [],
+      "problem": "ほかのサイトのページからの書き込みなので断りました（Origin: https://evil.example??X: 1）。埋め込み先のページから書くときは、そのオリジンを allowedOrigins（devbi-serve は --allowed-origin）に書きます"
+    },
+    {
+      "headers": {
+        "origin": "https://portal.example",
+        "sec-fetch-site": "cross-site"
+      },
+      "host": "reports.example",
+      "allowed": [
+        "https://portal.example"
+      ],
+      "problem": null
+    },
+    {
+      "headers": {
+        "origin": "https://portal.example:8443",
+        "sec-fetch-site": "cross-site"
+      },
+      "host": "reports.example",
+      "allowed": [
+        "https://portal.example"
+      ],
+      "problem": "ほかのサイトのページからの書き込みなので断りました（Sec-Fetch-Site: cross-site、Origin: https://portal.example:8443）。埋め込み先のページから書くときは、そのオリジンを allowedOrigins（devbi-serve は --allowed-origin）に書きます"
+    }
+  ],
   "binds": [
     {
       "text": "SELECT * FROM t WHERE d >= :from AND d < :to AND x = :FROM",

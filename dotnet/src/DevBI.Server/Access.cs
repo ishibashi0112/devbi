@@ -242,7 +242,7 @@ namespace DevBI.Server
         }
 
         /// <summary>Whether <c>a</c> becomes <c>b</c> with at most one letter added, removed, changed, or two side by side swapped.</summary>
-        private static bool OneEditAway(string a, string b)
+        internal static bool OneEditAway(string a, string b)
         {
             if (a == b) return true;
             if (Math.Abs(a.Length - b.Length) > 1) return false;
@@ -269,7 +269,7 @@ namespace DevBI.Server
         /// which reads the same here (only ASCII words are looked for). A code point .NET refuses to normalize (U+FFFE
         /// with ICU; Windows may refuse more) is kept as it is, as JavaScript does, with the text around it normalized.
         /// </summary>
-        private static string Nfkc(string s)
+        internal static string Nfkc(string s)
         {
             var text = WithoutLoneSurrogates(s);
             try

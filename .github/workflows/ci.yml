@@ -134,7 +134,7 @@ jobs:
       - run: pnpm --filter create-devbi exec playwright install --with-deps chromium
       - run: pnpm check:packed
 
-  # The ASP.NET (C#) reference of the read-only API (dotnet/): its tests against SQL Server, then the sales
+  # The ASP.NET (C#) reference of the API (dotnet/): its tests against SQL Server, then the sales
   # example's dashboards on the ASP.NET Core sample instead of devbi-serve.
   dotnet:
     runs-on: ubuntu-latest
@@ -185,9 +185,11 @@ jobs:
           E2E_BASE_URL: http://127.0.0.1:4179
       # The server-side table's cases (packages/server/test/server-side-cases.ts) on the C# reference, over HTTP:
       # a second sample whose folder takes the cases' datasets.
+      # (with a write connection: csharp.test.ts also checks the sample's antiforgery token on api/action)
       - name: Start a second sample on port 4180 for the server-side table's cases
         env:
           ConnectionStrings__DEVBI_DB: Server=tcp:localhost,1433;Database=master;User Id=sa;Password=DevBI_test1;TrustServerCertificate=true;Encrypt=false
+          ConnectionStrings__DEVBI_WRITE_DB: Server=tcp:localhost,1433;Database=master;User Id=sa;Password=DevBI_test1;TrustServerCertificate=true;Encrypt=false
           DevBI__Example: ${{ runner.temp }}/devbi-cs
         run: |
           mkdir -p "$DevBI__Example/dist" "$DevBI__Example/api"

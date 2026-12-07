@@ -1,6 +1,7 @@
-// DevBI's read-only API in C#: GET …/api/schema lists the SQL files, POST …/api/query runs one on SQL Server and
-// answers with Arrow, and POST …/api/rows, …/api/values and …/api/aggregate read a large result filtered, sorted and
-// paged by SQL Server (the server-side table: DevBIApi.Table.cs). The same contract as devbi-serve (docs/reference.md, "API の形"): the same paths, status codes,
+// DevBI's API in C#: GET …/api/schema lists the SQL files, POST …/api/query runs one on SQL Server and answers with
+// Arrow, POST …/api/rows, …/api/values and …/api/aggregate read a large result filtered, sorted and paged by SQL
+// Server (the server-side table: DevBIApi.Table.cs), and POST …/api/action runs one actions/*.sql that writes, with
+// DevBIOptions.ConnectWrite (write-back: DevBIApi.Actions.cs). The same contract as devbi-serve (docs/reference.md, "API の形"): the same paths, status codes,
 // headers and Japanese messages, so a dashboard reads either one the same way. Hosts: DevBI.Server.AspNetCore
 // (ASP.NET Core) and DevBI.Server.SystemWeb (ASP.NET on .NET Framework: WebForms, MVC 5, Web API 2). Row-level
 // security (docs/design/row-level-security.md) as packages/server/src/handler.ts has it: the host hands over the
@@ -67,12 +68,33 @@ namespace DevBI.Server
         /// days. Default 30 seconds.
         /// </summary>
         public TimeSpan QueueTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+        /// <summary>
+        /// Write-back (<c>actions/*.sql</c>, <c>POST …/api/action</c>): a new, closed connection that writes, for a write
+        /// connection's name: <c>DEVBI_WRITE_DB</c>, or <c>DEVBI_WRITE_DB_SALES</c> for a file with
+        /// <c>-- connection: sales</c>. Null when there is none (that action cannot run): <see cref="Connect"/>'s connection
+        /// is never used instead. Give it a user that may only write the tables the actions write. Without it (the
+        /// default), write-back is closed: <c>api/schema</c> has no <c>actions</c> and <c>api/action</c> is 404.
+        /// </summary>
+        public Func<string, DbConnection?>? ConnectWrite { get; set; }
+
+        /// <summary>
+        /// Where each action's record goes (who, when, which, the values, the rows, the answer), refused ones too. Default:
+        /// one line in <see cref="Log"/> (<c>書き戻し {…}</c>, <see cref="ActionLogEntry.ToJson"/>).
+        /// </summary>
+        public Action<ActionLogEntry>? ActionLog { get; set; }
+
+        /// <summary>
+        /// Pages on other origins that may run actions (<c>https://portal.example.local</c>): a page that embeds DevBI from
+        /// elsewhere. Every other origin is refused (403), so another site cannot write in its visitors' names.
+        /// </summary>
+        public IList<string>? AllowedOrigins { get; set; }
     }
 
     /// <summary>What a host passes on from the HTTP request.</summary>
     public sealed class ApiRequest
     {
-        /// <summary><c>schema</c>, <c>query</c>, <c>rows</c>, <c>values</c> or <c>aggregate</c>: see <see cref="DevBIApi.ActionOf"/>.</summary>
+        /// <summary><c>schema</c>, <c>query</c>, <c>rows</c>, <c>values</c>, <c>aggregate</c> or <c>action</c>: see <see cref="DevBIApi.ActionOf"/>.</summary>
         public string Action { get; set; } = "";
         public string Method { get; set; } = "GET";
         public string? ContentType { get; set; }
@@ -90,6 +112,15 @@ namespace DevBI.Server
         /// else this). Behind a proxy it is the proxy's: not X-Forwarded-For, which the client writes.
         /// </summary>
         public string? Client { get; set; }
+
+        /// <summary>The request's <c>Origin</c> header (<c>api/action</c> refuses another site's page).</summary>
+        public string? Origin { get; set; }
+
+        /// <summary>The request's <c>Sec-Fetch-Site</c> header: the browser's own word on where the page is.</summary>
+        public string? SecFetchSite { get; set; }
+
+        /// <summary>The host the request was sent to, as the browser wrote it (the <c>Host</c> header: <c>reports.example.local</c>, <c>localhost:5173</c>).</summary>
+        public string? Host { get; set; }
     }
 
     /// <summary>What a host sends back: the status, the headers (Content-Type among them) and the body.</summary>
@@ -108,7 +139,7 @@ namespace DevBI.Server
     }
 
     /// <summary>A problem with the request, with its HTTP status.</summary>
-    public sealed class ApiException : Exception
+    public class ApiException : Exception
     {
         public ApiException(int status, string message) : base(message)
         {
@@ -139,10 +170,10 @@ namespace DevBI.Server
         private const string TimeoutHint = "DevBIOptions.Timeout で延ばせます";
 
         private static readonly JsonWriterOptions JsonOptions = new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
-        private static readonly Regex ApiPath = new Regex("/api/(schema|query|rows|values|aggregate)\\z", RegexOptions.CultureInvariant);
+        private static readonly Regex ApiPath = new Regex("/api/(schema|query|rows|values|aggregate|action)\\z", RegexOptions.CultureInvariant);
         private static readonly Regex Gzip = new Regex("\\bgzip\\b", RegexOptions.CultureInvariant);
         private static readonly Regex Json = new Regex("^application/json\\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        private static readonly string[] Actions = { "schema", "query", "rows", "values", "aggregate" };
+        private static readonly string[] Actions = { "schema", "query", "rows", "values", "aggregate", "action" };
 
         private const string NotSignedInMessage = "ログインしていません";
         private const string UserFile = "access/user.sql";
@@ -152,6 +183,8 @@ namespace DevBI.Server
 
         private readonly DevBIOptions options;
         private int warnedNoMode;
+        /// <summary><see cref="DevBIOptions.AllowedOrigins"/>, as origins (<c>https://portal.example</c>).</summary>
+        private readonly HashSet<string> allowedOrigins;
 
         // What access/user.sql says of each user, kept options.UserCache (failures are not kept).
         private readonly object cacheLock = new object();
@@ -219,13 +252,16 @@ namespace DevBI.Server
             if (options.UserCache < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(options), "DevBIOptions.UserCache は 0 以上にしてください");
             SqlServerQuery.CheckTimeout(options.Timeout);
             if (options.QueueTimeout < TimeSpan.Zero || options.QueueTimeout > SqlServerQuery.MaxTimeout) throw new ArgumentOutOfRangeException(nameof(options), "DevBIOptions.QueueTimeout は 0 から 24 日までにしてください");
+            allowedOrigins = new HashSet<string>(
+                (options.AllowedOrigins ?? new string[0]).Select(o => OriginOf(o) ?? throw new ArgumentException($"DevBIOptions.AllowedOrigins の {o} をオリジンとして読めません（https://portal.example.local のように書きます）", nameof(options))),
+                StringComparer.Ordinal);
             this.options = options;
         }
 
         /// <summary>
-        /// <c>schema</c>, <c>query</c>, <c>rows</c>, <c>values</c> or <c>aggregate</c> when the path ends in
-        /// <c>/api/schema</c>, <c>/api/query</c>, … (whatever comes before, so the API sits next to the dashboards under
-        /// any path), otherwise null.
+        /// <c>schema</c>, <c>query</c>, <c>rows</c>, <c>values</c>, <c>aggregate</c> or <c>action</c> when the path ends
+        /// in <c>/api/schema</c>, <c>/api/query</c>, … (whatever comes before, so the API sits next to the dashboards
+        /// under any path), otherwise null.
         /// </summary>
         public static string? ActionOf(string path)
         {
@@ -278,7 +314,8 @@ namespace DevBI.Server
         private RowLevelMode ModeFor(Asker asker)
         {
             var mode = Mode();
-            if (!mode.On && asker.Viewer != null && Interlocked.Exchange(ref warnedNoMode, 1) == 0)
+            // (not for a project that takes users for write-back only: write-back always needs one)
+            if (!mode.On && asker.Viewer != null && Volatile.Read(ref warnedNoMode) == 0 && !ActionsOpen() && Interlocked.Exchange(ref warnedNoMode, 1) == 0)
             {
                 Log("利用者を受け取っていますが、行レベルのモードになっていません（api/*.sql に :user. も -- access: もありません。本番では DevBIOptions.RequireUser を付けます）");
             }
@@ -456,6 +493,8 @@ namespace DevBI.Server
                 if (method != "POST") throw new ApiException(405, "POST で呼んでください");
                 switch (request.Action)
                 {
+                    case "action":
+                        return await ActionAsync(request, asker, mode, cancellationToken).ConfigureAwait(false);
                     case "rows":
                         return await RowsAsync(request, asker, mode, cancellationToken).ConfigureAwait(false);
                     case "values":
@@ -481,9 +520,27 @@ namespace DevBI.Server
                     w.WriteString("error", e.Message);
                     // A 401 of DevBI's own says it knows row-level security (devbi-check --url; a login in front has its own 401).
                     if (status == 401) w.WriteNumber("access", 1);
+                    // 409: the rows the action would have changed
+                    if (e is ActionConflictException conflict)
+                    {
+                        if (conflict.Rows is int rows) w.WriteNumber("rows", rows);
+                        else w.WriteNull("rows");
+                    }
                 });
             }
         }
+
+        /// <summary>
+        /// The message of the 403 a host gives a write (<c>POST api/action</c>) whose antiforgery token does not match
+        /// (<c>MapDevBIApi</c>'s <c>mayWrite</c>, <c>DevBIHttpHandler.MayWrite</c>).
+        /// </summary>
+        public const string WriteRefused = "書き込みの確認（偽造防止のトークン）が合わないので断りました。ページを読み直してから、もう一度送ってください";
+
+        /// <summary>
+        /// An answer in the API's own form, <c>{"error": message}</c>: for a host that refuses a request before the API (an
+        /// antiforgery token that does not match), so the page shows its message as it shows the API's.
+        /// </summary>
+        public static ApiResponse ErrorResponse(int status, string message) => JsonResponse(status, w => w.WriteString("error", message));
 
         private static ApiResponse JsonResponse(int status, Action<Utf8JsonWriter> write)
         {
@@ -501,9 +558,12 @@ namespace DevBI.Server
         }
 
         /// <summary>The names of the SQL files in <c>api/</c>, sorted.</summary>
-        public IReadOnlyList<string> ListDatasets()
+        public IReadOnlyList<string> ListDatasets() => ListSql("api");
+
+        /// <summary>The names of the SQL files in a folder of the project, sorted.</summary>
+        private IReadOnlyList<string> ListSql(string folder)
         {
-            var dir = Path.Combine(options.Directory, "api");
+            var dir = Path.Combine(options.Directory, folder);
             if (!System.IO.Directory.Exists(dir)) return new string[0];
             return System.IO.Directory.GetFiles(dir, "*.sql")
                 .Select(Path.GetFileName)
@@ -585,6 +645,7 @@ namespace DevBI.Server
                     });
                 }
             }
+            var actions = await ActionListAsync(asker).ConfigureAwait(false);
             return w =>
             {
                 w.WriteStartArray("datasets");
@@ -595,6 +656,17 @@ namespace DevBI.Server
                     w.WriteEndObject();
                 }
                 w.WriteEndArray();
+                if (actions != null)
+                {
+                    w.WriteStartArray("actions");
+                    foreach (var entry in actions)
+                    {
+                        w.WriteStartObject();
+                        entry(w);
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndArray();
+                }
                 w.WriteStartArray("snapshots");
                 w.WriteEndArray();
                 w.WriteNumber("access", 1);
