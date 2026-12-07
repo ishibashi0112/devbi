@@ -134,4 +134,45 @@ describe("generate (.devbi/)", () => {
     await generate(dir, { env });
     expect(await dts()).not.toContain('"orders"');
   });
+
+  it("writes each action's parameters with the types run takes, and its name for query.action and the buttons", async () => {
+    const dir = await project({
+      "actions/visit_result.sql":
+        "-- param: id integer hidden\n-- param: ids integer[]\n-- param: on date\n-- param: at datetime optional\n-- param: ok boolean\n-- param: note text optional\n-- param: amount number\n-- roles: *\n-- expect: 1+\nUPDATE visits SET note = :note, on_day = :on, at = :at, ok = :ok, amount = :amount WHERE id = :id OR id IN (:ids)\n",
+      "actions/broken.sql": "UPDATE visits SET x = 1\n",
+      "dashboards/d.dash.json": "{}",
+    });
+    await generate(dir, { env: {} });
+    const dts = await readFile(path.join(dir, ".devbi/env.d.ts"), "utf8");
+    expect(dts).toContain(
+      [
+        "  interface ActionRegistry {",
+        '    "broken": { params: Record<string, unknown> };',
+        '    "visit_result": {',
+        "      params: {",
+        '        "id": number;',
+        '        "ids": number[];',
+        '        "on": string;',
+        '        "at"?: string | null;',
+        '        "ok": boolean;',
+        '        "note"?: string | null;',
+        '        "amount": number;',
+        "      };",
+        "    };",
+        "  }",
+      ].join("\n"),
+    );
+    const schema = JSON.parse(await readFile(path.join(dir, ".devbi/dash.schema.json"), "utf8"));
+    const tile = schema.properties.tiles.items;
+    expect(tile.properties.query.properties.action.enum).toEqual(["broken", "visit_result"]);
+    const options = (type: string) => tile.allOf.find((a: { if: { properties: { type: { const: string } } } }) => a.if.properties.type.const === type).then.properties.options.properties;
+    expect(options("table").actions.items.properties.action.enum).toEqual(["broken", "visit_result"]);
+    expect(options("schedule").add.properties.action.enum).toEqual(["broken", "visit_result"]);
+    // without actions/: no names (any text)
+    const plain = await project({ "dashboards/d.dash.json": "{}" });
+    await generate(plain, { env: {} });
+    const none = JSON.parse(await readFile(path.join(plain, ".devbi/dash.schema.json"), "utf8")).properties.tiles.items;
+    expect(none.properties.query.properties.action.enum).toBeUndefined();
+    expect(await readFile(path.join(plain, ".devbi/env.d.ts"), "utf8")).toContain("  interface ActionRegistry {\n\n  }");
+  });
 });

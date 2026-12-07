@@ -658,6 +658,7 @@ cd -
 | 329 | 同じ URL をもう 1 つのタブで開き、その行の「直す」を開いたままにする。最初のタブで行き先を「東雲商会 午前」に直してから、2 つ目のタブで「東雲商会 午後」にして「直す」 | 2 つ目のタブの箱が閉じ、表の上に「ほかの人が先に直したか、もう対象ではありません。読み直してください（変わる行が 0 行で、…）」と「画面のデータは、今のものに読み直しました。」。表は「東雲商会 午前」。もう一度「直す」を押すと、今度は保存できる |
 | 330 | その行の「消す」。「キャンセル」。もう一度「消す」→ 箱の「消す」 | 箱に「この予定を消します。」、赤い「消す」と「キャンセル」（キャンセルが選ばれている）。キャンセルでは何も変わらない。2 回目で行が消え、予定表からも消える |
 | 331 | 326 と同じように「まとめ A」「まとめ B」を足し、表の検索欄に「まとめ」。2 行の左のチェックを付けて「まとめて消す（2 行）」→ 箱の「まとめて消す」 | チェックの数でボタンの文字が変わる。箱の見出しは「まとめて消す（2 行）」で「選んだ予定を消します。」。表の上に「保存しました（2 行）」、2 行とも消え、ボタンはまた押せなくなる。チェックを付けてから検索欄の文字を変えると、チェックが外れる |
+| 376 | 326 と同じように行き先「検索の確かめ」を足し、表の検索欄に「検索の確かめ」と入れる。その行の「直す」で行き先を「確かめ済み」にして「直す」。続けて開発者ツールのコンソールで `document.activeElement.className` | 箱が閉じ、表の上に「保存しました」。読み直した行は検索に合わなくなり、表は「一致する行がありません」。コンソールは `'ssg-shell'`（カーソルが表に残っていて、ページに落ちていない） |
 | 332 | 「表示する利用者」で tanaka | 「予定を足す」に「操作 schedule_add がないか、この利用者にはその役割がありません（actions/schedule_add.sql の -- roles:）。開発サーバーだけの表示です」。表にボタンがない |
 | 333 | yamada に戻し、ブラウザの幅をスマートフォンほどに狭くして「直す」 | 箱が画面の下からのシートになり、入力欄が幅いっぱい。画面が横にはみ出さない |
 | 334 | 「ファイル出力」→「Excel（.xlsx）」と「印刷・PDF」のプレビュー | Excel の「この期間の予定」のシートに「操作」の列がない。印刷のプレビューに「予定を足す」のタイル、「操作」の列、「まとめて消す」がない |
@@ -716,6 +717,20 @@ ASP.NET Core の見本（[55](#aspnetcの見本net-10-sdk-があるとき)）で
 | 366 | 予定を押して「直す」 | 画面の下からのシートで、入力欄の文字が大きい（16px。iPhone の Safari は、これより小さい文字の欄を押すと画面を拡大して戻さない）。「直す」「キャンセル」は幅を分け合い、高さ 44 |
 | 367 | 端末の表示を外し、ブラウザの幅だけを 720px より狭く（マウスのまま） | 1 列と日ごとの一覧はそのまま。ボタンと欄は前の大きさ（高さ 30 ほど）に戻る |
 | 368 | （手元にスマートフォンがあるとき）開発サーバーを止め、`pnpm --filter devbi-example-sales exec vite --host` で起動し直す。同じ Wi-Fi のスマートフォンで、出てくる `Network:` の URL のあとに `#/schedule` を付けて開く | 予定表が日ごとの一覧で出て、‹ 今日 › や担当者の選び欄を指で押せる。選び欄を押しても画面が拡大しない（iPhone）。書き込みのボタンは出ず、「予定を足す」には「書き込むには利用者が要ります。上の「表示する利用者」で選んでください（開発サーバーだけの表示です）」と出るが、スマートフォンで選んでも変わらない（開発サーバーの「表示する利用者」は、そのサーバーを動かしているパソコンで開いたページからだけ効く） |
+
+### 書き戻しの確かめ（devbi-check と pnpm gen）
+
+`actions/*.sql` と、dash.json がそれを使うところを、ブラウザを開かずに確かめます（[リファレンス](reference.md#ファイルを確かめるdevbi-check)）。`pnpm build` のあと、`examples/sales` で試します。書き込み用のデータベースの `db/work.sqlite` は、開発サーバーを一度動かすとできます。
+
+| # | すること | 期待する結果 |
+| --- | --- | --- |
+| 369 | `pnpm --filter devbi-example-sales check` | 終わりのほうに `actions/schedule_add.sql: 役割 予定の入力。DEVBI_WRITE_DB がないため、データベースでは確かめていません（…）` が 4 つの操作の分。最後は「問題はありません」（`.env` には書き込みの接続先がないため。エラーにも注意にもならない） |
+| 370 | `cd examples/sales && DEVBI_WRITE_DB=sqlite:db/work.sqlite pnpm check` | 4 つの操作が「DEVBI_WRITE_DB のデータベースで、実行せずに確かめました（表・列・ストアドプロシージャがあるか）」。「問題はありません」。開発サーバーで見る予定は変わっていない（何も書かない） |
+| 371 | `actions/schedule_edit.sql` の `note = :note` を `memo = :note` に変えて、370 をもう一度 | `✗ actions/schedule_edit.sql: データベースがこの文を受け付けません: no such column: memo`。元に戻す |
+| 372 | `dashboards/schedule.dash.json` の入力のタイル（`"id": "add"`）の `"action": "schedule_add"` を `"schedule_ad"` に変えて、369 をもう一度 | `✗ dashboards/schedule.dash.json: タイル add（予定を足す）: query.action: 操作 actions/schedule_ad.sql がありません（あるのは schedule_add・schedule_delete・schedule_delete_many・schedule_edit）`。VS Code では `"schedule_ad"` に波線が出て、`"action": ""` の中で補完すると 4 つの名前が出る（`pnpm gen` のあと）。元に戻す |
+| 373 | 同じファイルの表の「消す」ボタンの `"params": { "id": "予定ID", "version": "版" }` から `"version": "版"` を消して、370 をもう一度 | `✗ … タイル entries（この期間の予定）: options.actions の「消す」: actions/schedule_delete.sql の version は hidden なので、列から入れます（…）`（列の名前はデータベースに聞いて確かめる）。元に戻す |
+| 374 | `cd examples/sales && DEVBI_DB=postgres://u:p@127.0.0.1:1/x DEVBI_WRITE_DB=postgres://u:p@127.0.0.1:1/x pnpm check` | `⚠ actions/schedule_add.sql: DEVBI_WRITE_DB が読み取りの DEVBI_DB と同じ接続先です。…` が 1 回と、`DEVBI_WRITE_DB につながらないため、データベースでは確かめていません（connect ECONNREFUSED 127.0.0.1:1）` が 1 回（ほかの操作の行にも同じ理由）。読み取りもつながらないので、`read_api` の指標ファイル 2 つのエラーも出る |
+| 375 | `pnpm gen` のあと、`examples/sales/dashboards/try.tsx` に `import { useDevbiAction } from "@devbi/react"; export default function T() { const del = useDevbiAction("schedule_delete"); void del.run({ id: "1", version: 0 }); return null; }` と書き、`pnpm --filter devbi-example-sales typecheck` | `Type 'string' is not assignable to type 'number'`（`id` は `integer`）。`"schedule_remove"` と書くと、ない名前のエラー。VS Code でも同じ波線。済んだらファイルを消す |
 
 ### ファイル出力の CSV
 

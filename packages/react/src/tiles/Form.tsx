@@ -1,7 +1,7 @@
 // The input tile (`type: "form"`, docs/design/write-back.md 7.2): an action's inputs in `-- param:` order (hidden ones
 // from options.values) and its button. Shown to those who may run it (api/schema's actions); on a server without
 // write-back it says so.
-import { findParameter, formLiteral, formOptions, formParamRef, type ActionInfo, type ParamValue, type TileProps } from "devbi";
+import { formLiteral, formOptions, formParamRef, formProblems, type ActionInfo, type ParamValue, type TileProps } from "devbi";
 import { useMemo } from "react";
 import { useDevbiActions } from "../action-hooks.js";
 import type { ActionsList } from "../actions.js";
@@ -39,15 +39,11 @@ export function Form({ tile }: TileProps) {
 function FormBody({ info, options, tileId }: { info: ActionInfo; options: ReturnType<typeof formOptions>["options"]; tileId: string }) {
   const ctx = useDevbi();
   // options.values: a value, or a dashboard parameter's ("$customer"), which sets the input again when it changes.
-  const wrong: string[] = [];
+  const wrong = formProblems(info, options, (name) => !!ctx.params.find(name));
+  if (wrong.length) return <div className="devbi-error">{wrong.join("\n")}</div>;
   const waiting: string[] = [];
   const fixed: Record<string, unknown> = {};
   const initial: Record<string, ParamValue | undefined> = {};
-  for (const [key, written] of Object.entries(options.values)) {
-    if (!findParameter(info.parameters, key)) wrong.push(`options.values の ${key} は actions/${info.name}.sql のパラメーターにありません（${info.parameters.map((p) => p.name).join("・") || "なし"}）`);
-    const ref = formParamRef(written);
-    if (ref !== undefined && !ctx.params.find(ref)) wrong.push(`options.values の ${key}: ダッシュボードのパラメーター ${ref} がありません`);
-  }
   const one: string[] = [];
   for (const p of info.parameters) {
     const key = Object.keys(options.values).find((k) => k.toLowerCase() === p.name.toLowerCase());
@@ -64,12 +60,11 @@ function FormBody({ info, options, tileId }: { info: ActionInfo; options: Return
       if (many) one.push(label);
       else if (!empty) fixed[p.name] = v;
       else if (key === undefined) {
-        if (!p.optional) wrong.push(`actions/${info.name}.sql の ${p.name} は hidden なので、options.values に値か "$ダッシュボードのパラメーター" を書きます`);
+        // not in options.values: optional (formProblems refuses the others), and not sent
       } else if (!p.optional) waiting.push(label);
       else fixed[p.name] = null;
     } else initial[p.name] = v;
   }
-  if (wrong.length) return <div className="devbi-error">{wrong.join("\n")}</div>;
   if (waiting.length) return <div className="devbi-hint devbi-tile-needs">先に{waiting.join("、")}を選んでください</div>;
   if (one.length) return <div className="devbi-hint devbi-tile-needs">{one.join("、")}を 1 つだけ選んでください</div>;
   const inputs = info.parameters.filter((p) => !p.hidden);

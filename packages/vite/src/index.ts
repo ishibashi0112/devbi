@@ -545,8 +545,9 @@ export default function devbi(options: DevbiOptions = {}): Plugin {
   };
   /** virtual:devbi is read again on the next load; .devbi/ follows models/. */
   const invalidate = (graph: { getModuleById(id: string): unknown; invalidateModule(mod: never): void }, rel: string) => {
-    // .devbi/'s names: the metrics files', and the datasets' (api/*.sql) for query.dataset, then their columns.
-    if (rel.endsWith(".metrics.yaml") || /^api\/[^/]+\.sql$/.test(rel)) {
+    // .devbi/'s names: the metrics files', the datasets' (api/*.sql) for query.dataset, then their columns, and the
+    // actions' (actions/*.sql) for query.action and useDevbiAction.
+    if (rel.endsWith(".metrics.yaml") || /^(api|actions)\/[^/]+\.sql$/.test(rel)) {
       void generate(dir, devEnv ? { env: devEnv } : {}).catch(() => undefined);
       if (rel.startsWith("api/")) describeColumns("changed");
     }

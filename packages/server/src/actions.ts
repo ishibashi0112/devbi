@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { AccessLineError, accessLines, isBareUser, isUserName, oneEditAway } from "./access.js";
-import { DatasetError, connectionOf, datasetNamesOf, inList } from "./datasets.js";
+import { DatasetError, bindParameters, connectionOf, datasetNamesOf, inList } from "./datasets.js";
 import { ParamLineError, checkActionValue, checkValue, headerDirectives, type ActionParameter } from "./params.js";
 import { insertsOneRow, parameters, splitStatements, writeStatement, type WriteKind, type WriteProblem } from "./sqltext.js";
 import type { Dialect } from "./result.js";
@@ -311,4 +311,24 @@ export function actionValues(action: Action, sent: Record<string, unknown>, rel 
     checked.set(lower, value);
   }
   return { values, checked };
+}
+
+/** A value of each type, for a statement read without being run (`preparedText`). */
+const SAMPLE: Record<ActionParameter["type"], string | number | boolean> = {
+  text: "x",
+  integer: 1,
+  number: 1,
+  date: "2000-01-01",
+  datetime: "2000-01-01 00:00:00",
+  boolean: true,
+};
+
+/**
+ * An action's statement as the database gets it, with a value of its type for each parameter (one for a list) and for
+ * the user's values: for `WriteConnection.prepare` (devbi-check), which reads it without running it.
+ */
+export function preparedText(action: Action, dialect: Dialect): { sql: string; params: unknown[] } {
+  const values = Object.fromEntries(action.parameters.map((p) => [p.name, p.multiple ? [SAMPLE[p.type]] : SAMPLE[p.type]]));
+  const attrs = new Map<string, string>((action.user ?? []).filter((a) => a !== "id").map((a) => [a, "x"]));
+  return bindParameters(action, dialect, values, { user: { id: "devbi-check", attrs } });
 }

@@ -1,4 +1,4 @@
-import { defineQuery, type DatasetName, type Row, type RowOf, type Scalar } from "devbi";
+import { defineQuery, type ActionName, type ActionParams, type DatasetName, type Row, type RowOf, type Scalar } from "devbi";
 import { describe, expectTypeOf, it } from "vitest";
 
 // What `.devbi/env.d.ts` adds after `pnpm gen` (type-level checks, run by `pnpm typecheck`).
@@ -12,6 +12,11 @@ declare module "devbi" {
     offline: { params: never };
     // The file does not parse: any parameter name.
     broken: { params: string };
+  }
+  interface ActionRegistry {
+    visit_result: { params: { id: number; ids: number[]; note?: string | null } };
+    // The file does not parse: any values.
+    visit_broken: { params: Record<string, unknown> };
   }
 }
 
@@ -48,5 +53,18 @@ describe("defineQuery / RowOf for a dataset (query.dataset)", () => {
     defineQuery({ dataset: "order_line" });
     // @ts-expect-error -- "to" is not a parameter of order_lines
     defineQuery({ dataset: "order_lines", params: { to: "2026-04-01" } });
+  });
+});
+
+describe("ActionName / ActionParams (useDevbiAction's run)", () => {
+  it("types the values by the action's -- param: lines", () => {
+    expectTypeOf<ActionName>().toEqualTypeOf<"visit_result" | "visit_broken">();
+    expectTypeOf<ActionParams<"visit_result">>().toEqualTypeOf<{ id: number; ids: number[]; note?: string | null }>();
+    expectTypeOf<ActionParams<"visit_broken">>().toEqualTypeOf<Record<string, unknown>>();
+    const ok: ActionParams<"visit_result"> = { id: 1, ids: [1, 2] };
+    // @ts-expect-error -- id is a number
+    const wrong: ActionParams<"visit_result"> = { id: "1", ids: [] };
+    void ok;
+    void wrong;
   });
 });

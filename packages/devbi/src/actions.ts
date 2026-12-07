@@ -146,6 +146,26 @@ export function formLiteral(v: string | number | boolean | null): string | numbe
   return typeof v === "string" && v.startsWith("$$") ? v.slice(1) : v;
 }
 
+/**
+ * What is wrong with an input tile's `options.values` for its action, whatever the values are: a name that is not one
+ * of its parameters, a dashboard parameter (`"$name"`) the dashboard does not have, a hidden parameter that nothing
+ * fills (it cannot be asked). `hasParam`: whether the dashboard has a parameter of that name (any case).
+ */
+export function formProblems(info: ActionInfo, options: FormOptions, hasParam: (name: string) => boolean): string[] {
+  const problems: string[] = [];
+  for (const [key, written] of Object.entries(options.values)) {
+    if (!findParameter(info.parameters, key))
+      problems.push(`options.values の ${key} は actions/${info.name}.sql のパラメーターにありません（${info.parameters.map((p) => p.name).join("・") || "なし"}）`);
+    const ref = formParamRef(written);
+    if (ref !== undefined && !hasParam(ref)) problems.push(`options.values の ${key}: ダッシュボードのパラメーター ${ref} がありません`);
+  }
+  for (const p of info.parameters) {
+    if (p.hidden && !p.optional && !Object.keys(options.values).some((k) => k.toLowerCase() === p.name.toLowerCase()))
+      problems.push(`actions/${info.name}.sql の ${p.name} は hidden なので、options.values に値か "$ダッシュボードのパラメーター" を書きます`);
+  }
+  return problems;
+}
+
 /** A parameter's name in a list, without case (as the server and SQL compare them). */
 export function findParameter<T extends { name: string }>(list: readonly T[], name: string): T | undefined {
   const lower = name.toLowerCase();

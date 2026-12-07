@@ -510,13 +510,13 @@ export default function TopCustomers({ rows, format, select, selection }: TilePr
 
 ## エディタでの補完と型（pnpm gen）
 
-`pnpm gen`（中身は `@devbi/vite` の `devbi-gen`）が `models/*.metrics.yaml` と `api/*.sql` を読んで、`.devbi/` に次のファイルを書きます。`@devbi/vite` も、開発サーバーとビルドの開始時と、metrics.yaml と `api/` の SQL を保存したときに同じものを書き直します。
+`pnpm gen`（中身は `@devbi/vite` の `devbi-gen`）が `models/*.metrics.yaml`・`api/*.sql`・`actions/*.sql` を読んで、`.devbi/` に次のファイルを書きます。`@devbi/vite` も、開発サーバーとビルドの開始時と、metrics.yaml と `api/`・`actions/` の SQL を保存したときに同じものを書き直します。
 
 | ファイル | 使い道 |
 | --- | --- |
-| `.devbi/dash.schema.json` | dash.json の JSON Schema。タイルの種類（説明つき）、種類ごとの `options`、`query` の指標・軸・時間の名前を補完し、間違いに波線を出す |
+| `.devbi/dash.schema.json` | dash.json の JSON Schema。タイルの種類（説明つき）、種類ごとの `options`、`query` の指標・軸・時間の名前、データセットの名前、[書き戻し](#データベースに書き込む書き戻し)の操作の名前（入力のタイルの `query.action`、行のボタンと予定表の `options.add` の `action`）を補完し、間違いに波線を出す |
 | `.devbi/metrics.schema.json` | metrics.yaml の JSON Schema。キーの補完と説明、`compare` / `as` / `running` などの値の候補 |
-| `.devbi/env.d.ts` | TypeScript 用の名前の一覧と、データセットの行の型。[`defineQuery` と `RowOf`](#自作タイルjsx) が使う |
+| `.devbi/env.d.ts` | TypeScript 用の名前の一覧と、データセットの行の型（[`defineQuery` と `RowOf`](#自作タイルjsx) が使う）、操作のパラメーターの型（`useDevbiAction` が使う） |
 | `.devbi/columns.json` | データセット（`api/*.sql`）の結果の列（名前・型・NULL になりうるか）を、データベースに最後に聞いたときのまま覚えておくもの。`env.d.ts` の行の型のもと。データセットがあって、データベースに聞いたときだけ書く。**これだけは git に入れます**（下） |
 
 使うための設定（`pnpm try-xlsx` が作る下書きには最初から入っていて、`.devbi/` も作り直します）:
@@ -568,6 +568,29 @@ interface DatasetRegistry {
 
 読めない metrics.yaml があったときも終了コード 1 です。フォルダに `models/` も `api/` もないときは、何も書かずに終了コード 2 です。
 
+### 操作のパラメーターの型
+
+`actions/*.sql`（[書き戻し](#データベースに書き込む書き戻し)）の `-- param:` から、操作ごとのパラメーターの型を書きます。自作タイルの `useDevbiAction("<名前>")` は、名前が `actions/` にあるものか、`run(値)` の値がパラメーターの型に合うかを、エディタと `tsc` で確かめます。
+
+```ts
+// .devbi/env.d.ts（抜き出し）
+interface ActionRegistry {
+  "schedule_edit": {
+    params: {
+      "id": number;
+      "version": number;
+      "starts_at": string;
+      "note"?: string | null;
+    };
+  };
+}
+```
+
+- 値の型は `run` が送る形です。`text` は `string`、`integer` と `number` は `number`、`boolean` は `boolean`。`date` と `datetime` は `string`（`"2026-12-08"`、`"2026-12-08 09:00"`。`Date` ではありません）。`integer[]` のような複数の値は配列です。
+- `optional` のパラメーターは、書かなくてもよく、`null` も入れられます（`"note"?: string | null`）。`hidden` は型に関係しません（自作タイルは、入力欄を出すかを自分で決めるため）。
+- データベースには聞きません（接続先がなくても書けます）。SQL は、書き込み用の接続先（`DEVBI_WRITE_DB…`）のデータベースの書き方で、なければ読み取りの接続先（`DEVBI_DB…`）の書き方で読みます（PostgreSQL の `$$…$$` など）。読めない SQL ファイルのあいだは、どの値でも通します（`Record<string, unknown>`）。
+- `pnpm gen` を流す前と、`actions/` のないプロジェクトでは、名前も値も何でも通します。
+
 ## ファイルを確かめる（devbi-check）
 
 `pnpm check`（中身は `@devbi/vite` の `devbi-check`）が、ブラウザを開かずに、ダッシュボードが表示できるかを確かめます。metrics.yaml や dash.json を書いたら（人でも AI でも）流し、出たものを直して、もう一度流します。
@@ -577,6 +600,7 @@ interface DatasetRegistry {
 1. 開発サーバーが読むときと同じ検証。metrics.yaml・dash.json の書き方、`model` が読むデータのファイルと `api/` の SQL があるか、自作タイルのファイルがあるか。`api/*.sql` は、どのダッシュボードも使っていないものも読み、読めないもの（SELECT か WITH の文でない、`-- roles:`・`-- access:` の書き間違いなど）はその SQL ファイルのエラーにします（`devbi-serve` が `api/schema` でエラーを返すもの）。[データセットのタイル](#データセットを読むタイルquerydataset)の `api/` の SQL があって読めるか、`query.params` の名前、パラメーターの欄にまとめられるか（型の違い、候補の輪など）。[予定表](#予定表schedule)の `options` の書き方と、`period` のパラメーター（欄にあるか、`date` か、既定値があるか）
 2. 指標ファイルごとに、`model` の SQL をデータに流す（行数を出し、0 行なら注意）。`time` の列（日付か日時になっているか）、軸を一つずつ、指標を一つずつ流す（`compare` と `running` の指標は `time: month` でも）
 3. タイルごとに、`query` を SQL にしてデータに流す（行数を出し、0 行なら注意）。`date-range` に最初の期間（`options.default`）があれば、画面を開いたときと同じく、その `time` の列を持つ指標ファイルのタイルをその期間で流す（比較の指標にも値が出る）。`"period": false` のタイルは期間なしで流す。画面が使わない `default`（ない期間の名前や、`fiscal_year_start` のない指標ファイルでの年度）は注意。タイルの種類が要る形か（kpi には指標、bar・line・area には指標と時間か軸、barlist には軸と指標、select には軸、pivot には指標と `options.columns` の列）。自作タイルは、画面と同じく dash.json の `query`、なければファイルの `export const query`（Vite で読む）を流す。`explore` は明細の行を読む SQL を流し、行数を出す（`limit` を超えるときと、`query` に使わないキー（`measures` など）があるときは注意。`--values` では最初の行を `model` の列のまま出す）
+4. [書き戻し](#データベースに書き込む書き戻し)の `actions/*.sql` を、サーバーと同じに読む（書ける文か、`-- roles:`、型のないパラメーター、`-- expect:` など。どのダッシュボードも使っていないものも）。`values=` のデータセットがあるか、書き込み用の接続先が読み取りと同じでないか、接続先があれば、そのデータベースに文を読ませて（実行はしない）、表・列・ストアドプロシージャがあるか。dash.json が使う操作（入力のタイルの `query.action` と `options.values`、表と予定表の `options.actions`、予定表の `options.add`）があって、パラメーターに合うか
 
 SQL を流すのは、ブラウザと同じ DuckDB-wasm（Node で動かす）です。xlsx は画面と同じく DevBI が読み、`read_api` は `api/` の SQL を接続先で流します（`devbi-serve` と同じく、環境変数とプロジェクトの `.env`・`.env.local` の `DEVBI_DB…`。Vite の `.env.[mode]` は読みません）。ブラウザと同じく、データのファイルは `read_csv('data/…')` のように `read_` の関数に書いたものだけを読みます（`FROM 'data/x.csv'` はエラー）。
 
@@ -601,6 +625,9 @@ dashboards/sales.dash.json: タイル 14（クエリを実行 9、date-range の
 - 期間は `date-range` の最初の期間だけです（`default` がない・`all` なら全期間）。ほかの期間を選んだときの数字と、ほかのタイルのクリックでの絞り込みは確かめません
 - データセットのタイル（`query.dataset`）は、パラメーターの値でデータベースから読むので、流しません（行数の代わりに「データセット … を読むタイル」と出します）。`api/` と `dashboards/` があれば、`models/` のないプロジェクトでも動きます
 - データベースにつながるときは、データセットの結果の列をデータベースに聞いて（[`pnpm gen`](#データセットの行の型) と同じく、行は読みません）、表の `options.columns`・`options.groupBy`・`options.click` と列の `open` の列の名前、予定表の `options` の列の名前（エラーはタイルに）と、SQL の `-- key:` の列の名前（エラーは SQL ファイルに 1 回）を確かめます。タイルの行は「列 6 個の名前はデータベースに聞いて確かめました。」のようになります。つながらないとき（接続先がない、つなげない、20 秒たっても答えない）は名前を確かめず、「データベースにつながらないため、列の名前は確かめていません。」と出します（同じ接続先のほかのデータセットには、もう聞きに行きません）。SQL が間違っていてデータベースが答えないときは、その SQL ファイルに注意を 1 回出します
+- 書き戻しの操作は、1 つずつ「actions/schedule_edit.sql: 役割 予定の入力。DEVBI_WRITE_DB のデータベースで、実行せずに確かめました（表・列・ストアドプロシージャがあるか）」のように出します。書き込み用の接続先（`DEVBI_WRITE_DB…`）がないときは、データベースでは確かめず、そう出すだけです（エラーでも注意でもありません。読むだけのサーバーでは、その接続先を置かないため）。そのときの SQL は、読み取りの接続先（`DEVBI_DB…`）のデータベースの書き方で読みます。つなげないときは注意を 1 回出し、同じ接続先のほかの操作にはつなぎに行きません。
+- データベースに文を読ませるのは、ページの書き込みと同じ接続です（SQLite は文の準備、PostgreSQL は読み取り専用のトランザクションの中で `PREPARE`、SQL Server は `sp_describe_first_result_set`、Oracle と MySQL・MariaDB は準備）。パラメーターには型の見本の値（`integer` なら 1、`date` なら `2000-01-01`）を渡します。何も書かず、トリガーも動きません。PostgreSQL の `CALL` は実行せずには読めないので、データベースでは確かめません（そう出します）。MariaDB と Oracle は、`CALL` のストアドプロシージャがなくても通ります。SQL Server の `EXEC` は、ストアドプロシージャがあるかだけを確かめます（パラメーターの名前と中の文は見ません。一時表や `sp_executesql` を使うものも通します）。権限が足りないことは、ここではわからないことがあります（PostgreSQL などは、実行するときに権限を見るため。置いたあとの確かめは [deploying.md](deploying.md#書き込みを置いたあとに確かめる)）。
+- 読み取りと書き込みの接続先が同じ URL のとき（`DEVBI_WRITE_DB` と `DEVBI_DB`、`DEVBI_WRITE_DB_<名前>` と `DEVBI_DB_<名前>`）は注意です（接続先ごとに 1 回）。書き込みには、書く表の権限だけを持つデータベースのユーザーを分けます（[deploying.md の「書き込み用のデータベースのユーザー」](deploying.md#書き込み用のデータベースのユーザー)）。SQLite は、同じファイルでも注意しません（読み取りは読み取り専用で開くため）。
 - 確かめないもの: 接続先がないときの `read_api`（注意）、URL のデータ、DuckDB の拡張（Parquet、JSON、`current_date` の icu など）をインターネットから取ってこられないときのその SQL（注意）、Node で読み込めない自作タイル（`window` を読むなど。プロジェクトの vite.config も使わないので、そこでの設定が要るものも。注意）、自作タイルが `query` の外で読むデータ、見た目（色・幅・高さ）
 
 `--values` を付けると、タイルごとに、結果の最初の行を画面と同じ書式で出します。作ったダッシュボードの数字を、人が知っている数字や `devbi-inspect --sql` で別に数えた数字と比べるときに使います。
@@ -1625,7 +1652,7 @@ POST …/api/action
 - 列は、予定の SQL の結果の列です。人の ID と版の列を SQL に足しておきます（見本の `api/schedules.sql` の `担当者ID` と `版`。`details` に書かなければ、予定を開いても出ません）。人の行は、その人の最初の行です（予定のない人も、`LEFT JOIN` で 1 行あります）。
 - ボタンと「＋」は、見る人が実行してよい操作のものだけです。役割のない人には出ず、マスをクリックしても何もしません（予定を開くことはできます）。操作のファイルの誤りや、`params` が操作のパラメーターに合わない（ないパラメーター、日付でないパラメーターに `day`、`date` に時刻、型の違う `value`、何も入れない `hidden`。`optional` でない `hidden` に `{ "value": null }` も）ときは、予定表の上にその文を出し、足す入口を出しません（直す・消すは使えます）。
 - 保存できたら、予定表の上に「保存しました」と出し、予定を読み直します。`409`（ほかの人が先に直した）のときは、入力欄を閉じ、その文を予定表の上に出します。入力欄を閉じると、開いた予定か押した「＋」に戻ります（直して読み直し、その予定が動いたか消えたときは予定表に）。
-- `devbi-check` は、`options.actions`・`options.add` の書き方と、そこに書いた列が結果にあるか（データベースにつながるとき）を確かめます。
+- `devbi-check` は、`options.actions`・`options.add` の書き方、指す操作（`actions/<名前>.sql`）があってパラメーターに合うか、そこに書いた列が結果にあるか（データベースにつながるとき）を確かめます（[ファイルを確かめる](#ファイルを確かめるdevbi-check)）。
 
 **書いたあと、うまくいかなかったとき**:
 
@@ -1637,7 +1664,7 @@ POST …/api/action
 
 **自作タイルとホストのページから**:
 
-- 自作タイル（JSX）からは `useDevbiAction("<名前>")` で実行します。`run(values)` は `{ rows }` を返し（ダッシュボードは読み直す）、うまくいかなければ `ActionError`（`status` と、`409` なら `rows`）を投げます。ほかに `running`・`error`・`info`（`api/schema` のその操作。実行してよくなければ `undefined`）・`available` を返します。見る人が実行してよい操作の一覧は `useDevbiActions()` です。
+- 自作タイル（JSX）からは `useDevbiAction("<名前>")` で実行します（[`pnpm gen`](#操作のパラメーターの型) のあとは、名前と `run` の値の型をエディタが確かめます）。`run(values)` は `{ rows }` を返し（ダッシュボードは読み直す）、うまくいかなければ `ActionError`（`status` と、`409` なら `rows`）を投げます。ほかに `running`・`error`・`info`（`api/schema` のその操作。実行してよくなければ `undefined`）・`available` を返します。見る人が実行してよい操作の一覧は `useDevbiActions()` です。
 - `<Dashboard onAction={(done) => …}>`（`mountDashboard` と埋め込みの `mount` では `onAction` のオプション）で、保存できた操作の名前と行の数（`{ name, rows? }`）を受け取れます。ホストのページのほかの部分を読み直すときに使います。
 - [GUI エディタ](#gui-エディタdevbieditor)では、入力のタイルを足したり「コードにする」したりはできません（dash.json に書きます。`options.actions` は「表示」の JSON で書けます）。
 
@@ -2907,11 +2934,11 @@ DuckDB-wasm のエンジンはページに 1 つで、ダッシュボードを�
 | `formatNumber(value, format?)` / `formatTime(date, grain?, fiscalYearStart?)` / `formatValue(value, field?)` | [書式](#書式)どおりの文字にする |
 | `getMeasure(view, name)` / `getDimension(view, name)` | 名前で引く |
 | `defineQuery(query)` / `RowOf<typeof query>` | 名前を検査するクエリと、その行の型（[自作タイル](#自作タイルjsx)） |
-| `dashboardJsonSchema(names?)` / `metricsJsonSchema()` | dash.json と metrics.yaml の JSON Schema。`names`（`{ metrics, measures, dimensions, fields }`）を渡すと、その名前だけを許す |
+| `dashboardJsonSchema(names?)` / `metricsJsonSchema()` | dash.json と metrics.yaml の JSON Schema。`names`（`{ metrics, measures, dimensions, fields, datasets?, actions? }`）を渡すと、その名前だけを許す（`actions` は入力のタイルの `query.action` と、ボタンの `action`） |
 | `scheduleOptions(options)` / `scheduleColumnProblems(options, columns)` / `scheduleAddProblems(add, action)` / `schedulePeriodParams(options)` / `scheduleLayout(rows, options, days)` / `scheduleColor(value, colors, assigned)` | [予定表](#予定表schedule)の `options` の読み取りと間違い（`{ options, problems }`）/ 結果にない列（`actions`・`add` の列も）/ `options.add` が操作（`api/schema` の `actions` の 1 つ）のパラメーターに合わないところ / `period` のパラメーターの名前 / どの予定をどのマスに出すか（`{ lanes, cells, invalid }`）/ 値の色。日付は `YYYY-MM-DD` の文字で扱う（`dayAndTime(value)`、`addDays`、`daysOf`、`periodOf(view, day)`、`shiftPeriod`、`viewOf` も）。画面と `devbi-check` が使う |
 | `dateRangePresets(max, fiscalYearStart?)` | `date-range` の期間の一覧（`{ key, label, range: [始まり, 終わり) \| null }`）。データの最終日 `max` から数える。画面と `devbi-check` が使う |
 | `TILE_TYPES` / `TILE_TYPE_NAMES` / `DATE_RANGE_PRESETS` | 組み込みタイルの種類（`label` は短い名前、`description`、`options`、`size` は GUI エディタで足したときの大きさ）、`date-range` の期間の名前。`options` のそれぞれ（`TileOptionSchema`）には、GUI エディタの設定欄の名前 `label`、`enum` の値の名前 `enumLabels`（JSON Schema の `enumDescriptions` にもなり、VS Code の補完に出る）、入れ方 `input`（`text` は複数行、`field` は軸か時間の列、`metrics` は指標ファイル、`json` は JSON で書くオブジェクト）がある。`rows: true` の種類（`explore`）は、`model` の行を読み、`query` は `metrics`・`filters`・`limit`・`period` だけを使う |
-| 型 | `Query`、`Filter`、`Row`、`Scalar`、`FieldInfo`、`TileSpec`、`TileProps`、`Grain`、`MetricsView`、`Dashboard`、`MetricsRegistry`・`DatasetRegistry`（`.devbi/env.d.ts` が名前と行の型を足す）、`DatasetName`・`DatasetRow<名前>` など |
+| 型 | `Query`、`Filter`、`Row`、`Scalar`、`FieldInfo`、`TileSpec`、`TileProps`、`Grain`、`MetricsView`、`Dashboard`、`MetricsRegistry`・`DatasetRegistry`・`ActionRegistry`（`.devbi/env.d.ts` が名前と行の型、操作の値の型を足す）、`DatasetName`・`DatasetRow<名前>`・`ActionName`・`ActionParams<名前>` など |
 
 ## 見た目の変更（CSS 変数）
 

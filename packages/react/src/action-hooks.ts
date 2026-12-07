@@ -1,6 +1,6 @@
 // The hooks for write-back (docs/design/write-back.md 7.5): which actions the viewer may run, and running one from a
 // tile of your own. The form tile and the table's row buttons use them too.
-import type { ActionInfo } from "devbi";
+import type { ActionInfo, ActionName, ActionParams } from "devbi";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ActionsList } from "./actions.js";
 import { useDevbi } from "./context.js";
@@ -30,12 +30,12 @@ export function useDevbiActions(enabled = true): ActionsState {
   return state;
 }
 
-export interface ActionState {
+export interface ActionState<P = Record<string, unknown>> {
   /**
-   * Run it with these values (by its `-- param:` names): `{ rows }` once it is saved, and the dashboard reads its data
-   * again. Throws `ActionError` (also kept in `error`).
+   * Run it with these values (by its `-- param:` names, typed after `pnpm gen`): `{ rows }` once it is saved, and the
+   * dashboard reads its data again. Throws `ActionError` (also kept in `error`).
    */
-  run(params: Record<string, unknown>): Promise<{ rows?: number }>;
+  run(params: P): Promise<{ rows?: number }>;
   /** Waiting for the server. */
   running: boolean;
   /** The last run's error (cleared by the next run). */
@@ -53,8 +53,10 @@ export interface ActionState {
  * const { run, running, error } = useDevbiAction("visit_result");
  * await run({ id: r.id, version: r.version, result: "受注見込み" }); // → { rows: 1 }; the dashboard reads again
  * ```
+ *
+ * After `pnpm gen`, the name must be one of `actions/`, and `run` takes its parameters with their types.
  */
-export function useDevbiAction(name: string): ActionState {
+export function useDevbiAction<S extends ActionName>(name: S): ActionState<ActionParams<S>> {
   const ctx = useDevbi();
   const { list } = useDevbiActions();
   const [state, setState] = useState<{ running: boolean; error: Error | null }>({ running: false, error: null });
@@ -66,10 +68,10 @@ export function useDevbiAction(name: string): ActionState {
     };
   }, []);
   const run = useCallback(
-    async (params: Record<string, unknown>) => {
+    async (params: ActionParams<S>) => {
       setState({ running: true, error: null });
       try {
-        const done = await ctx.runAction(name, params);
+        const done = await ctx.runAction(name, params as Record<string, unknown>);
         if (live.current) setState({ running: false, error: null });
         return done;
       } catch (e) {

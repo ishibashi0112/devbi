@@ -55,6 +55,7 @@ import {
   type TileTypeInfo,
 } from "devbi";
 import type { ViteDevServer } from "vite";
+import { checkActions, tileActionProblems, type ActionFiles, type ActionReport } from "./check-actions.js";
 import { askColumns, type Described } from "./describe.js";
 import { dashboardProblems, datasetProblems, modelSources, readDatasets } from "./index.js";
 import { createNodeEngine, duckdbMessage, fileHint, missingExtension, NotChecked, type NodeEngine } from "./node-engine.js";
@@ -106,6 +107,8 @@ export interface CheckReport {
   findings: Finding[];
   views: ViewReport[];
   tiles: TileReport[];
+  /** Write-back's `actions/*.sql`: who may run each, its connection, and how far it was checked. */
+  actions: ActionReport[];
   /** The dashboards that could be read (names). */
   dashboards: string[];
   /**
@@ -225,9 +228,14 @@ async function list(dir: string, suffix: string): Promise<string[]> {
  */
 export async function checkProject(dir: string, options: CheckOptions = {}): Promise<CheckReport> {
   const users = options.users ?? [];
+  // Write-back's files once (not per user): dash.json is checked against them with each run.
+  const env = options.env ?? (existsSync(path.join(dir, "actions")) ? (await import("@devbi/server")).loadEnv(dir) : {});
+  const actions = existsSync(path.join(dir, "actions"))
+    ? await checkActions(dir, env, new Set(await (await import("@devbi/server")).listDatasets(dir)))
+    : { infos: new Map(), findings: [], reports: [] };
   let report: CheckReport;
   if (users.length <= 1) {
-    report = await checkOnce(dir, options, users[0]);
+    report = await checkOnce(dir, options, actions, users[0]);
     if (users[0]) {
       report.as = [users[0].name];
       for (const v of report.views) v.as = users[0].name;
@@ -236,7 +244,7 @@ export async function checkProject(dir: string, options: CheckOptions = {}): Pro
   } else {
     // Each user in turn; what all of them got is one finding, the rest say whose.
     const runs: { name: string; report: CheckReport }[] = [];
-    for (const u of users) runs.push({ name: u.name, report: await checkOnce(dir, options, u) });
+    for (const u of users) runs.push({ name: u.name, report: await checkOnce(dir, options, actions, u) });
     const seen = new Map<string, { finding: Finding; names: Set<string> }>();
     for (const run of runs) {
       for (const f of run.report.findings) {
@@ -258,6 +266,8 @@ export async function checkProject(dir: string, options: CheckOptions = {}): Pro
     };
     for (const f of await sameRows(dir, options, users)) report.findings.push(f);
   }
+  report.findings.push(...actions.findings);
+  report.actions = actions.reports;
   if (options.url) report.findings.push(...(await checkUrl(options.url, report, options.fetch ?? fetch)));
   return report;
 }
@@ -419,7 +429,7 @@ async function checkUrl(url: string, report: CheckReport, fetchFn: typeof fetch)
 }
 
 /** One run of the checks, as one user of devUsers (or nobody). */
-async function checkOnce(dir: string, options: CheckOptions, as?: { name: string; user: DevBIUser }): Promise<CheckReport> {
+async function checkOnce(dir: string, options: CheckOptions, actions: ActionFiles, as?: { name: string; user: DevBIUser }): Promise<CheckReport> {
   const findings: Finding[] = [];
   const views: ViewReport[] = [];
   const tiles: TileReport[] = [];
@@ -689,6 +699,7 @@ async function checkOnce(dir: string, options: CheckOptions, as?: { name: string
         shown.filter((p) => view.time?.name === p.field || Object.hasOwn(view.dimensions, p.field)).map((p) => p.text);
       // The parameter bar, as the page makes it (its problems are reported with the files).
       const bar = dashboardParams(dashboard, datasetFiles.datasets).params;
+      const hasParam = (name: string) => bar.some((p) => p.name.toLowerCase() === name.toLowerCase());
 
       for (const t of dashboard.tiles) {
         const tile: TileReport = { dashboard: dashboard.name, id: t.id };
@@ -714,6 +725,7 @@ async function checkOnce(dir: string, options: CheckOptions, as?: { name: string
             fail(`${datasetOnly.join("・")} はデータセットの表（query.dataset）だけで使えます。指標ファイルの表は query の列をすべて出します`);
           if (!info.query) {
             tile.note = "データを読まないタイル";
+            if (t.type === "form") for (const p of tileActionProblems(t, actions.infos, undefined, hasParam)) fail(p);
             if (t.type === "date-range") {
               // As the tile picks its view (DateRange.tsx); it reads the time column's first and last day.
               const own = t.query?.metrics ?? (typeof t.options?.metrics === "string" ? t.options.metrics : undefined);
@@ -852,11 +864,13 @@ async function checkOnce(dir: string, options: CheckOptions, as?: { name: string
             }
           }
           let columnsNote = "";
+          /** The columns, when the database told them. */
+          let described: string[] | undefined;
           if (info) {
             // The columns as the database describes them (not the rows): the names the options and -- key: use.
             const d = await describe(name);
             if (d.columns) {
-              const columns = d.columns.map((c) => c.name);
+              const columns = (described = d.columns.map((c) => c.name));
               columnsNote = `列 ${columns.length} 個の名前はデータベースに聞いて確かめました。`;
               if (t.type === "table") for (const p of tableColumnProblems(tableOptions(t.options).options, columns)) fail(p);
               if (t.type === "schedule") {
@@ -878,6 +892,8 @@ async function checkOnce(dir: string, options: CheckOptions, as?: { name: string
               }
             }
           }
+          // the actions its buttons run (write-back)
+          if (info) for (const p of tileActionProblems(t, actions.infos, described, hasParam)) fail(p);
           tile.note ??= info
             ? `データセット ${name}（api/${name}.sql）を読むタイル。${columnsNote}行はデータベースから読むため数えていません`
             : "エラー";
@@ -1099,7 +1115,7 @@ async function checkOnce(dir: string, options: CheckOptions, as?: { name: string
     await vite?.close();
     await api?.close();
   }
-  return { ...(rowLevel?.on ? { rowLevel: rowLevel.why! } : {}), findings, views, tiles, dashboards: dashboards.map((d) => d.dashboard.name), periods };
+  return { ...(rowLevel?.on ? { rowLevel: rowLevel.why! } : {}), findings, views, tiles, actions: [], dashboards: dashboards.map((d) => d.dashboard.name), periods };
 }
 
 /**
@@ -1220,7 +1236,11 @@ export function formatReport(report: CheckReport): string {
       for (const [note, ids] of notes) lines.push(`  ${ids.join("・")}: ${note}`);
     }
   }
-  // By file: the metrics files, then the dashboards.
+  // Write-back: each action, who may run it and how far it was checked.
+  for (const a of report.actions ?? []) {
+    lines.push(`${a.file}: ${a.roles ? `役割 ${a.roles.includes("*") ? "*（ログインした人すべて）" : a.roles.join("・")}。` : ""}${a.note}`);
+  }
+  // By file: the metrics files, then the dashboards, then the rest (api/, actions/).
   const rank = (f: Finding) => (f.file.startsWith("models/") ? 0 : 1);
   const byFile = (a: Finding, b: Finding) => rank(a) - rank(b) || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0);
   const errors = report.findings.filter((f) => f.level === "error").sort(byFile);

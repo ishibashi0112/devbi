@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { createApiHandler, type ActionLogEntry, type ApiHandler, type DevBIUser, type Dialect } from "../src/index.js";
+import { connectWrite, createApiHandler, parseAction, preparedText, readActionText, type ActionLogEntry, type ApiHandler, type DevBIUser, type Dialect } from "../src/index.js";
 
 export interface WriteDatabase {
   dialect: Dialect;
@@ -123,8 +123,39 @@ export function writeBackTests(label: string, connect: () => Promise<WriteDataba
       await db.exec("INSERT INTO wb_visits (id, owner, status, version) VALUES (2, 'suzuki', '未入力', 0)");
     });
 
+    it("reads an action's statement without running it (devbi-check), and throws what the database says of a missing table or column", async () => {
+      if (db.procedure) for (const sql of db.procedure.create) await db.exec(sql);
+      const conn = await connectWrite(db.write, dir);
+      try {
+        const names = ["visit_result", "visit_new", "visit_delete", "visit_section", ...(db.procedure ? ["visit_close"] : []), ...(db.merge ? ["result_add"] : [])];
+        for (const name of names) {
+          const a = parseAction(name, await readActionText(dir, name), db.dialect);
+          const { sql, params } = preparedText(a, db.dialect);
+          // PostgreSQL cannot prepare a CALL: not read (false), rather than run
+          expect(await conn.prepare(sql, params, { kind: a.kind }), name).toBe(!(a.kind === "call" && db.dialect === "postgres"));
+        }
+        for (const [text, word] of [
+          ["UPDATE wb_visits SET nope = :id WHERE id = :id", /nope/i],
+          ["DELETE FROM wb_gone WHERE id = :id", /wb_gone/i],
+        ] as const) {
+          const a = parseAction("wrong", `-- param: id integer\n-- roles: *\n-- expect: 1\n${text}`, db.dialect);
+          const { sql, params } = preparedText(a, db.dialect);
+          await expect(conn.prepare(sql, params, { kind: a.kind }), text).rejects.toThrow(word);
+        }
+      } finally {
+        await conn.close();
+      }
+      // nothing ran
+      expect(await visits()).toEqual([
+        [1, "sato", null, null, "未入力", 0, null],
+        [2, "suzuki", null, null, "未入力", 0, null],
+      ]);
+    });
+
     it("runs an UPDATE as the signed-in user, in its transaction, and records it", async () => {
-      expect(await ask({ name: "visit_result", params: { id: 1, version: 0, result: "受注見込み", note: "来週" } }, "sato")).toEqual({ status: 200, body: { rows: 1 } });
+      const first = await ask({ name: "visit_result", params: { id: 1, version: 0, result: "受注見込み", note: "来週" } }, "sato");
+      // (the server's log says why, when it is not)
+      expect(first, lines.join("\n")).toEqual({ status: 200, body: { rows: 1 } });
       expect(await visits()).toEqual([
         [1, "sato", "受注見込み", "来週", "未入力", 1, "sato"],
         [2, "suzuki", null, null, "未入力", 0, null],
