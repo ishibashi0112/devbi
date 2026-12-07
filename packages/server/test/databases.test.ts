@@ -190,9 +190,9 @@ function sampleTables(): { table: string; ddl: string; columns: string[]; rows: 
       { table: "staff", ddl: "id INTEGER PRIMARY KEY, name NVARCHAR(50) NOT NULL, section NVARCHAR(20) NOT NULL, sort_order INTEGER NOT NULL", columns: ["id", "name", "section", "sort_order"], rows: all("SELECT id, name, section, sort_order FROM staff") },
       {
         table: "schedules",
-        ddl: "id INTEGER PRIMARY KEY, staff_id INTEGER NOT NULL, kind NVARCHAR(10) NOT NULL, title NVARCHAR(100) NOT NULL, starts_at DATETIME_ NOT NULL, ends_at DATETIME_ NOT NULL, customer_id INTEGER, note NVARCHAR(200)",
-        columns: ["id", "staff_id", "kind", "title", "starts_at", "ends_at", "customer_id", "note"],
-        rows: all("SELECT id, staff_id, kind, title, starts_at, ends_at, customer_id, note FROM schedules"),
+        ddl: "id INTEGER PRIMARY KEY, staff_id INTEGER NOT NULL, kind NVARCHAR(10) NOT NULL, title NVARCHAR(100) NOT NULL, starts_at DATETIME_ NOT NULL, ends_at DATETIME_ NOT NULL, customer_id INTEGER, note NVARCHAR(200), version INTEGER NOT NULL",
+        columns: ["id", "staff_id", "kind", "title", "starts_at", "ends_at", "customer_id", "note", "version"],
+        rows: all("SELECT id, staff_id, kind, title, starts_at, ends_at, customer_id, note, version FROM schedules"),
       },
     ];
   } finally {

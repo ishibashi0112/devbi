@@ -1,6 +1,7 @@
 /**
  * The names a dataset table's options take (its chips' colors and its aggregates), apart from the rest of table.ts:
- * the tile types' list (tiles.ts) is on every page, the table's code (and its row buttons') only with a table.
+ * the tile types' list (tiles.ts) and the page's own script need only these, the table's code (and its row buttons')
+ * comes with a table.
  */
 
 /** The colors of a status chip (`style: { chips: … }`), as spreadsheet-grid names them. */

@@ -4,6 +4,8 @@
  * and devbi-check. Dates are worked out as text (`YYYY-MM-DD`): the rows hold the database's date and time as UTC
  * (see `dateKey` in @devbi/react), and "today" is the viewer's own date, so no time zone moves an entry to another day.
  */
+import { actionColumns, findParameter, tableActions, type ActionInfo, type TableAction } from "./actions.js";
+import { fromText, type ParamType } from "./params.js";
 import { SCHEDULE_COLORS, SCHEDULE_VIEWS, type ScheduleColor, type ScheduleView } from "./schedule-names.js";
 import type { Row } from "./types.js";
 
@@ -35,10 +37,32 @@ export interface ScheduleOptions {
   period?: { from: string; to?: string; until?: string };
   /** The view it opens with when it keeps its days itself (default `week`). */
   view: ScheduleView;
+  /** Buttons under an opened entry that run an action on its row (直す, 消す): a table's row buttons, one row each. */
+  actions?: TableAction[];
+  /** Adding an entry: from a cell (its lane and day), a phone's day, or the toolbar. */
+  add?: ScheduleAdd;
+}
+
+/**
+ * Where a value of the add's action comes from: a column of the lane's rows (担当者ID), the day chosen (`{ "day": true }`;
+ * `{ "day": "09:00" }` for a date and time at that time of day), or a value (`{ "value": "訪問" }`).
+ */
+export type ScheduleAddValue = string | { day: true | string } | { value: string | number | boolean | null };
+
+/** `options.add`: the action that adds an entry, and where its values come from. */
+export interface ScheduleAdd {
+  /** The toolbar's button and the box's title. Default 「予定を足す」. */
+  label: string;
+  /** `actions/<name>.sql`. */
+  action: string;
+  /** The action's parameter → where its first value comes from. Not written: the lane's column of the same name. */
+  params: Record<string, ScheduleAddValue>;
 }
 
 /** The keys of a schedule tile's `options`. */
-export const SCHEDULE_OPTION_KEYS = ["lane", "start", "end", "text", "color", "colors", "details", "period", "view"] as const;
+export const SCHEDULE_OPTION_KEYS = ["lane", "start", "end", "text", "color", "colors", "details", "period", "view", "actions", "add"] as const;
+const ADD_KEYS = ["label", "action", "params"] as const;
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const list = (items: readonly string[]) => items.join("・");
@@ -127,6 +151,16 @@ export function scheduleOptions(raw: unknown): { options: ScheduleOptions | unde
     else problems.push(`options.view は ${list(SCHEDULE_VIEWS)} のどれかです`);
   }
 
+  let actions: TableAction[] | undefined;
+  if (o.actions !== undefined) {
+    actions = tableActions(o.actions, problems).filter((a) => {
+      if (!a.multiple) return true;
+      problems.push(`options.actions の「${a.label}」: 予定表のボタンは開いた予定 1 つに使います（multiple は表の options.actions だけ）`);
+      return false;
+    });
+  }
+  const add = o.add === undefined ? undefined : scheduleAdd(o.add, problems);
+
   if (!lane || !start) return { options: undefined, problems };
   return {
     options: {
@@ -139,9 +173,81 @@ export function scheduleOptions(raw: unknown): { options: ScheduleOptions | unde
       ...(details ? { details } : {}),
       ...(period ? { period } : {}),
       view,
+      ...(actions?.length ? { actions } : {}),
+      ...(add ? { add } : {}),
     },
     problems,
   };
+}
+
+/** `options.add`, and what is wrong with it. */
+function scheduleAdd(raw: unknown, problems: string[]): ScheduleAdd | undefined {
+  if (!isObject(raw)) {
+    problems.push('options.add は { "action": "操作の名前", "params": { "パラメーター": "列の名前" } } で書きます');
+    return undefined;
+  }
+  const bad = problems.length;
+  for (const key of Object.keys(raw)) if (!(ADD_KEYS as readonly string[]).includes(key)) problems.push(`options.add.${key} はありません（${list(ADD_KEYS)}）`);
+  if (raw.label !== undefined && !isName(raw.label)) problems.push("options.add.label はボタンの文字です");
+  if (!isName(raw.action)) problems.push("options.add.action（actions/<名前>.sql の名前）が要ります");
+  const params: Record<string, ScheduleAddValue> = {};
+  if (raw.params !== undefined) {
+    if (!isObject(raw.params)) problems.push('options.add.params は { "パラメーター": "列の名前" } で書きます');
+    else {
+      for (const [name, v] of Object.entries(raw.params)) {
+        const at = `options.add.params の ${name}`;
+        if (isName(v)) params[name] = v;
+        else if (isObject(v) && Object.keys(v).length === 1 && "day" in v) {
+          if (v.day === true || (typeof v.day === "string" && TIME.test(v.day))) params[name] = { day: v.day };
+          else problems.push(`${at}: { "day": true }（選んだ日）か { "day": "09:00" }（選んだ日のその時刻）で書きます`);
+        } else if (isObject(v) && Object.keys(v).length === 1 && "value" in v && (v.value === null || ["string", "number", "boolean"].includes(typeof v.value)))
+          params[name] = { value: v.value as string | number | boolean | null };
+        else problems.push(`${at} は、列の名前、{ "day": true }、{ "day": "09:00" }、{ "value": 値 } のどれかで書きます`);
+      }
+    }
+  }
+  if (problems.length > bad) return undefined;
+  return { label: (raw.label as string | undefined) ?? "予定を足す", action: raw.action as string, params };
+}
+
+/** The columns `options.add` reads (its `params` written as a column's name). */
+export function scheduleAddColumns(add: ScheduleAdd): string[] {
+  return Object.values(add.params).filter((v): v is string => typeof v === "string");
+}
+
+/**
+ * What is wrong with `options.add` for its action as `api/schema` lists it: a name in `params` that is not one of its
+ * parameters, a day for a parameter that is no date, a time of day for a date, a value of another type, a hidden
+ * parameter nothing fills (it cannot be asked). A parameter left out of `params` takes no column: the lane's row is one
+ * of its entries, whose columns (an id, a title) are not the new one's.
+ */
+export function scheduleAddProblems(add: ScheduleAdd, info: ActionInfo): string[] {
+  const at = "options.add";
+  const problems: string[] = [];
+  for (const name of Object.keys(add.params)) {
+    if (!findParameter(info.parameters, name))
+      problems.push(`${at}: params の ${name} は actions/${info.name}.sql のパラメーターにありません（${info.parameters.map((p) => p.name).join("・") || "なし"}）`);
+  }
+  for (const p of info.parameters) {
+    const key = Object.keys(add.params).find((k) => k.toLowerCase() === p.name.toLowerCase());
+    const v = key === undefined ? undefined : add.params[key];
+    if (typeof v === "object" && "day" in v) {
+      if (p.type !== "date" && p.type !== "datetime") problems.push(`${at}: ${p.name} は ${p.type} なので、選んだ日（day）は入れられません（date か datetime のパラメーターに）`);
+      else if (p.type === "date" && v.day !== true) problems.push(`${at}: ${p.name} は日付（date）なので、時刻を付けずに { "day": true } と書きます`);
+    }
+    if (typeof v === "object" && "value" in v && !valueFits(p, v.value)) problems.push(`${at}: ${p.name} は ${p.type} なので、{ "value": ${JSON.stringify(v.value)} } は入れられません`);
+    if (p.hidden && !p.optional && (v === undefined || (typeof v === "object" && "value" in v && v.value === null)))
+      problems.push(`${at}: actions/${info.name}.sql の ${p.name} は hidden なので、params に列か { "value": 値 } を書きます`);
+  }
+  return problems;
+}
+
+/** Whether a value written in `options.add` is one of the parameter's type (text as it is, the rest as text too). */
+function valueFits(p: { type: ParamType }, x: string | number | boolean | null): boolean {
+  if (x === null) return true;
+  if (typeof x === "string") return p.type === "text" || fromText(p, x) !== undefined;
+  if (typeof x === "number") return p.type === "number" ? Number.isFinite(x) : p.type === "integer" && Number.isSafeInteger(x);
+  return p.type === "boolean";
 }
 
 /** The columns the options name that the result does not have (known once the dataset is read or described). */
@@ -154,6 +260,9 @@ export function scheduleColumnProblems(options: ScheduleOptions, fields: readonl
     if (name !== undefined && !have.has(name)) problems.push(`options.${key} の「${name}」は結果の列にありません（列: ${names}）`);
   }
   for (const name of options.details ?? []) if (!have.has(name)) problems.push(`options.details の「${name}」は結果の列にありません（列: ${names}）`);
+  for (const a of options.actions ?? [])
+    for (const name of actionColumns(a)) if (!have.has(name)) problems.push(`options.actions（「${a.label}」） の「${name}」は結果の列にありません（列: ${names}）`);
+  for (const name of options.add ? scheduleAddColumns(options.add) : []) if (!have.has(name)) problems.push(`options.add の「${name}」は結果の列にありません（列: ${names}）`);
   return problems;
 }
 

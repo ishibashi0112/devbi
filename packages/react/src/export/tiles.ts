@@ -1,12 +1,12 @@
 // Which tiles the ファイル出力 menu writes data for, and the query each runs. Small and in the main bundle: the menu
 // lists the tiles before any export's chunk is loaded.
-import { checkQuery, componentProblem, resolveComponent, TILE_TYPES, type BuiltinTileType, type Query, type TileSpec, type TileTypeInfo } from "devbi";
+import { checkQuery, componentProblem, readsModelRows, resolveComponent, type BuiltinTileType, type Query, type TileSpec } from "devbi";
 import type { DevbiContextValue } from "../context.js";
 import { builtinTiles } from "../tiles/index.js";
 
 /** A tile that reads the model's rows as they are (`explore`), not the query's measures. */
 export function readsRows(tile: TileSpec): boolean {
-  return !!tile.type && Object.hasOwn(TILE_TYPES, tile.type) && !!(TILE_TYPES[tile.type as BuiltinTileType] as TileTypeInfo).rows;
+  return readsModelRows(tile.type);
 }
 
 /** The tile's query as TileFrame runs it. `skip`: a tile that reads no data (markdown, date-range). */

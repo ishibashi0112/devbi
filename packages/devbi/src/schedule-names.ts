@@ -1,6 +1,6 @@
 /**
  * The names a schedule tile's options take (its colors and views), apart from the rest of schedule.ts: the tile
- * types' list (tiles.ts) is on every page, the schedule's code only with the schedule.
+ * types' list (tiles.ts) and the page's own script need only these, the schedule's code comes with the schedule.
  */
 
 /** The colors an entry can take (`options.colors`): the eight series colors, then gray for what stays in the back. */

@@ -941,6 +941,90 @@
                         "月"
                       ],
                       "description": "開いたときの日の数: week（今日から 7 日）、two-weeks（14 日）、month（今月）。period があるときは、そのパラメーターの既定値の日"
+                    },
+                    "actions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "description": "ボタンの文字"
+                          },
+                          "action": {
+                            "type": "string",
+                            "description": "実行する操作（サーバーの actions/<名前>.sql）の名前"
+                          },
+                          "params": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "string"
+                            },
+                            "description": "操作のパラメーター → 入れる列の名前。書かないパラメーターは、同じ名前の列（大文字と小文字は区別しない）"
+                          },
+                          "when": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "array",
+                              "items": {
+                                "type": [
+                                  "string",
+                                  "number",
+                                  "boolean",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "description": "列の名前 → ボタンを出す値: { \"状態\": [\"未入力\", \"差し戻し\"] }。画面だけの決まりで、守るのはサーバー（SQL の WHERE と -- expect:）"
+                          },
+                          "confirm": {
+                            "type": "string",
+                            "description": "押したときに確かめる文（「消しますか？」）。書かなければ聞かない（入力欄があればそこで実行）"
+                          },
+                          "kind": {
+                            "enum": [
+                              "primary",
+                              "danger"
+                            ],
+                            "description": "primary（既定）か danger（消すときなど。赤い枠）"
+                          },
+                          "multiple": {
+                            "type": "boolean",
+                            "description": "true で、表の上のボタンにし、チェックした行をまとめて実行する。[] の型のパラメーターに、選んだ行の列の値をまとめて入れる"
+                          }
+                        },
+                        "required": [
+                          "label",
+                          "action"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "開いた予定の下のボタン（直す・消す）。書き方は表の options.actions と同じ（multiple はなし）"
+                    },
+                    "add": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string"
+                        },
+                        "action": {
+                          "type": "string"
+                        },
+                        "params": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": [
+                              "string",
+                              "object"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "action"
+                      ],
+                      "additionalProperties": false,
+                      "description": "空いたマス・日・上のボタンから足す操作: { \"action\": \"schedule_add\", \"params\": { \"staff\": \"担当者ID\", \"starts_at\": { \"day\": \"09:00\" } } }。列はその行（人）の値、day は選んだ日"
                     }
                   },
                   "additionalProperties": false
