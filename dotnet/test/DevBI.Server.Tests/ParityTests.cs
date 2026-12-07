@@ -30,6 +30,7 @@ namespace DevBI.Server.Tests
                 long l => JsonValue.Create(l),
                 double d => JsonValue.Create(d),
                 bool b => JsonValue.Create(b),
+                System.Collections.IList list => new JsonArray(list.Cast<object?>().Select(Value).ToArray()),
                 _ => throw new InvalidOperationException(v.GetType().Name),
             };
 
@@ -237,6 +238,104 @@ namespace DevBI.Server.Tests
                     bound = ErrorOf(e);
                 }
                 return ($"{text} {c["values"]!.ToJsonString()}", c["bound"], bound);
+            });
+        }
+
+        [Fact]
+        public void FindsWhatAnActionMayWrite()
+        {
+            Compare("writeStatements", c =>
+            {
+                var sql = c["sql"]!.GetValue<string>();
+                var (kind, p) = SqlText.WriteStatement(sql);
+                var expected = new JsonObject { ["kind"] = c["kind"]?.DeepClone(), ["problem"] = c["problem"]?.DeepClone() };
+                var actual = new JsonObject { ["kind"] = kind, ["problem"] = p == null ? null : new JsonObject { ["code"] = p.Code, ["word"] = p.Word } };
+                return (JsonSerializer.Serialize(sql), expected, actual);
+            });
+        }
+
+        [Fact]
+        public void TellsAnInsertOfOneRow()
+        {
+            Compare("insertsOneRow", c =>
+            {
+                var sql = c["sql"]!.GetValue<string>();
+                return (JsonSerializer.Serialize(sql), c["one"], JsonValue.Create(SqlText.InsertsOneRow(sql)));
+            });
+        }
+
+        [Fact]
+        public void ReadsActionFiles()
+        {
+            Compare("actions", c =>
+            {
+                var name = c["name"]!.GetValue<string>();
+                var text = c["text"]!.GetValue<string>();
+                JsonNode action;
+                try
+                {
+                    var a = ActionFile.Parse(name, text);
+                    action = new JsonObject
+                    {
+                        ["description"] = a.Description,
+                        ["connection"] = a.Connection,
+                        ["sql"] = a.Sql,
+                        ["kind"] = a.Kind,
+                        ["params"] = Strings(a.Params),
+                        ["user"] = a.User == null ? null : Strings(a.User),
+                        ["roles"] = Strings(a.Roles),
+                        ["expect"] = a.Expect == null ? null : new JsonObject { ["min"] = a.Expect.Min, ["max"] = a.Expect.Max, ["text"] = a.Expect.Text },
+                        ["logValues"] = a.LogValues,
+                        ["parameters"] = new JsonArray(a.Parameters.Select(p => (JsonNode?)ParameterJson(p)).ToArray()),
+                    };
+                }
+                catch (DatasetException e)
+                {
+                    action = ErrorOf(e);
+                }
+                return (name, c["action"], action);
+            });
+        }
+
+        [Fact]
+        public void ChecksTheValuesSentForAnAction()
+        {
+            Compare("actionValues", c =>
+            {
+                var text = c["text"]!.GetValue<string>();
+                var sent = c["sent"]!.AsObject().Select(p => new KeyValuePair<string, object?>(p.Key, ValueOf(p.Value))).ToList();
+                JsonNode result;
+                try
+                {
+                    var (values, checkedValues) = ActionFile.Parse("x", text).Values(sent);
+                    var v = new JsonObject();
+                    foreach (var p in values) v[p.Key] = Value(p.Value);
+                    var ch = new JsonObject();
+                    foreach (var p in checkedValues) ch[p.Key] = Value(p.Value);
+                    result = new JsonObject { ["values"] = v, ["checked"] = ch };
+                }
+                catch (DatasetException e)
+                {
+                    var error = ErrorOf(e);
+                    error["param"] = e is ActionValueException a ? a.Param : null;
+                    result = error;
+                }
+                return ($"{text} {c["sent"]!.ToJsonString()}", c["values"], result);
+            });
+        }
+
+        [Fact]
+        public void RefusesAnotherSitesPage()
+        {
+            Compare("crossSites", c =>
+            {
+                var headers = c["headers"]!.AsObject();
+                var host = c["host"]?.GetValue<string>();
+                var allowed = new HashSet<string>(c["allowed"]!.AsArray().Select(a => a!.GetValue<string>()));
+                var problem = DevBIApi.CrossSiteProblem(headers["origin"]?.GetValue<string>(), headers["sec-fetch-site"]?.GetValue<string>(), host, allowed);
+                // (the option is named as the C# host has it)
+                var actual = problem?.Replace("DevBIOptions.AllowedOrigins に書きます", "allowedOrigins（devbi-serve は --allowed-origin）に書きます");
+                return (headers.ToJsonString() + " " + host, c["problem"], actual == null ? null : JsonValue.Create(actual));
             });
         }
 

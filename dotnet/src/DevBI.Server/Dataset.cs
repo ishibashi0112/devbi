@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 namespace DevBI.Server
 {
     /// <summary>A problem with an SQL file or with the parameters sent for it: 400, or 404 when there is no such file.</summary>
-    public sealed class DatasetException : Exception
+    public class DatasetException : Exception
     {
         public DatasetException(string message, int status) : base(message)
         {
@@ -238,7 +238,7 @@ namespace DevBI.Server
         }
 
         /// <summary>Whether the parameter at sql[start, end) is all there is in <c>IN (…)</c> (NOT IN too), spaces aside.</summary>
-        private static bool InList(string sql, int start, int end)
+        internal static bool InList(string sql, int start, int end)
         {
             var j = end;
             while (j < sql.Length && SqlText.IsSpace(sql[j])) j++;

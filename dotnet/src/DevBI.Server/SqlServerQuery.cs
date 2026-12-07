@@ -237,7 +237,7 @@ namespace DevBI.Server
         }
 
         /// <summary>The way the mssql package (Node) sends a JavaScript value: Int, BigInt, Float, Bit, NVarChar.</summary>
-        private static DbParameter Parameter(DbCommand command, int index, object? value)
+        internal static DbParameter Parameter(DbCommand command, int index, object? value)
         {
             var p = command.CreateParameter();
             p.ParameterName = "@p" + (index + 1);

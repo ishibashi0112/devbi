@@ -137,6 +137,97 @@ namespace DevBI.Server.Tests
         }
 
         [Fact]
+        public async Task MapsWriteBackAndHandsItTheOriginAndHost()
+        {
+            // the sample has actions/ but no ConnectWrite: closed
+            var (closedApp, closed) = await Start("/");
+            await using (closedApp)
+            {
+                var r = await closed.PostAsync("/api/action", new StringContent("{\"name\":\"schedule_add\"}", Encoding.UTF8, "application/json"));
+                Assert.Equal((HttpStatusCode.NotFound, "{\"error\":\"このサーバーでは書き戻し（actions/）を使えません\"}"), (r.StatusCode, await r.Content.ReadAsStringAsync()));
+                using var schema = JsonDocument.Parse(await closed.GetStringAsync("/api/schema"));
+                Assert.False(schema.RootElement.TryGetProperty("actions", out _));
+            }
+            var dir = Directory.CreateTempSubdirectory("devbi-aspnet-write-").FullName;
+            Directory.CreateDirectory(Path.Combine(dir, "actions"));
+            File.WriteAllText(Path.Combine(dir, "actions", "mark.sql"), "-- param: id integer\n-- roles: *\n-- expect: 1\nUPDATE t SET a = 1 WHERE id = :id");
+            var log = new List<string>();
+            var builder = WebApplication.CreateBuilder();
+            builder.WebHost.UseTestServer();
+            var app = builder.Build();
+            app.Use((context, next) =>
+            {
+                context.User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, "CORP\\yamada") }, "test"));
+                return next(context);
+            });
+            app.MapDevBIApi("/reports", new DevBIApi(new DevBIOptions { Directory = dir, Connect = _ => null, ConnectWrite = _ => null, Log = log.Add }));
+            await app.StartAsync();
+            await using var running = app;
+            var client = app.GetTestClient();
+            async Task<(HttpStatusCode, string)> Post(params (string name, string value)[] headers)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, "/reports/api/action") { Content = new StringContent("{\"name\":\"mark\",\"params\":{\"id\":1}}", Encoding.UTF8, "application/json") };
+                foreach (var (name, value) in headers) request.Headers.Add(name, value);
+                var r = await client.SendAsync(request);
+                return (r.StatusCode, await r.Content.ReadAsStringAsync());
+            }
+            // another site's page: by Origin against the Host (TestServer's: localhost), or by the browser's Sec-Fetch-Site
+            var (status, body) = await Post(("Origin", "https://evil.example"));
+            Assert.Equal(HttpStatusCode.Forbidden, status);
+            Assert.Contains("ほかのサイトのページからの書き込みなので断りました（Origin: https://evil.example）", body);
+            Assert.Equal(HttpStatusCode.Forbidden, (await Post(("Sec-Fetch-Site", "cross-site"))).Item1);
+            // the same origin: on to the action, whose write connection the host does not give
+            const string missing = "{\"error\":\"actions/mark.sql は使えません。書き込み用の接続先がありません（DEVBI_WRITE_DB の接続を DevBIOptions.ConnectWrite で返します）\"}";
+            Assert.Equal((HttpStatusCode.NotFound, missing), await Post(("Origin", "http://localhost"), ("Sec-Fetch-Site", "same-origin")));
+            Assert.Equal((HttpStatusCode.NotFound, missing), await Post(("Origin", "http://localhost")));
+            Assert.Equal((HttpStatusCode.NotFound, missing), await Post());
+            Assert.Equal(HttpStatusCode.MethodNotAllowed, (await client.GetAsync("/reports/api/action")).StatusCode);
+            // listed for nobody: it cannot run here
+            using var listed = JsonDocument.Parse(await client.GetStringAsync("/reports/api/schema"));
+            Assert.Equal(0, listed.RootElement.GetProperty("actions").GetArrayLength());
+            // said once in the log, and each refusal recorded there (no ActionLog)
+            Assert.Single(log, l => l.StartsWith("actions/mark.sql: 書き込み用の接続先がないので", StringComparison.Ordinal));
+            Assert.Equal(new[] { 403, 403, 404, 404, 404 }, log.Where(l => l.StartsWith("書き戻し ", StringComparison.Ordinal)).Select(l => JsonDocument.Parse(l.Substring(5)).RootElement.GetProperty("status").GetInt32()));
+        }
+
+        [Fact]
+        public async Task AsksTheAppWhetherAWriteMayGoOnWhateverPathReachedIt()
+        {
+            var dir = Directory.CreateTempSubdirectory("devbi-aspnet-maywrite-").FullName;
+            Directory.CreateDirectory(Path.Combine(dir, "actions"));
+            File.WriteAllText(Path.Combine(dir, "actions", "mark.sql"), "-- param: id integer\n-- roles: *\n-- expect: 1\nUPDATE t SET a = 1 WHERE id = :id");
+            var asked = new List<string>();
+            var builder = WebApplication.CreateBuilder();
+            builder.WebHost.UseTestServer();
+            var app = builder.Build();
+            app.MapDevBIApi("/", new DevBIApi(new DevBIOptions { Directory = dir, Connect = _ => null, ConnectWrite = _ => null, Log = _ => { } }), mayWrite: context =>
+            {
+                asked.Add(context.Request.Path);
+                return Task.FromResult(context.Request.Headers["X-Token"] == "ok");
+            });
+            await app.StartAsync();
+            await using var running = app;
+            var client = app.GetTestClient();
+            async Task<(HttpStatusCode, string)> Post(string path, string? token = null)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = new StringContent("{\"name\":\"mark\",\"params\":{\"id\":1}}", Encoding.UTF8, "application/json") };
+                if (token != null) request.Headers.Add("X-Token", token);
+                var r = await client.SendAsync(request);
+                return (r.StatusCode, await r.Content.ReadAsStringAsync());
+            }
+            var refused = (HttpStatusCode.Forbidden, "{\"error\":\"" + DevBIApi.WriteRefused + "\"}");
+            Assert.Equal(refused, await Post("/api/action"));
+            Assert.Equal(refused, await Post("/api/action/"));
+            Assert.Equal(refused, await Post("/API/Action"));
+            // with it: on to the API (nobody is signed in here)
+            Assert.Equal(HttpStatusCode.Unauthorized, (await Post("/api/action/", "ok")).Item1);
+            // reads are not asked
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/schema")).StatusCode);
+            Assert.Equal(HttpStatusCode.MethodNotAllowed, (await client.GetAsync("/api/action")).StatusCode);
+            Assert.Equal(new[] { "/api/action", "/api/action/", "/API/Action", "/api/action/" }, asked);
+        }
+
+        [Fact]
         public async Task MapsTheServerSideTablesPaths()
         {
             var log = new List<string>();

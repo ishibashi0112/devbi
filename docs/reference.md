@@ -1358,7 +1358,7 @@ SELECT u.region AS region, u.dept AS dept, u.roles AS roles
 
 画面から自社のデータベースに書き込むときは、サーバーに置いた `actions/<名前>.sql` に、書き込む文を 1 つ書きます（1 つのファイルが 1 つの操作）。ブラウザが送るのは、操作の名前とパラメーターの値だけです。読み取りの `api/*.sql` とは、フォルダ（`actions/`）、口（`POST …/api/action`）、データベースのユーザー（`DEVBI_WRITE_DB`）を分けます。`actions/` がなければ、今までと同じ読み取りだけのサーバーです。設計の考え方は [設計書](design/write-back.md) にあります。
 
-今は、Node のサーバー（`createApiHandler`、`devbi-serve`、開発サーバー）の API と、SQLite・PostgreSQL・SQL Server・Oracle・MySQL への書き込み、画面の部品（[表の行のボタンと入力のタイル、予定表](#画面から書き込む表の行のボタンと入力のタイル)）までです。C# のサーバーは、このあと足します（[設計書の作る順番](design/write-back.md#13-作る順番pr-の分け方)。それまでは、入力のタイルに「このサーバーは入力に対応していません」と出ます）。
+Node のサーバー（`createApiHandler`、`devbi-serve`、開発サーバー）は SQLite・PostgreSQL・SQL Server・Oracle・MySQL に、ASP.NET（C#）のサーバーは SQL Server に書けます（[ASP.NET で書き込む](#aspnet-で書き込む書き戻し)）。画面の部品は [表の行のボタンと入力のタイル、予定表](#画面から書き込む表の行のボタンと入力のタイル) です。
 
 ```sql
 -- 訪問の結果を入れる。担当の本人だけ。
@@ -1474,7 +1474,7 @@ POST …/api/action
 | 読み取り | `DEVBI_DB`、`DEVBI_DB_<名前>` | SELECT だけ |
 | 書き込み | `DEVBI_WRITE_DB`、`DEVBI_WRITE_DB_<名前>` | 入力用の表への INSERT・UPDATE（要るときだけ DELETE）、決めたストアドプロシージャの EXECUTE。SELECT は `WHERE` で読む表だけ |
 
-- `actions/*.sql` は、書き込み用の変数だけを使います。**`DEVBI_DB` には戻りません。** その変数がなければ、その操作は使えません（`api/schema` に出さず、呼ぶと `404`。サーバーのログに 1 度だけ理由を出す）。
+- `actions/*.sql` は、書き込み用の変数だけを使います。**`DEVBI_DB` には戻りません。** その変数がなければ、その操作は使えません（`api/schema` に出さず、呼ぶと `404`。サーバーのログに 1 度だけ理由を出す）。ASP.NET（C#）では、この名前から `DevBIOptions.ConnectWrite` が接続を返します。
 - 読み取りと同じ、SQLite・PostgreSQL・SQL Server・Oracle・MySQL（MariaDB）に書けます。
 - 書き方は読み取りの[接続先](#接続先)と同じです（`sqlite:db/work.sqlite`、`postgres://…`）。SQLite は、読み取りと同じファイルでもかまいません（読み取りは読み取り専用で開くため）。ファイルがなければ作らずにエラーです。
 - **開発サーバーの `.env.local` は、開発用のデータベースを指します。** 開発サーバーで画面を試すだけで、本物のデータが変わるためです。
@@ -1489,7 +1489,7 @@ POST …/api/action
 | MySQL・MariaDB | `START TRANSACTION`。表は InnoDB が要る（MyISAM は取り消せません） | `--timeout` で止めて（`KILL QUERY`）取り消す |
 
 - 止めると決めたあとは、文がちょうど終わっていても確定しません（取り消して、時間切れのエラー）。
-- 書き込みの接続は、接続先ごとに 4 本までです。同時に 5 つ目の書き込みが来ると、どれかが終わるまで待ちます。Oracle で止まらない文が 4 つ残ると、その文が終わるまで、ほかの書き込みは `503` です。
+- Node のサーバーの書き込みの接続は、接続先ごとに 4 本までです。同時に 5 つ目の書き込みが来ると、どれかが終わるまで待ちます。Oracle で止まらない文が 4 つ残ると、その文が終わるまで、ほかの書き込みは `503` です（ASP.NET では ADO.NET の接続プールが数を決めます）。
 - 文は 1 つだけ送ります。PostgreSQL には 2 つ目の文を断る形（拡張問い合わせ。`pg` は 8.12 以降が要ります）で、MySQL にはプリペアドステートメントで送ります。Oracle も 1 つの文しか実行しません。SQL Server は続けて書いた文をすべて実行するので、上の「断るもの」で止めます。そのうえで、SQL Server の文が結果の行を返したら（`OUTPUT` 句の 1 つと、`EXEC` のプロシージャの結果は別）、2 つ目の文があったとみて、取り消してエラーにします。行を返すトリガー（SQL Server では古い書き方）があっても、このエラーになります。
 - 変わった行の数は、条件に合った行の数です（MySQL も、同じ値に変えた行を数えます）。トリガーが変えた行は数えません。
 - ブラウザが途中でやめても、書き込みは最後まで行って確定（か取り消し）します。
@@ -1508,7 +1508,8 @@ POST …/api/action
 
 - `Content-Type: application/json` だけを受け付けます（ほかは `415`）。ほかのサイトのフォームからは送れず、スクリプトから送るとブラウザが先にサーバーに確かめ、DevBI は許さないためです。
 - ブラウザの `Sec-Fetch-Site` が `same-origin` でなければ `403` です。それを送らない古いブラウザでは、`Origin` がリクエストの宛先（`Host`）と同じでなければ `403` です。どちらもないリクエスト（ブラウザでないもの）は通します。
-- 埋め込みで、ほかのオリジンのページから書くときは、そのオリジンを `allowedOrigins`（`devbi-serve` は `--allowed-origin`）に書きます。
+- 埋め込みで、ほかのオリジンのページから書くときは、そのオリジンを `allowedOrigins`（`devbi-serve` は `--allowed-origin`、ASP.NET は `DevBIOptions.AllowedOrigins`）に書きます。
+- ホストの偽造防止トークン（CSRF トークン）も使えます。`api/schema` の答えで `XSRF-TOKEN` という Cookie（スクリプトから読めるもの）を渡しておくと、画面は書き込み（`api/action`）のたびに、その値を `X-XSRF-TOKEN` ヘッダーで送ります（ページと同じオリジンの API にだけ。ほかのオリジンには送りません）。ほかの名前のトークンは `mount` の `fetch` でヘッダーに足します。ASP.NET での形は [偽造防止トークン（ASP.NET Core）](#偽造防止トークンaspnet-core) と [（WebForms・MVC 5）](#偽造防止トークンwebformsmvc-5) にあります。
 
 #### 記録
 
@@ -1520,7 +1521,7 @@ POST …/api/action
 
 - `at` はサーバーの時間帯の時刻、`params` は送られた値（文字は 1 つにつき 200 文字まで、パラメーターは 100 個まで）です。`-- log: no-values` の操作（と、読めなかった操作）は、`params` の代わりに `names`（パラメーターの名前だけ）です。断ったものには `error` が付きます。
 - `-- log: no-values` の操作では、`error` にも値を書きません。値が合わない `400` は「パラメーター ids の値が合いません」とだけ書き（送った人への答えには値が入ります）、`422` と `500` はデータベースの文を書きません。ただし、`500` のときのサーバーのログには、データベースのエラーの文がそのまま出ます（値が入ることがあります）。
-- 書く先は、`devbi-serve --action-log <ファイル>`（1 行ずつ足していく）、Node の `actionLog(entry)` です。どちらもなければ、サーバーのログに `書き戻し {…}` の 1 行で書きます。
+- 書く先は、`devbi-serve --action-log <ファイル>`（1 行ずつ足していく）、Node の `actionLog(entry)`、ASP.NET の `DevBIOptions.ActionLog` です。なければ、サーバーのログに `書き戻し {…}` の 1 行で書きます。
 - 記録はブラウザには返しません。データベースの中にも残したいときは、SQL に `updated_by = :user.id` を書くか、データベースのトリガーで履歴の表に書きます。
 
 #### 画面から書き込む（表の行のボタンと入力のタイル）
@@ -2255,12 +2256,12 @@ GRANT SELECT ON dbo.Subscriptions (Report_OID, DeliveryExtension, EventType) TO 
 
 | プロジェクト | 中身 |
 | --- | --- |
-| `dotnet/src/DevBI.Server` | API の本体。`api/*.sql` を読んで確かめ、SQL Server で実行し、Arrow で返す。Web の仕組みには依存しない（netstandard2.0 と net10.0。.NET Framework 4.7.2 以降でも動く） |
+| `dotnet/src/DevBI.Server` | API の本体。`api/*.sql` を読んで確かめ、SQL Server で実行し、Arrow で返す。[書き戻し](#aspnet-で書き込む書き戻し)の `actions/*.sql` も。Web の仕組みには依存しない（netstandard2.0 と net10.0。.NET Framework 4.7.2 以降でも動く） |
 | `dotnet/src/DevBI.Server.AspNetCore` | ASP.NET Core（.NET 10）用。`app.MapDevBIApi(...)` |
 | `dotnet/src/DevBI.Server.SystemWeb` | .NET Framework の ASP.NET（WebForms、MVC 5）用。`DevBIHttpHandler`（`IHttpHandler`） |
-| `dotnet/samples/DevBI.Sample` | サンプル（`examples/sales`）を `devbi-serve` の代わりに ASP.NET Core で出す |
+| `dotnet/samples/DevBI.Sample` | サンプル（`examples/sales`）を `devbi-serve` の代わりに ASP.NET Core で出す。書き戻しと偽造防止トークンの形も（ログインはないので、試すときだけ決まった人にする `DevBI:TryUser` がある） |
 
-NuGet にはまだ出していません。アプリのソリューションにプロジェクトを足して参照するか、`DevBI.Server` の 11 の `.cs` をアプリにコピーして、NuGet で `Apache.Arrow` と（.NET Framework では）`System.Text.Json` を入れます。コピーするときは、C# 8 以降の書き方を使っているので、古い形式の `.csproj`（.NET Framework の既定は C# 7.3）に `<LangVersion>latest</LangVersion>` を足します（Visual Studio 2019 以降）。
+NuGet にはまだ出していません。アプリのソリューションにプロジェクトを足して参照するか、`DevBI.Server` の 14 の `.cs` をアプリにコピーして、NuGet で `Apache.Arrow` と（.NET Framework では）`System.Text.Json` を入れます。コピーするときは、C# 8 以降の書き方を使っているので、古い形式の `.csproj`（.NET Framework の既定は C# 7.3）に `<LangVersion>latest</LangVersion>` を足します（Visual Studio 2019 以降）。
 
 ### ASP.NET Core
 
@@ -2313,6 +2314,7 @@ protected void Application_Start(object sender, EventArgs e)
 - `dist/` は `~/Scripts/devbi/` に置きます。埋め込みの API の既定の場所（`devbi-embed.js` と同じ場所の `api/`）が `~/Scripts/devbi/api/` なので、`data-devbi-api` は要りません。
 - `api/*.sql` は `App_Data` の下に置きます。IIS は `App_Data` のファイルを配りません。
 - IIS の統合パイプライン（既定）で、`web.config` に `<httpRuntime targetFramework="4.5" />` 以降があるアプリで動きます（Visual Studio で作ったアプリにはあります）。`System.Data.SqlClient` でも `Microsoft.Data.SqlClient` でもかまいません。
+- 書き戻しで偽造防止トークンを確かめるときは、`DevBIHttpHandler` を継いだ型を書きます（[偽造防止トークン（WebForms・MVC 5）](#偽造防止トークンwebformsmvc-5)）。
 - MVC 5 のアプリでは、既定のルート（`{controller}/{action}/{id}`）が `web.config` のハンドラーより先に `Scripts/devbi/api/query` をつかむので、`RouteConfig` の `MapRoute` より前に `routes.IgnoreRoute("Scripts/devbi/api/{*pathInfo}");` を足します。
 - `web.config` の `<httpErrors existingResponse="Replace">` は、API の日本語のエラーも IIS のエラーページに置き換えます。その設定があるときは、`location` の中で `<httpErrors existingResponse="PassThrough" />` にします。
 - 古い形式のプロジェクト（`packages.config`）で `System.Text.Json` を入れると、NuGet が `web.config` にバインド リダイレクトを足します。足されていないと「アセンブリが見つからない」エラーになるので、そのときは NuGet で入れ直します。
@@ -2322,6 +2324,96 @@ protected void Application_Start(object sender, EventArgs e)
 接続文字列に `Integrated Security=true`（`Server=db01;Database=sales;Integrated Security=true;TrustServerCertificate=true`）と書くと、Windows のアカウントで SQL Server につながります。IIS では、アプリケーション プールのアカウント（`IIS AppPool\<プール名>`、ほかのコンピューターの SQL Server からは `<ドメイン>\<Web サーバー名>$`）です。そのアカウントに、読ませる表の SELECT の権限だけを付けます。利用者ひとりひとりのアカウントではつなぎません（人ごとに見える行は、[行レベル制御](#利用者ごとに見える行を変える行レベル制御)で `api/*.sql` の中で絞ります）。
 
 `<identity impersonate="true" />` にしている WebForms のアプリでは、開いた利用者のアカウントでつながることがあります。そのときは利用者ごとの権限になり、ほかのコンピューターの SQL Server には Kerberos の委任の設定が要ります。アプリケーション プールのアカウントでつなぐなら、SQL Server 認証のユーザーを使うのがかんたんです。
+
+### ASP.NET で書き込む（書き戻し）
+
+[書き戻し](#データベースに書き込む書き戻し)の `actions/*.sql` を、ASP.NET のアプリでも動かせます（SQL Server だけ）。`DevBIOptions.ConnectWrite` に、書き込み用の接続を返す関数を渡すと開きます。渡さなければ、今までと同じ読み取りだけの API です（`api/schema` に `actions` がなく、`api/action` は `404`）。
+
+```csharp
+var api = new DevBIApi(new DevBIOptions
+{
+    // devbi/api/*.sql と devbi/actions/*.sql。wwwroot の外に置く
+    Directory = Path.Combine(builder.Environment.ContentRootPath, "devbi"),
+    Connect = name => builder.Configuration.GetConnectionString(name) is { Length: > 0 } cs ? new SqlConnection(cs) : null,
+    // DEVBI_WRITE_DB（-- connection: erp なら DEVBI_WRITE_DB_ERP）。入力用の表にだけ書けるログインにする
+    ConnectWrite = name => builder.Configuration.GetConnectionString(name) is { Length: > 0 } cs ? new SqlConnection(cs) : null,
+    // 操作ごとの記録（だれが、いつ、どの操作を、どの値で、何行）
+    ActionLog = entry => app.Logger.LogInformation("書き戻し {Action} {User} {Status} {Entry}", entry.Action, entry.User, entry.Status, entry.ToJson()),
+});
+```
+
+- 書き込みには、いつもログインした人が要ります（`HttpContext.User`。Windows 認証なら `CORP\yamada` と AD のグループ）。`-- roles:` の役割は `User.IsInRole` で確かめます。
+- `actions/` は `api/` と同じく、ブラウザに配らない場所（`wwwroot` の外、`App_Data`）に置きます。
+- 書き込みの接続は、読み取りの接続とは別のログインにします（[接続先](#接続先devbi_write_db)の表の権限）。`Integrated Security=true` なら、アプリケーション プールのアカウントにその権限を付けます。
+
+#### 偽造防止トークン（ASP.NET Core）
+
+DevBI は、ほかのサイトのページからの書き込みを `Sec-Fetch-Site`・`Origin` で断ります（[ほかのサイトから書かせない](#ほかのサイトから書かせない)）。そのうえで ASP.NET Core の偽造防止トークン（`IAntiforgery`）も確かめるときは、次のようにします（`dotnet/samples/DevBI.Sample/Program.cs`）。
+
+```csharp
+builder.Services.AddAntiforgery(o => o.HeaderName = "X-XSRF-TOKEN");
+// …
+var antiforgery = app.Services.GetRequiredService<IAntiforgery>();
+app.Use((context, next) =>
+{
+    // 画面は書く前に api/schema を読む。そのときに、スクリプトから読める Cookie でトークンを渡す
+    if (HttpMethods.IsGet(context.Request.Method) && context.Request.Path.Equals("/reports/api/schema"))
+    {
+        var tokens = antiforgery.GetAndStoreTokens(context);
+        context.Response.Cookies.Append("XSRF-TOKEN", tokens.RequestToken!, new CookieOptions { HttpOnly = false, SameSite = SameSiteMode.Strict, Secure = context.Request.IsHttps });
+    }
+    return next(context);
+});
+// 書き込み（POST api/action）は、トークンが合うときだけ API に渡す
+app.MapDevBIApi("/reports", api, mayWrite: antiforgery.IsRequestValidAsync).RequireAuthorization();
+```
+
+- `MapDevBIApi` の `mayWrite` は、書き込みを API に渡してよいかを答える関数です。`false` なら API に渡さず、`DevBIApi.WriteRefused`（「書き込みの確認（偽造防止のトークン）が合わないので断りました。…」）の `403` を返します。`api/action` の口そのもので確かめるので、`api/action/` のような別の書き方の URL でも抜けられません（パスを比べるミドルウェアで確かめると、抜けられることがあります）。
+- DevBI の画面は、`XSRF-TOKEN` の Cookie があれば、書き込みのたびにその値を `X-XSRF-TOKEN` ヘッダーで送ります。`mount` の `fetch` は要りません。
+- トークンはログインした人のものです。別の人でログインし直したら、ページを読み直します（画面は開いたときに `api/schema` を読みます）。
+- `mayWrite` は API の確かめより先なので、トークンのない書き込みは、ログインしていなくても、書き戻しが閉じていても `403` です。
+- ホストがほかのところで断るときは、`DevBIApi.ErrorResponse(status, message)` で API と同じ形（`{"error": …}`）の答えを返せます。画面は入力の箱にその文を出します。
+
+#### 偽造防止トークン（WebForms・MVC 5）
+
+`DevBIHttpHandler` を継いで `MayWrite` でトークンを確かめ、`web.config` の `type` にはその型を書きます。`false` なら API に渡さず、上と同じ文の `403` を返します。
+
+```csharp
+using System.Web;
+using System.Web.Helpers;
+using DevBI.Server.SystemWeb;
+
+public class DevBIHandler : DevBIHttpHandler
+{
+    protected override bool MayWrite(HttpContext context)
+    {
+        try
+        {
+            AntiForgery.Validate(context.Request.Cookies[AntiForgeryConfig.CookieName]?.Value, context.Request.Headers["RequestVerificationToken"]);
+            return true;
+        }
+        catch (HttpAntiForgeryException)
+        {
+            return false;
+        }
+    }
+}
+```
+
+ページには、MVC 5 のビューなら `@Html.AntiForgeryToken()`、WebForms なら `<%= System.Web.Helpers.AntiForgery.GetHtml() %>` でトークンを出し（`__RequestVerificationToken` の隠し欄と Cookie）、`mount` の `fetch` でヘッダーに足します。トークンは、ページと同じオリジンの API にだけ送ります。
+
+```js
+const token = document.querySelector("input[name=__RequestVerificationToken]").value;
+mount("#schedule", {
+  dashboard: "schedule",
+  fetch: (url, init) =>
+    new URL(url, location.href).origin === location.origin
+      ? fetch(url, { ...init, headers: { ...init?.headers, RequestVerificationToken: token } })
+      : fetch(url, init),
+});
+```
+
+`MayWrite` は、メソッドが POST の `api/action` のたびに（API の確かめより先に）呼ばれます。
 
 ### `DevBIOptions`
 
@@ -2336,8 +2428,11 @@ protected void Application_Start(object sender, EventArgs e)
 | `RequireUser` | 行レベルのモードにする（[行レベル制御](#aspnetcでログインした人を渡す)）。既定は `false`（ファイルの中身で決まる） |
 | `UserCache` | `access/user.sql` の結果を覚えておく時間。既定は 60 秒。`TimeSpan.Zero` で毎回読む |
 | `QueueTimeout` | サーバーで絞る表（`api/rows`・`api/values`・`api/aggregate`、絞り込みを付けた `api/query`）で、同じ人の 4 つめからの SQL が順番を待つ時間。既定は 30 秒で、過ぎると `503`（`devbi-serve` の `queueTimeoutMs`） |
+| `ConnectWrite` | [書き戻し](#aspnet-で書き込む書き戻し)の接続の名前（`DEVBI_WRITE_DB`、`DEVBI_WRITE_DB_ERP` など）から、新しい、まだ開いていない `DbConnection` を返す関数。その名前の接続がないときは `null`（その操作は `api/schema` に出さず、呼ぶと `404`）。`Connect` の接続は使わない。渡さなければ書き戻しは閉じたまま（`api/schema` に `actions` がなく、`api/action` は `404`） |
+| `ActionLog` | 書き戻しの操作ごとの[記録](#記録)（`ActionLogEntry`。`ToJson()` で `devbi-serve` の記録と同じ 1 行の JSON）を受け取る関数。断ったものも来る。既定は `Log` に `書き戻し {…}` の 1 行。関数がエラーを投げても、書き込みはそのまま（`Log` に `ActionLog: …`） |
+| `AllowedOrigins` | ほかのオリジンのページから書かせるときの、そのオリジン（`https://portal.example.local`）。オリジンとして読めないものは、`DevBIApi` を作るときに `ArgumentException` |
 
-`api.RunAsync(name, parameters)` で SQL を 1 つ実行できます（戻り値は Arrow のバイト列と行数。複数の値のパラメーターには `string[]` などの配列を渡します。ログインした人として実行するときは `api.RunAsync(name, parameters, user)`）。`Dataset.Parse(name, text)` の `Parameters` と `Key` で、`-- param:` と `-- key:` の中身を読めます。`api.HandleAsync(request)` は HTTP の 1 回分で、ほかの Web の仕組みにつなぐときに使います（パスから `schema`・`query`・`rows`・`values`・`aggregate` を取るのは `DevBIApi.ActionOf(path)`。`ApiRequest.Client` には接続元のアドレスを入れます。ログインしていない人の、サーバーで絞る表の順番に使います）。
+`api.RunAsync(name, parameters)` で SQL を 1 つ実行できます（戻り値は Arrow のバイト列と行数。複数の値のパラメーターには `string[]` などの配列を渡します。ログインした人として実行するときは `api.RunAsync(name, parameters, user)`）。`Dataset.Parse(name, text)` の `Parameters` と `Key` で、`-- param:` と `-- key:` の中身を読めます。`api.HandleAsync(request)` は HTTP の 1 回分で、ほかの Web の仕組みにつなぐときに使います（パスから `schema`・`query`・`rows`・`values`・`aggregate`・`action` を取るのは `DevBIApi.ActionOf(path)`。`ApiRequest.Client` には接続元のアドレスを入れます。ログインしていない人の、サーバーで絞る表の順番に使います。書き戻しには `ApiRequest.Origin`・`SecFetchSite`・`Host` に、リクエストの `Origin`・`Sec-Fetch-Site`・`Host` ヘッダーを入れます）。`api.RunActionAsync(name, parameters, user)` で書き戻しの操作を 1 つ実行できます（`api/action` と同じ確かめと記録。ほかのサイトからかどうかは確かめません。変わった行の数を返し、ストアドプロシージャでは `null`。`ApiException`（`409` は `ActionConflictException` で、変わるはずだった行の数が `Rows`）か `DatasetException`、`user` の属性が読めないときは `ArgumentException` を投げます）。
 
 ### `devbi-serve` との違い
 
@@ -2349,6 +2444,10 @@ protected void Application_Start(object sender, EventArgs e)
 - サーバーで絞る表（[API の形](#api-の形)の `api/rows` など）は、同じ SQL、同じメッセージで答えます（`packages/server/test/csharp.test.ts` が、`devbi-serve` と同じ例を C# の見本に流して比べます）。違うのは次の 2 つです。
   - 接続先ごとに同時に 4 つまでの決まりはありません。ADO.NET の接続プール（接続文字列の `Max Pool Size`、既定 100）が数を決めます。同じ人の SQL が同時に 3 つまでなのは同じです。
   - ブラウザが要求をやめると、SQL Server でも SQL を止めて、ログに「止めました」と書きますが、`499` は返しません（ASP.NET が要求を `OperationCanceledException` で終わらせます。だれも読まない答えです）。
+- 書き戻し（`api/action`）は、確かめること、その順番、状態コード、メッセージ、記録が `devbi-serve` と同じです（書ける文の確かめ方と、パラメーターの値の確かめ方は、`packages/server/test/fixtures/sqlserver-cases.json` で Node と比べています）。違うのは次の 3 つです。
+  - 書き込みの数の決まり（接続先ごとに 4 本、Oracle の `503`）はありません。ADO.NET の接続プールが数を決めます。
+  - C# の名前を書いた文: 書き込みの接続先がないとき（「DEVBI_WRITE_DB の接続を DevBIOptions.ConnectWrite で返します」）、ほかのサイトのページを断るときの案内（「DevBIOptions.AllowedOrigins に書きます」）、時間切れの案内（「DevBIOptions.Timeout で延ばせます」）。
+  - ホストが偽造防止トークンで断った書き込み（`mayWrite`、`MayWrite`）は、API の確かめより先に `403` になり、API に届かないので `ActionLog` には残りません。アプリのログに書きます。
 
 ## Next.js に置く
 
@@ -2520,7 +2619,7 @@ Sys.WebForms.PageRequestManager.getInstance().add_endRequest(() => window.DevBI?
 
 - `read_api` を使うダッシュボードには、読み取り API が要ります。`devbi-serve` を同じサーバーで動かすか、アプリに同じ形の API（[API の形](#api-の形)）を足して、`data-devbi-api` でその場所を指します。ASP.NET のアプリには、[C# の見本](#aspnetcで-api-を出す)をそのまま足せます。
 - アプリのログイン（Cookie、Windows 認証）は、同じオリジンならそのまま API に届きます。
-- CSRF のトークンなど、ヘッダーが要るときは `mount` の `fetch` で足します。
+- CSRF のトークンなど、ヘッダーが要るときは `mount` の `fetch` で足します。ただし、`XSRF-TOKEN` という Cookie で渡すトークンは、画面が書き込みのたびに `X-XSRF-TOKEN` ヘッダーで送るので、`fetch` は要りません（[ほかのサイトから書かせない](#ほかのサイトから書かせない)）。
 
 ```js
 mount("#report", { dashboard: "sales", fetch: (url, init) => fetch(url, { ...init, headers: { ...init?.headers, "X-CSRF-Token": token } }) });

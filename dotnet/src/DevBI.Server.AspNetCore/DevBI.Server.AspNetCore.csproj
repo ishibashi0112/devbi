@@ -1,10 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- app.MapDevBIApi("/reports", api): DevBI's read-only API in an ASP.NET Core app. -->
+  <!-- app.MapDevBIApi("/reports", api): DevBI's API in an ASP.NET Core app. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>DevBI.Server.AspNetCore</RootNamespace>
-    <Description>DevBI's read-only API for ASP.NET Core.</Description>
+    <Description>DevBI's API for ASP.NET Core.</Description>
   </PropertyGroup>
 
   <ItemGroup>

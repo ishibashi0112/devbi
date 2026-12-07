@@ -242,7 +242,7 @@ EXEC dbo.reserve_stock @order_no = :order_no, @user = :user.id
 
 1. `Content-Type: application/json` だけを受け付ける（今の `api/query` と同じ。ほかのサイトのフォームからは送れず、スクリプトから送るとブラウザが先に確かめる）。
 2. ブラウザの `Sec-Fetch-Site`（なければ `Origin` と宛先の `Host`）が同じオリジンでなければ `403`。埋め込みでほかのオリジンから呼ぶときは、`allowedOrigins` に書いたものだけを通す。（作ったときに順を入れ替えました。`Sec-Fetch-Site` はブラウザが決めて、ページからは変えられず、プロキシの後ろで `Host` が変わっても正しいため）
-3. ホストの CSRF のトークンは、今の `mount` の `fetch` でヘッダーに足せる（ASP.NET の偽造防止トークンなど）。C# の見本は、トークンを確かめる形にする。
+3. ホストの CSRF のトークンは、今の `mount` の `fetch` でヘッダーに足せる（ASP.NET の偽造防止トークンなど）。C# の見本は、トークンを確かめる形にする。（作ったときに足しました: `XSRF-TOKEN` の Cookie で渡したトークンは、画面が書き込みのたびに `X-XSRF-TOKEN` ヘッダーで送る。`fetch` は要らない）
 
 ### 6.5 記録
 
@@ -446,7 +446,13 @@ await run({ id: r.id, version: r.version, result: "受注見込み" }); // → {
    - GUI エディタで入力のタイルを足すこと、入力のタイルを「コードにする」こと、`pnpm gen` が操作のパラメーターに型を付けること（7.5）は、8 に回した。
    - `examples/sales` の見本は「担当者の予定」に、予定を足す入力のタイルと、直す・消す・まとめて消すボタンの表。開発サーバーだけが `.env.development` で作業用のコピー `db/work.sqlite` を読み書きし（`vite.config.ts` が初めに作る。git に入れない。自分のデータベースで試すときは `.env.development.local`）、`devUsers` は yamada（役割「予定の入力」）と tanaka（見るだけ）。`devbi-serve` とビルドしたサイトは今までどおり読むだけ。`copy-db` は `schedules.id` をデータベースが番号を振る列にする（SQL Server は IDENTITY、Oracle は IDENTITY、MySQL は AUTO_INCREMENT）。見本の書き込みの e2e は、`DEVBI_DB` と `DEVBI_WRITE_DB` を写した先にすると、SQL Server・Oracle・MySQL でも通る（手元で確かめた。CI は SQLite だけ）。
 5. **表の中で直す**（spreadsheet-grid の編集、行ごとの実行、貼り付け）。
-6. **C#**: `api/action`、偽造防止トークン、パリティのテスト。
+6. **C#**: `api/action`、偽造防止トークン、パリティのテスト。 **作りました。** 作るときに決めたこと:
+   - 書き戻しは `DevBIOptions.ConnectWrite`（書き込みの接続を返す関数）を渡したときだけ開く。Node は `actions/` があれば開くが、C# はアプリに組み込むので、関数を足すまでは今までと同じ読み取りだけの API にした。読み取りの `Connect` には戻らない。
+   - 確かめること、その順番（書き込みの接続を開くのは、ファイルを読み進める前）、状態コード、メッセージ、記録の形は Node と同じ。書ける文、`insertsOneRow`、`actions/*.sql` の読み方（`max`・`min`、`-- expect:`、`-- log:`）、送られた値の確かめ方、ほかのサイトの確かめ方は、`sqlserver-cases.json` に Node の答えを書き出して C# と比べる。違うのは、接続先がないとき、ほかのサイトを断るとき、時間切れの案内の文（C# の名前を書く）と、同時に書ける数の決まりがないこと（ADO.NET の接続プールが決める）。
+   - 変わった行の数は、SqlClient の `StatementCompleted` で最後の文の数を取る（Node と同じく、トリガーの数は前に来る）。ライブラリは SqlClient を参照しないので、`SqlException` の番号と `StatementCompleted` は名前で読む（Microsoft.Data.SqlClient でも System.Data.SqlClient でも動く）。
+   - 偽造防止トークンは、ライブラリに入れず、見本とドキュメントに書く（ホストによって方式が違うため）。画面は `XSRF-TOKEN` の Cookie があれば `X-XSRF-TOKEN` ヘッダーで送る（ASP.NET Core の SPA 向けの形。同じオリジンの API にだけ）。ASP.NET Core の見本は `api/schema` でトークンを渡し、`MapDevBIApi` の `mayWrite` で確かめる（`api/action` の口そのもので確かめる。パスを比べるミドルウェアでは、`api/action/` で抜けられた。別の目のレビューで見つかった）。WebForms・MVC 5 は `DevBIHttpHandler.MayWrite` を継いで確かめる。ホストが断った書き込みは API の確かめより先に `403` で、`ActionLog` には残らない（アプリのログに書く）。
+   - ホストが API と同じ形のエラーを返せるように `DevBIApi.ErrorResponse` を、Node の `action()` に当たる `RunActionAsync` を足した。
+   - 見本にはログインがないので、試すときだけ `DevBI:TryUser`・`DevBI:TryRoles` で、すべてのリクエストを決まった人にする（`ASPNETCORE_ENVIRONMENT=Development` のときだけ。ほかでは起動しない）。CI では、C# のテスト（SQL Server に書く例と、Node と同じ答えかの比べ）と、見本のトークンの確かめ（`csharp.test.ts`）を流す。
 7. **Next.js の見本と deploying.md**（データベースのユーザーと権限、CSRF、開発用のデータベース、記録）。
 8. **`devbi-check`・`pnpm gen`・GUI エディタ・管理画面**。
 

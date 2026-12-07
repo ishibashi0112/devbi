@@ -5,7 +5,11 @@
 import { describe, expect, it } from "vitest";
 import {
   accessLines,
+  actionValues,
   bindParameters,
+  crossSiteProblem,
+  parseAction,
+  writeStatement,
   connectionOf,
   parameters,
   parseDataset,
@@ -18,6 +22,7 @@ import {
   type DevBIUser,
 } from "../src/index.js";
 import { tableUserOf } from "../src/access.js";
+import { insertsOneRow } from "../src/sqltext.js";
 import type { ColumnType } from "../src/result.js";
 import { ServerSideSql, wrappedStatement, type ColumnInfo } from "../src/server-side.js";
 import { tailOf, wrapParts } from "../src/wrap.js";
@@ -671,6 +676,202 @@ function serverSideStatement(c: SsCase): { sql: string; values: unknown[] } | { 
   }
 }
 
+// Write-back (actions/*.sql): what a statement may be, and how a file and the values sent for it are read.
+const writes = [
+  "INSERT INTO t (a) VALUES (:a)",
+  "insert into t select * from u where x = 1",
+  "UPDATE t SET a = 1 WHERE id = :id",
+  "UPDATE t SET a = (SELECT b FROM u WHERE u.id = t.id) WHERE 1 = 1",
+  "DELETE FROM t WHERE id IN (:ids)",
+  "MERGE INTO t USING s ON (t.id = s.id) WHEN MATCHED THEN UPDATE SET a = s.a WHEN NOT MATCHED THEN INSERT (id, a) VALUES (s.id, s.a)",
+  "EXEC dbo.reserve_stock @order_no = :order_no, @user = :user.id",
+  "EXECUTE dbo.p",
+  "UPDATE t SET [begin] = 1 WHERE id = :id",
+  "UPDATE t SET t.backup = 1 WHERE t.id = :id",
+  "UPDATE t SET \"drop\" = 'DELETE; CREATE', o.update_date = 1 /* GRANT */ WHERE id = :id -- TRUNCATE",
+  "SELECT * FROM t",
+  "WITH a AS (SELECT 1) UPDATE t SET x = 1 WHERE 1 = 1",
+  "",
+  "-- 何もない",
+  "(UPDATE t SET a = 1 WHERE 1 = 1)",
+  "CALL p()",
+  "UPDATE t SET a = 1 WHERE id = 1 DROP TABLE t",
+  "DELETE FROM t WHERE id = 1 COMMIT",
+  "INSERT INTO t SELECT * FROM OPENROWSET('SQLNCLI', 'x', 'SELECT 1')",
+  "EXEC master..xp_cmdshell 'dir'",
+  "EXEC sys.sp_executesql N'DELETE FROM t'",
+  "EXEC ('DELETE FROM t')",
+  "EXEC 'DELETE FROM t'",
+  "EXEC",
+  "UPDATE t SET a = 1 WHERE id = 1; DELETE FROM t WHERE 1 = 1",
+  "UPDATE t SET a = 1 WHERE id = 1 DELETE FROM u WHERE 1 = 1",
+  "INSERT INTO t VALUES (1) EXEC p",
+  "UPDATE t SET a = 1 WHERE id = 1 SET XACT_ABORT OFF",
+  "UPDATE t SET a = 1 WHERE id = 1 SELECT * FROM secret",
+  "DELETE FROM t WHERE id = 1 WAITFOR DELAY '00:00:10'",
+  "UPDATE t SET a = 1 WHERE id = 1 IF 1 = 1 PRINT 'x'",
+  "EXEC dbo.p @a = 1 DISABLE TRIGGER tr ON t",
+  "INSERT INTO t (a) VALUES (1) SET IDENTITY_INSERT t ON",
+  "UPDATE t SET a = (SELECT MAX(b) FROM u), c = 2 WHERE id = 1",
+  "INSERT INTO t (a) SELECT a FROM u UNION ALL SELECT b FROM v",
+  "INSERT INTO t (a) SELECT a FROM u ORDER BY a OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY",
+  "UPDATE t SET a = 1 /* old /* note */ WHERE id = 1 */",
+  "UPDATE t SET a = 1 /* /* */ ' */ WHERE id = 1 DELETE FROM t WHERE 1 = 1 -- '",
+  "UPDATE t SET a = 1 WHERE id = 1DROP TABLE t",
+  "UPDATE t SET a = 1 WHERE id = 1e1SELECT * FROM u",
+  "UPDATE t SET a = 1 WHERE id = 1eSET XACT_ABORT OFF",
+  "UPDATE t SET a = 1 WHERE id = 0xTRUNCATE TABLE t",
+  "UPDATE t SET a = 1 WHERE id = $1DELETE FROM t WHERE 1 = 1",
+  "UPDATE t SET a = 1 WHERE id = 1 - ¥DELETE FROM t WHERE 1 = 1",
+  "UPDATE t SET a = 1 WHERE id = 1.DELETE FROM t WHERE 1 = 1",
+  "UPDATE t SET a = 1 WHERE id = 1​DELETE FROM t WHERE 1 = 1",
+  "UPDATE t SET a = 1 WHERE id = 1\u0085DELETE FROM t WHERE 1 = 1",
+  "UPDATE t SET 受注DELETE = 1, a1SET = 2 WHERE id = 1",
+  "EXEC [sp_executesql] N'DROP TABLE t'",
+  "EXEC [master].[sys].[xp_cmdshell] 'dir'",
+  'EXEC "sp_MSforeachtable" \'x\'',
+  "EXEC sp_OACreate 'x', 1",
+  ...["1", "N'x'", ":id", "[c]", "f(x)", "NULL", "CASE WHEN 1 = 1 THEN 1 END", "@@ROWCOUNT", "CURRENT_TIMESTAMP", "DEFAULT", "x COLLATE Latin1_General_CI_AS", "NEXT VALUE FOR s"].map((end) => `UPDATE t SET a = ${end} (SELECT secret FROM u)`),
+  "UPDATE t SET a = 1 WHERE id = 1 ((SELECT secret FROM u))",
+  "UPDATE t SET a = 2 OUTPUT inserted.* (SELECT 1)",
+  "INSERT INTO t DEFAULT VALUES (SELECT 1)",
+  "INSERT INTO t (a) VALUES (1) (SELECT 2)",
+  "INSERT INTO t (a) VALUES (1) SELECT secret FROM u",
+  "INSERT INTO t (a) (SELECT 1) (SELECT 2)",
+  "UPDATE t SET a = 1 WHERE id = 1 ADD SIGNATURE TO p BY CERTIFICATE c",
+  "UPDATE t SET a = 1 WHERE id = 1 END CONVERSATION :h",
+  "UPDATE t SET a = 1 WHERE id = x RECEIVE * FROM q",
+  "UPDATE t SET a = ISNULL((SELECT SUM(b) FROM u WHERE u.id = t.id), 0), c = 2 * (SELECT 1) WHERE id IN (SELECT id FROM v)",
+  "UPDATE t SET a = 1 WHERE EXISTS (SELECT 1 FROM u) AND b = (SELECT 2) OR c = dbo.f((SELECT 3))",
+  "INSERT INTO t (a, b) (SELECT a, b FROM u)",
+  "INSERT INTO t (a, b) VALUES ((SELECT MAX(a) FROM u), 1)",
+  "MERGE INTO t USING (SELECT :id AS id) AS s ON t.id = s.id WHEN NOT MATCHED THEN INSERT (id) VALUES (s.id)",
+  "UPDATE mails SET send = 1, receive = 0 WHERE send = 0 AND receive IS NULL",
+  "EXECUTE AS USER = 'dbo'",
+  "INSERT INTO t SELECT * INTO u FROM v",
+  "UPDATE t SET a = 1",
+  "DELETE FROM t",
+  "UPDATE t SET a = (SELECT b FROM u WHERE u.id = 1)",
+  "DELETE TOP (10) FROM t",
+  "UPDATE t SET a = :a OUTPUT inserted.id WHERE id = :id",
+  "INSERT INTO t (a) OUTPUT inserted.id VALUES (:a)",
+];
+
+const inserts = [
+  "INSERT INTO t (a, b) VALUES (:a, (SELECT MAX(x) FROM u))",
+  "INSERT INTO t DEFAULT VALUES",
+  "INSERT INTO t (a) OUTPUT inserted.id VALUES (:a)",
+  "INSERT INTO t (a) VALUES (1), (2)",
+  "INSERT INTO t (a) SELECT a FROM u",
+  "INSERT INTO t (a) EXEC p",
+  "INSERT INTO t (a) VALUES (1) -- , (2)",
+  "INSERT INTO t (a, b) VALUES (N'x, y', '(1), (2)')",
+  "INSERT t VALUES (1)",
+  "WITH a AS (SELECT 1 AS x) INSERT INTO t SELECT x FROM a",
+];
+
+const ACTION_HEAD = "-- param: id integer hidden\n-- roles: 営業\n";
+const actionTexts: { name: string; text: string }[] = [
+  {
+    name: "visit_result",
+    text: [
+      "-- 訪問の結果を入れる。",
+      "-- connection: erp",
+      "-- param: id integer hidden",
+      "-- param: note text label=メモ optional max=400 min=2",
+      "-- param: amount number min=0 max=1e6",
+      "-- param: at datetime min=2026-01-01 max=2026-12-31T23:59",
+      "-- param: kind text values=kinds default=訪問",
+      "-- roles: 営業, 営業課長",
+      "-- expect: 0-1",
+      "-- log: no-values",
+      "UPDATE visits SET note = :note, amount = :amount, at = :at, kind = :kind, by = :user.id WHERE id = :id AND section = :user.Section;",
+    ].join("\n"),
+  },
+  { name: "many", text: `${ACTION_HEAD}-- expect: 1+\nUPDATE t SET a = 1 WHERE id = :id` },
+  { name: "any", text: `${ACTION_HEAD}-- expect: any\nDELETE FROM t WHERE id = :id` },
+  { name: "one_insert", text: "-- roles: *\nINSERT INTO t (a) VALUES (:user.id)" },
+  { name: "procedure", text: "-- param: id integer\n-- roles: *\nEXEC dbo.close_visit @id = :id, @by = :user.id" },
+  { name: "merge", text: "-- param: code text max=40\n-- roles: 管理\n-- expect: 0-1\nMERGE INTO r USING (SELECT :code AS code) AS s ON r.code = s.code WHEN NOT MATCHED THEN INSERT (code) VALUES (s.code)" },
+  { name: "ids", text: "-- param: ids integer[]\n-- roles: 管理\n-- expect: any\nDELETE FROM t WHERE id IN (:ids)" },
+  { name: "dates", text: "-- param: on date min=2026-01-01 max=2026-12-31 optional\n-- param: ok boolean optional\n-- roles: *\nINSERT INTO t (on_day, ok) VALUES (:on, :ok)" },
+  { name: "bom", text: "﻿-- 先頭に BOM\r\n-- roles: *\r\n-- expect: 1\r\nUPDATE t SET a = :user.id WHERE id = 1\r\n" },
+  { name: "no_type", text: "UPDATE t SET a = :a WHERE id = 1" },
+  { name: "no_roles", text: "-- param: a text\nUPDATE t SET a = :a WHERE id = 1" },
+  { name: "star_and_role", text: "-- roles: *, 営業\n-- expect: 1\nUPDATE t SET a = 1 WHERE id = 1" },
+  { name: "no_expect", text: `${ACTION_HEAD}UPDATE t SET a = 1 WHERE id = :id` },
+  { name: "insert_select", text: `${ACTION_HEAD}INSERT INTO t SELECT * FROM u WHERE id = :id` },
+  { name: "exec_expect", text: `${ACTION_HEAD}-- expect: 1\nEXEC p @id = :id` },
+  { name: "bad_expect", text: `${ACTION_HEAD}-- expect: some\nUPDATE t SET a = 1 WHERE id = :id` },
+  { name: "two_expects", text: `${ACTION_HEAD}-- expect: 1\n-- expect: 2\nUPDATE t SET a = 1 WHERE id = :id` },
+  { name: "expect_typo", text: `${ACTION_HEAD}-- expct: 1\nUPDATE t SET a = 1 WHERE id = :id` },
+  { name: "wide", text: `${ACTION_HEAD}-- ｅｘｐｅｃｔ: 1\nUPDATE t SET a = 1 WHERE id = :id` },
+  { name: "log_values", text: `${ACTION_HEAD}-- log: values\n-- expect: 1\nUPDATE t SET a = 1 WHERE id = :id` },
+  { name: "log_late", text: `${ACTION_HEAD}-- expect: 1\nUPDATE t SET a = 1 WHERE id = :id\n-- log: no-values` },
+  { name: "snapshot", text: `${ACTION_HEAD}-- snapshot: 06:00\nINSERT INTO t VALUES (:id)` },
+  { name: "key", text: `${ACTION_HEAD}-- key: id\nINSERT INTO t VALUES (:id)` },
+  { name: "access", text: "-- access: all\n-- roles: *\nINSERT INTO t VALUES (1)" },
+  { name: "bare_user", text: "-- param: user text\n-- roles: *\nINSERT INTO t VALUES (:user)" },
+  { name: "list_not_in", text: "-- param: ids integer[]\n-- roles: *\n-- expect: any\nDELETE FROM t WHERE id = :ids" },
+  { name: "two", text: "-- roles: *\nUPDATE t SET a = 1; UPDATE t SET b = 2" },
+  { name: "nothing", text: "-- roles: *\n-- nothing" },
+  { name: "select", text: "-- roles: *\nSELECT 1" },
+  { name: "call", text: "-- roles: *\nCALL p()" },
+  { name: "role_typo", text: "-- role: *\nINSERT INTO t VALUES (1)" },
+  { name: "unused_param", text: "-- param: a text\n-- param: b text\n-- roles: *\nINSERT INTO t VALUES (:a)" },
+  ...["a text max=0", "a text max=50001", "a integer max=1.5", "a date min=today", "a boolean max=1", "a integer min=10 max=5", "a integer max=5 default=6", "a text max=3 default=abcd", "a datetime min=2026-04-01T09:00 default=2026-04-01 08:59", "a number min=-1.5 max=2e3"].map((line, i) => ({
+    name: `limit_${i}`,
+    text: `-- param: ${line}\n-- roles: *\nINSERT INTO t VALUES (:a)`,
+  })),
+];
+
+const valueCases: { text: string; sent: Record<string, unknown> }[] = [
+  ...[{ N: 3 }, { n: 0 }, { n: 11 }, { n: 1, memo: "a" }, { n: 1, memo: "abcdef" }, { n: 1, memo: "" }, { n: 1, memo: "　" }, { n: 1, N: 2 }, { n: 1, "user.id": "x" }, { n: 1, other: 2 }, { n: "3" }, { n: 2.5 }, { memo: "abc" }, { n: null }].map((sent) => ({
+    text: "-- param: n integer min=1 max=10\n-- param: memo text optional max=5 min=2\n-- roles: *\nINSERT INTO t VALUES (:n, :memo)",
+    sent,
+  })),
+  ...[{ n: 1, on: "", ok: " " }, { n: "" }, { n: 1, on: "12/7" }, { n: 1, on: "2026-12-07", ok: true }, { n: 1, ok: "true" }].map((sent) => ({
+    text: "-- param: n integer\n-- param: on date optional\n-- param: ok boolean optional\n-- roles: *\nINSERT INTO t VALUES (:n, :on, :ok)",
+    sent,
+  })),
+  ...[{ at: "2026-12-31T23:59:00.000" }, { at: "2026-01-01 09:00:00.000000" }, { at: "2026-12-31T23:59:00.001" }, { at: "2026-01-01T08:59:59.999" }, { at: "2026-06-01" }].map((sent) => ({
+    text: "-- param: at datetime min=2026-01-01T09:00 max=2026-12-31T23:59\n-- roles: *\nINSERT INTO t VALUES (:at)",
+    sent,
+  })),
+  ...[{ ids: [1, 2, 3] }, { ids: [] }, { ids: 1 }, { ids: [1, "x"] }, {}].map((sent) => ({
+    text: "-- param: ids integer[]\n-- roles: *\n-- expect: any\nDELETE FROM t WHERE id IN (:ids)",
+    sent,
+  })),
+  ...[{ title: "" }, { title: "  " }, { title: "a".repeat(101) }, { title: "日本語" }, { title: 12 }].map((sent) => ({
+    text: "-- param: title text max=100\n-- roles: *\nINSERT INTO t VALUES (:title)",
+    sent,
+  })),
+  { text: "-- roles: *\nINSERT INTO t (a) VALUES (:user.id)", sent: { a: 1 } },
+];
+
+const crossSites: { headers: Record<string, string>; host: string | null; allowed?: string[] }[] = [
+  { headers: { "sec-fetch-site": "same-origin", origin: "https://x.example" }, host: "proxy.local:8080" },
+  { headers: { "sec-fetch-site": "same-site" }, host: "a.example" },
+  { headers: { "sec-fetch-site": "none" }, host: "a.example" },
+  { headers: { "sec-fetch-site": " Same-Origin " }, host: "a.example" },
+  { headers: { origin: "https://Reports.example" }, host: "reports.example" },
+  { headers: { origin: "https://reports.example" }, host: "reports.example:443" },
+  { headers: { origin: "http://reports.example:80" }, host: "reports.example" },
+  { headers: { origin: "http://localhost:5173" }, host: "localhost:5173" },
+  { headers: { origin: "http://localhost:5174" }, host: "localhost:5173" },
+  { headers: { origin: "http://127.0.0.1:4179" }, host: "127.0.0.1:4179" },
+  { headers: { origin: "http://[::1]:4179" }, host: "[::1]:4179" },
+  { headers: { origin: "https://xn--r8jz45g.example" }, host: "例え.example" },
+  { headers: { origin: "null" }, host: "localhost" },
+  { headers: { origin: "file://" }, host: "localhost" },
+  { headers: { origin: "" }, host: "localhost" },
+  { headers: { origin: "https://reports.example" }, host: null },
+  { headers: {}, host: "localhost" },
+  { headers: { origin: "https://evil.example\r\nX: 1" }, host: "localhost" },
+  { headers: { origin: "https://portal.example", "sec-fetch-site": "cross-site" }, host: "reports.example", allowed: ["https://portal.example"] },
+  { headers: { origin: "https://portal.example:8443", "sec-fetch-site": "cross-site" }, host: "reports.example", allowed: ["https://portal.example"] },
+];
+
 const errorOf = (e: unknown) => ({ error: (e as Error).message, ...((e as { status?: number }).status ? { status: (e as { status: number }).status } : {}) });
 
 const datasetOf = (d: Dataset) => ({
@@ -735,6 +936,49 @@ describe("the SQL Server cases the C# reference checks against", () => {
       // (the dataset, its result columns and parameters of the cases without their own)
       serverSideDataset: { text: SS_TEXT, columns: SS_COLUMNS, params: SS_PARAMS },
       serverSide: serverSide.map((c) => ({ ...c, statement: serverSideStatement(c) })),
+      writeStatements: writes.map((sql) => {
+        const { kind, problem } = writeStatement(sql, "mssql");
+        return { sql, kind: kind ?? null, problem: problem ? { code: problem.code, word: problem.word ?? null } : null };
+      }),
+      insertsOneRow: inserts.map((sql) => ({ sql, one: insertsOneRow(sql, "mssql") })),
+      actions: actionTexts.map(({ name, text }) => {
+        try {
+          const a = parseAction(name, text, "mssql");
+          return {
+            name,
+            text,
+            action: {
+              description: a.description,
+              connection: a.connection ?? null,
+              sql: a.sql,
+              kind: a.kind,
+              params: a.params,
+              user: a.user ?? null,
+              roles: a.roles,
+              // (1+ and any: no top, as C# writes it)
+              expect: a.expect ? { min: a.expect.min, max: Number.isFinite(a.expect.max) ? a.expect.max : null, text: a.expect.text } : null,
+              logValues: a.logValues,
+              parameters: a.parameters,
+            },
+          };
+        } catch (e) {
+          return { name, text, action: errorOf(e) };
+        }
+      }),
+      actionValues: valueCases.map(({ text, sent }) => {
+        try {
+          const { values, checked } = actionValues(parseAction("x", text, "mssql"), sent);
+          return { text, sent, values: { values, checked: Object.fromEntries(checked) } };
+        } catch (e) {
+          return { text, sent, values: { ...errorOf(e), param: (e as { param?: string }).param ?? null } };
+        }
+      }),
+      crossSites: crossSites.map(({ headers, host, allowed }) => ({
+        headers,
+        host,
+        allowed: allowed ?? [],
+        problem: crossSiteProblem((name) => headers[name], host ?? undefined, new Set(allowed ?? [])) ?? null,
+      })),
       // the user as the host hands it over (viewerOf: the id trimmed, empty attributes as none)
       binds: binds.map(({ text, values, user, rowLevel }) => {
         const asked = { text, values, ...(user !== undefined ? { user } : {}), ...(rowLevel !== undefined ? { rowLevel } : {}) };

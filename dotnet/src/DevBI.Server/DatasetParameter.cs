@@ -43,6 +43,15 @@ namespace DevBI.Server
         /// <summary>No input (the value comes from the URL, the embedding page or a click).</summary>
         public bool Hidden { get; internal set; }
 
+        /// <summary>
+        /// An action's <c>max=</c> (<c>actions/*.sql</c>): a text's most characters, or a number's, a date's or a time's
+        /// largest value, as it is compared (a time as <c>2026-12-31 23:59:00</c>). Null: none.
+        /// </summary>
+        public string? Max { get; internal set; }
+
+        /// <summary>An action's <c>min=</c>: a text's fewest characters, or the smallest value. Null: none.</summary>
+        public string? Min { get; internal set; }
+
         /// <summary>Writes the keys that are set, in the order <c>api/schema</c> has them.</summary>
         internal void WriteJson(Utf8JsonWriter w)
         {
@@ -55,6 +64,8 @@ namespace DevBI.Server
             if (Values != null) w.WriteString("values", Values);
             if (Optional) w.WriteBoolean("optional", true);
             if (Hidden) w.WriteBoolean("hidden", true);
+            if (Max != null) w.WriteString("max", Max);
+            if (Min != null) w.WriteString("min", Min);
             w.WriteEndObject();
         }
     }
@@ -64,9 +75,13 @@ namespace DevBI.Server
     {
         internal static readonly string[] Types = { "text", "integer", "number", "date", "datetime", "boolean" };
         private static readonly string[] Options = { "label", "default", "values", "optional", "hidden" };
+        /// <summary>An action's <c>-- param:</c> lines may also say <c>max</c> and <c>min</c>.</summary>
+        private static readonly string[] ActionOptions = { "label", "default", "values", "optional", "hidden", "max", "min" };
 
         /// <summary>Most characters (UTF-16 code units) in one text value.</summary>
         internal const int MaxText = 4000;
+        /// <summary>The most characters a text parameter of an action may allow (<c>max=</c>): the request's body is 256 KB at most.</summary>
+        internal const int MaxActionText = 50_000;
         /// <summary>Most values in one multiple-value parameter.</summary>
         internal const int MaxValues = 1000;
         /// <summary>Most placeholders in one statement.</summary>
@@ -218,7 +233,57 @@ namespace DevBI.Server
             if (!LiteralFits(text, def.Type!)) throw new LineException($"default={text} は {type} の値として読めません（例: {Examples[def.Type!]}）");
         }
 
-        private static DatasetParameter ParseParamLine(string body)
+        /// <summary>A <c>max=</c> / <c>min=</c> value as the type reads it: a count of characters for text. Throws <see cref="LineException"/>.</summary>
+        private static string LimitText(DatasetParameter def, string key, string text)
+        {
+            var fits = def.Type == "text"
+                ? text.Length > 0 && text.All(c => c >= '0' && c <= '9') && double.Parse(text, CultureInfo.InvariantCulture) <= MaxActionText && (key == "min" || double.Parse(text, CultureInfo.InvariantCulture) >= 1)
+                : LiteralFits(text, def.Type!) && !DayWords.IsMatch(text);
+            if (def.Type == "boolean") throw new LineException($"boolean のパラメーターには {key} を付けられません");
+            if (!fits)
+            {
+                var example = def.Type == "text"
+                    ? $"文字の数（1 から {MaxActionText.ToString("N0", CultureInfo.InvariantCulture)} まで）"
+                    : def.Type == "date" ? "2024-04-01 の形の日付" : def.Type == "datetime" ? "2024-04-01T09:00 の形の日時" : $"{def.Type} の値";
+                throw new LineException($"{key}={text} は読めません。{example}を書いてください");
+            }
+            // as it is compared: a count, a number, YYYY-MM-DD, YYYY-MM-DD HH:MM:SS[.ffffff]
+            return def.Type == "datetime" ? DatetimeText(text)! : text;
+        }
+
+        /// <summary>
+        /// Whether <paramref name="a"/> comes before <paramref name="b"/> (-1), with it (0) or after it (1), as the type
+        /// orders them: numbers (a text's count of characters) as numbers, dates and times as their text.
+        /// </summary>
+        internal static int CompareAs(string type, object a, object b)
+        {
+            if (type == "text" || type == "integer" || type == "number")
+            {
+                var d = NumberOf(a) - NumberOf(b);
+                return double.IsNaN(d) ? 0 : Math.Sign(d);
+            }
+            // DatetimeText's form, with all six places of the fraction (…:00 and …:00.000 are the same time)
+            string Full(object t)
+            {
+                var text = Convert.ToString(t, CultureInfo.InvariantCulture) ?? "";
+                return type == "datetime" ? text.PadRight(20, '.').PadRight(26, '0') : text;
+            }
+            return Math.Sign(string.CompareOrdinal(Full(a), Full(b)));
+        }
+
+        /// <summary>JavaScript's <c>Number(x)</c> for a value checked against its type, or a limit as written.</summary>
+        private static double NumberOf(object x) =>
+            x switch
+            {
+                long l => l,
+                int i => i,
+                double d => d,
+                string s => double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : double.NaN,
+                _ => double.NaN,
+            };
+
+        /// <summary>One <c>-- param:</c> line's text after <c>param:</c> (<paramref name="action"/>: an action's, which may say <c>max</c> and <c>min</c>).</summary>
+        private static DatasetParameter ParseParamLine(string body, bool action)
         {
             var ws = Words(body);
             if (ws.Count == 0 || ws[0].Value != null) throw new LineException("-- param: のあとにパラメーターの名前と型を書いてください（例: -- param: from date）");
@@ -234,10 +299,11 @@ namespace DevBI.Server
             var def = new DatasetParameter(name) { Type = typeName, Multiple = multiple };
             var seen = new HashSet<string>(StringComparer.Ordinal);
             string? defaultText = null;
+            var options = action ? ActionOptions : Options;
             foreach (var w in ws.Skip(2))
             {
                 var key = w.Key;
-                if (!Options.Contains(key)) throw new LineException($"{key} は知らない指定です。{string.Join("・", Options)} を書けます");
+                if (!options.Contains(key)) throw new LineException($"{key} は知らない指定です。{string.Join("・", options)} を書けます");
                 if (!seen.Add(key)) throw new LineException($"{key} が 2 回あります");
                 if (key == "optional" || key == "hidden")
                 {
@@ -267,15 +333,39 @@ namespace DevBI.Server
                     }
                     def.Values = w.Value;
                 }
+                else if (key == "max")
+                {
+                    def.Max = LimitText(def, key, w.Value);
+                }
+                else if (key == "min")
+                {
+                    def.Min = LimitText(def, key, w.Value);
+                }
                 else
                 {
                     defaultText = w.Value;
                 }
             }
+            if (def.Min != null && def.Max != null && CompareAs(def.Type!, def.Min, def.Max) > 0)
+            {
+                throw new LineException($"min={def.Min} が max={def.Max} より大きくなっています");
+            }
             if (defaultText != null)
             {
                 CheckDefault(def, defaultText);
                 def.Default = defaultText;
+                // a default outside max and min could never be saved (a word such as today is the viewer's day: not checked here)
+                if (def.Max != null || def.Min != null)
+                {
+                    var items = def.Multiple ? defaultText.Split(',').Select(SqlText.Trim).ToList() : new List<string> { defaultText };
+                    foreach (var item in items)
+                    {
+                        if (DayWords.IsMatch(item) || (def.Multiple && item == "all" && def.Values != null)) continue;
+                        object v = def.Type == "text" ? item.Length : def.Type == "datetime" ? DatetimeText(item)! : item;
+                        if (def.Min != null && CompareAs(def.Type!, v, def.Min) < 0) throw new LineException($"default={item} が min={def.Min} より小さくなっています");
+                        if (def.Max != null && CompareAs(def.Type!, v, def.Max) > 0) throw new LineException($"default={item} が max={def.Max} より大きくなっています");
+                    }
+                }
             }
             return def;
         }
@@ -347,9 +437,10 @@ namespace DevBI.Server
 
         /// <summary>
         /// The <c>-- param:</c> and <c>-- key:</c> lines among the comment lines at the top of the file, checked against
-        /// the SQL's parameter names. Throws <see cref="DatasetException"/> (400) with <c>api/&lt;name&gt;.sql（N 行目）: …</c>.
+        /// the SQL's parameter names. <paramref name="action"/>: an action's file (<c>-- param:</c> may say <c>max</c> and
+        /// <c>min</c>). Throws <see cref="DatasetException"/> (400) with <c>api/&lt;name&gt;.sql（N 行目）: …</c>.
         /// </summary>
-        internal static (List<DatasetParameter> parameters, List<string>? key) HeaderDirectives(string text, string name, IReadOnlyList<string> sqlParams, string? rel = null)
+        internal static (List<DatasetParameter> parameters, List<string>? key) HeaderDirectives(string text, string name, IReadOnlyList<string> sqlParams, string? rel = null, bool action = false)
         {
             rel ??= $"api/{name}.sql";
             var parameters = new List<(DatasetParameter def, int line)>();
@@ -376,7 +467,7 @@ namespace DevBI.Server
                     var p = ParamLine.Match(line);
                     if (p.Success)
                     {
-                        var def = ParseParamLine(p.Groups[1].Value);
+                        var def = ParseParamLine(p.Groups[1].Value, action);
                         var lower = def.Name.ToLowerInvariant();
                         var twice = parameters.FindIndex(q => q.def.Name.ToLowerInvariant() == lower);
                         if (twice >= 0) throw new LineException($"パラメーター {def.Name} の -- param: が 2 つあります（{parameters[twice].line} 行目にも）");
@@ -539,6 +630,8 @@ namespace DevBI.Server
         /// </summary>
         internal static object? CheckValue(string rel, DatasetParameter def, object? v)
         {
+            // an action's text may allow more (or fewer) characters than a dataset's
+            var maxText = def.Type == "text" && def.Max != null ? (int)double.Parse(def.Max, CultureInfo.InvariantCulture) : MaxText;
             object? One(object? x, bool inList)
             {
                 if (x == null)
@@ -552,7 +645,7 @@ namespace DevBI.Server
                 {
                     case "text":
                         if (!(x is string s)) throw Wrong();
-                        if (s.Length > MaxText) throw new DatasetException($"{rel}: パラメーター {def.Name} の文字が長すぎます（{MaxText.ToString("N0", CultureInfo.InvariantCulture)} 文字まで）", 400);
+                        if (s.Length > maxText) throw new DatasetException($"{rel}: パラメーター {def.Name} の文字が長すぎます（{maxText.ToString("N0", CultureInfo.InvariantCulture)} 文字まで）", 400);
                         return s;
                     case "integer":
                         if (!(x is long l) || l > 9007199254740991L || l < -9007199254740991L) throw Wrong();
@@ -585,6 +678,37 @@ namespace DevBI.Server
                     400);
             }
             return items.Select(x => One(x, true)).ToList();
+        }
+
+        /// <summary>
+        /// An action's value against its parameter's <c>min</c> and <c>max</c> (<c>max</c> of a text is checked by
+        /// <see cref="CheckValue"/>), and a value an action needs (not <c>optional</c>) that is empty text or only spaces
+        /// (an <c>optional</c> one may be, whatever its <c>min</c>): <see cref="CheckValue"/>'s result, for each value of a
+        /// list. Throws <see cref="DatasetException"/> (400).
+        /// </summary>
+        internal static void CheckActionValue(string rel, DatasetParameter def, object? checkedValue)
+        {
+            var items = checkedValue is List<object?> list ? list : new List<object?> { checkedValue };
+            foreach (var x in items)
+            {
+                if (x == null || x is bool) continue;
+                if (def.Type == "text" && SqlText.Trim((string)x).Length == 0)
+                {
+                    if (!def.Optional) throw new DatasetException($"{rel}: パラメーター {def.Name} に値を入れてください（空にできるのは -- param: に optional を付けたパラメーターだけです）", 400);
+                    // nothing entered: as null, whatever min says
+                    continue;
+                }
+                object v = def.Type == "text" ? ((string)x).Length : x;
+                var time = def.Type == "date" || def.Type == "datetime";
+                if (def.Min != null && CompareAs(def.Type!, v, def.Min) < 0)
+                {
+                    throw new DatasetException($"{rel}: パラメーター {def.Name} は {(def.Type == "text" ? $"{def.Min} 文字以上" : time ? $"{def.Min} 以降" : $"{def.Min} 以上")}にしてください（{Shown(x)} が来ました）", 400);
+                }
+                if (def.Type != "text" && def.Max != null && CompareAs(def.Type!, v, def.Max) > 0)
+                {
+                    throw new DatasetException($"{rel}: パラメーター {def.Name} は {(time ? $"{def.Max} 以前" : $"{def.Max} 以下")}にしてください（{Shown(x)} が来ました）", 400);
+                }
+            }
         }
     }
 }
