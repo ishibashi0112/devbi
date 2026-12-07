@@ -147,6 +147,10 @@ async function oracleDatabase(url: string): Promise<WriteDatabase> {
   ]) {
     await run(sql);
   }
+  // Oracle's SET TRANSACTION READ ONLY (the read connection's, for values=) refuses a table made about a second ago
+  // (ORA-01466: table definition has changed); the server tries once more a second later, which a busy CI's database
+  // can still be inside of. Tables in use are never that new; these are (as in databases.test.ts).
+  await new Promise((r) => setTimeout(r, 1500));
   return {
     dialect: "oracle",
     read: url,

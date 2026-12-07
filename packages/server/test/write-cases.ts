@@ -153,7 +153,9 @@ export function writeBackTests(label: string, connect: () => Promise<WriteDataba
     });
 
     it("runs an UPDATE as the signed-in user, in its transaction, and records it", async () => {
-      expect(await ask({ name: "visit_result", params: { id: 1, version: 0, result: "受注見込み", note: "来週" } }, "sato")).toEqual({ status: 200, body: { rows: 1 } });
+      const first = await ask({ name: "visit_result", params: { id: 1, version: 0, result: "受注見込み", note: "来週" } }, "sato");
+      // (the server's log says why, when it is not)
+      expect(first, lines.join("\n")).toEqual({ status: 200, body: { rows: 1 } });
       expect(await visits()).toEqual([
         [1, "sato", "受注見込み", "来週", "未入力", 1, "sato"],
         [2, "suzuki", null, null, "未入力", 0, null],
