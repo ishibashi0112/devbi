@@ -159,6 +159,8 @@ describe("what a row button sends", () => {
   it("makes the buttons' column wide enough for their labels", () => {
     expect(buttonsWidth(["直す", "消す"])).toBe(2 * (24 + 18) + 4 + 16);
     expect(buttonsWidth(["x"])).toBe(56);
+    // a touch screen: 12px padding each side
+    expect(buttonsWidth(["直す", "消す"], true)).toBe(2 * (24 + 26) + 4 + 16);
   });
 });
 

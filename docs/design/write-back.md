@@ -453,12 +453,18 @@ await run({ id: r.id, version: r.version, result: "受注見込み" }); // → {
    - 偽造防止トークンは、ライブラリに入れず、見本とドキュメントに書く（ホストによって方式が違うため）。画面は `XSRF-TOKEN` の Cookie があれば `X-XSRF-TOKEN` ヘッダーで送る（ASP.NET Core の SPA 向けの形。同じオリジンの API にだけ）。ASP.NET Core の見本は `api/schema` でトークンを渡し、`MapDevBIApi` の `mayWrite` で確かめる（`api/action` の口そのもので確かめる。パスを比べるミドルウェアでは、`api/action/` で抜けられた。別の目のレビューで見つかった）。WebForms・MVC 5 は `DevBIHttpHandler.MayWrite` を継いで確かめる。ホストが断った書き込みは API の確かめより先に `403` で、`ActionLog` には残らない（アプリのログに書く）。
    - ホストが API と同じ形のエラーを返せるように `DevBIApi.ErrorResponse` を、Node の `action()` に当たる `RunActionAsync` を足した。
    - 見本にはログインがないので、試すときだけ `DevBI:TryUser`・`DevBI:TryRoles` で、すべてのリクエストを決まった人にする（`ASPNETCORE_ENVIRONMENT=Development` のときだけ。ほかでは起動しない）。CI では、C# のテスト（SQL Server に書く例と、Node と同じ答えかの比べ）と、見本のトークンの確かめ（`csharp.test.ts`）を流す。
-7. **Next.js の見本と deploying.md**（データベースのユーザーと権限、CSRF、開発用のデータベース、記録）。
+7. **Next.js の見本と deploying.md**（データベースのユーザーと権限、CSRF、開発用のデータベース、記録）。 **deploying.md に書きました**（「書き込みを使う（書き戻し）」と「社外やスマホから使う」）。作るときに決めたこと:
+   - 書き込みのユーザーの権限は、見本の操作（足す・直す・消す・まとめて消す）を、その権限だけのユーザーで SQL Server・PostgreSQL・Oracle・MySQL・MariaDB に流して確かめた。`WHERE` のある UPDATE・DELETE には、どれも SELECT が要る（読む列だけでよい。Oracle は表の SELECT で、`READ` では足りない）。PostgreSQL の `serial` の列は sequence の `USAGE` も（`GENERATED … AS IDENTITY` は要らない）。ストアドプロシージャの EXECUTE だけで書けるのは、SQL Server（持ち主が同じ）・Oracle（`AUTHID DEFINER`）・MySQL（`SQL SECURITY DEFINER`）の既定と、PostgreSQL の `SECURITY DEFINER`。
+   - PostgreSQL では、整数のパラメーターが `bigint` で渡るので、`integer` の引数のプロシージャは `CAST(:id AS integer)` と書く（リファレンスに書いた。渡し方は読み取りと同じままにした）。
+   - 外から使う方法は、VPN と、ログインを挟む前のサーバー（認証付きのリバースプロキシ）の 2 つを並べ、どちらにするかは情報システムの部署が決めるとした。DevBI の側で要ること（インターネットに直接出さない、利用者の名前の渡し方、外と中で名前が違うときの `--allowed-origin`、待ち時間）を書いた。
+   - Next.js の書き込みの見本は作らなかった。`route.ts` は `POST` も `createApiHandler` に渡すので、Node と同じに書ける（deploying.md の表に書いた）。見本は、使うところが出てから。
 8. **`devbi-check`・`pnpm gen`・GUI エディタ・管理画面**。
 
 2 と 3 で、行レベル制御（PR 6 つ）と同じくらいの大きさです。
 
 2026-12-06 からは、[予定表の置き換え](business-features.md#8-おすすめの順番)のために、次の順で作っています: 予定表のタイル（見るだけ）→ 2 → 3 → 4（表の行のボタン、入力のタイル、読み直し）→ 予定表からの入力（空いた日を押して足す、予定を押して直す・消す）とスマホの e2e → 6 → スマホの仕上げと 7 → 8。5（表の中で直す）は後に回します。
+
+**スマホの仕上げ**: **作りました。** 指で触る画面（CSS の `pointer: coarse`）では、ボタンと入力欄を高さ 44px 以上、行のボタンのある表の行を 44px（ボタンは 36px）、入力欄の文字を 16px（iPhone の Safari が、文字の小さい欄を押すと拡大して戻さないため）にした。幅ではなく指かどうかで分けたのは、タブレットを大きく、マウスのパソコンの狭い窓を今までの大きさにするため。表の部品の中（検索の欄、列のメニュー）は spreadsheet-grid の大きさのまま。
 
 **予定表からの入力**（予定表の `options.actions` と `options.add`）: **作りました。** 作るときに決めたこと:
 

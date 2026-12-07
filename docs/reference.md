@@ -237,6 +237,8 @@ revenue_fytd: { of: revenue, running: fiscal_year }   # 年度の始まりで戻
 
 幅が 720px 以下の画面では、タイルは `y`、`x` の順に 1 列に並びます。
 
+指で触る画面（スマホ、タブレット。CSS の `pointer: coarse`）では、ボタンと入力欄を高さ 44px 以上に、表の行のボタンのある表の行を 44px にします（マウスのパソコンは、幅が狭くても今までの大きさです）。入力欄の文字は 16px です（iPhone の Safari は、文字の小さい入力欄を押すとページを拡大し、戻しません）。期間のタイル（`date-range`）のボタンは、タブレットではタイルの高さを変えないように押せる範囲だけを広げ、スマホではタイルが中身に合わせて伸びます。表の中の検索の欄と列のメニュー（⋮）は、表の部品（spreadsheet-grid）の大きさのままです。
+
 ### `query`
 
 | キー | 中身 |
@@ -1422,7 +1424,7 @@ POST …/api/action
 - SQL Server が読むとおりに区切って確かめます: 数のすぐあとの言葉（`1DROP` は 1 と DROP、`1e1SELECT` は 1e1 と SELECT、`0xTRUNCATE` は 0x と TRUNCATE）、お金の記号のあと（`$1DELETE`、`¥DELETE`）、SQL Server が空白と読む U+0085・U+200B（見えない空白）のあとの言葉も 1 つの言葉です。読み取りの確かめ（`api/*.sql`）も同じです
 - `WHERE` のない `UPDATE`・`DELETE`（全部の行を変えたいときも `WHERE 1 = 1` とわざと書きます）
 
-込み入った処理（2 つ以上の表を順に変える、在庫を引き当てる）は、データベースの側のストアドプロシージャに書いて、`CALL` か `EXEC` で呼びます。
+込み入った処理（2 つ以上の表を順に変える、在庫を引き当てる）は、データベースの側のストアドプロシージャに書いて、`CALL` か `EXEC` で呼びます。書き込みのユーザーに、表の権限ではなくプロシージャの EXECUTE だけを与える形もとれます（[データベースごとの権限](deploying.md#書き込み用のデータベースのユーザー)）。PostgreSQL では、整数のパラメーターは `bigint` で渡るので、`integer` の引数のプロシージャは `CALL schedule_note_set(CAST(:id AS integer), :note, :user.id)` と書きます（書かないと「procedure … does not exist」）。
 
 #### パラメーター
 
@@ -1472,7 +1474,7 @@ POST …/api/action
 | 接続 | 変数 | データベースのユーザーに与える権限 |
 | --- | --- | --- |
 | 読み取り | `DEVBI_DB`、`DEVBI_DB_<名前>` | SELECT だけ |
-| 書き込み | `DEVBI_WRITE_DB`、`DEVBI_WRITE_DB_<名前>` | 入力用の表への INSERT・UPDATE（要るときだけ DELETE）、決めたストアドプロシージャの EXECUTE。SELECT は `WHERE` で読む表だけ |
+| 書き込み | `DEVBI_WRITE_DB`、`DEVBI_WRITE_DB_<名前>` | 入力用の表への INSERT・UPDATE（要るときだけ DELETE）、決めたストアドプロシージャの EXECUTE。SELECT は `WHERE` で読む表（列）だけ（`WHERE` のある UPDATE・DELETE には要ります。データベースごとの例は [deploying.md](deploying.md#書き込み用のデータベースのユーザー)） |
 
 - `actions/*.sql` は、書き込み用の変数だけを使います。**`DEVBI_DB` には戻りません。** その変数がなければ、その操作は使えません（`api/schema` に出さず、呼ぶと `404`。サーバーのログに 1 度だけ理由を出す）。ASP.NET（C#）では、この名前から `DevBIOptions.ConnectWrite` が接続を返します。
 - 読み取りと同じ、SQLite・PostgreSQL・SQL Server・Oracle・MySQL（MariaDB）に書けます。
@@ -2071,7 +2073,7 @@ SQL の結果の 1 行が 1 つの予定です。`options` で、どの列を何
 **読んでいる間と、読めなかったとき**: 日を動かしてから答えが来るまでは、表を薄くし、「予定なし」とは出しません。データベースが答えなかったとき（時間切れ、行が多すぎるなど）は、表の上にそのわけを出します。‹ › や「1週」で、ほかの日を読み直せます。
 
 - 「Excel」「CSV」は、今の期間で読んだ行を、SQL の結果のまま表で書きます（2 行目にパラメーターの値）。「印刷・PDF」は、画面に見えている表を印刷します（‹ › などのボタンは出しません）。
-- 今は見るだけです。予定の入力（空いたマスで足す、予定を直す・消す）は、[書き戻しの設計](design/write-back.md)のとおりに、あとで足します。
+- 予定の入力（空いたマスで足す、予定を直す・消す）は、[予定表から（足す・直す・消す）](#予定表から足す直す消す)にあります。
 - GUI エディタでは、「データ」でデータセットを選び、`lane` などの列の名前は「表示」に書きます。
 
 ### パラメーターの欄
@@ -2344,7 +2346,7 @@ var api = new DevBIApi(new DevBIOptions
 
 - 書き込みには、いつもログインした人が要ります（`HttpContext.User`。Windows 認証なら `CORP\yamada` と AD のグループ）。`-- roles:` の役割は `User.IsInRole` で確かめます。
 - `actions/` は `api/` と同じく、ブラウザに配らない場所（`wwwroot` の外、`App_Data`）に置きます。
-- 書き込みの接続は、読み取りの接続とは別のログインにします（[接続先](#接続先devbi_write_db)の表の権限）。`Integrated Security=true` なら、アプリケーション プールのアカウントにその権限を付けます。
+- 書き込みの接続は、読み取りの接続とは別のログインにします（[接続先](#接続先devbi_write_db)の表の権限）。読み取りが `Integrated Security=true`（アプリケーション プールのアカウント）なら、書き込みは SQL Server 認証のログインにします。同じアカウントに書き込みの権限を付けると、読み取りの API の接続でも書けることになります（[書き込み用のデータベースのユーザー](deploying.md#書き込み用のデータベースのユーザー)）。
 
 #### 偽造防止トークン（ASP.NET Core）
 

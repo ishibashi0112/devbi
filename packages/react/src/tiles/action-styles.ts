@@ -45,6 +45,20 @@ const css = `
 .devbi-grid-notes { display: flex; flex-direction: column; gap: 4px; padding: 0 0 6px; }
 .devbi-grid-notes > * { margin: 0; }
 
+/* A touch screen: buttons and checks a finger can press (as styles.ts); the table's rows are 44px high
+   (DatasetTable); on a phone, the box's and the input tile's buttons share the width. */
+@media (pointer: coarse) {
+  .devbi-root .devbi-action-buttons .devbi-button { min-height: 44px; }
+  .devbi-root .devbi-row-actions .devbi-button { min-height: 36px; padding: 0 12px; }
+  .devbi-root .devbi-action-form .devbi-param-check { min-height: 44px; }
+  .devbi-root .devbi-action-form .devbi-param-check input { width: 22px; height: 22px; }
+  .devbi-root .devbi-action-form .devbi-param textarea { font-size: 16px; }
+  .devbi-root[data-devbi-narrow] .devbi-action-buttons .devbi-button { flex: 1; }
+  /* (the status under them, so they keep the width when 保存しました shows; when empty, out of the row) */
+  .devbi-root[data-devbi-narrow] .devbi-action-buttons .devbi-action-status { flex-basis: 100%; }
+  .devbi-root[data-devbi-narrow] .devbi-action-buttons .devbi-action-status:empty { position: absolute; }
+}
+
 @media print {
   .devbi-root .devbi-tile-form, .devbi-root .devbi-row-actions, .devbi-root .devbi-grid-actions, .devbi-root .devbi-grid-notes { display: none; }
   /* the 操作 column: the grid's right pane, when nothing else is pinned there */

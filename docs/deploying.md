@@ -11,6 +11,8 @@ DevBI のダッシュボードを、社内の人がブラウザで見られる�
 - [1. 静的なサイトとして置く](#1-静的なサイトとして置く)
 - [2. 社内のサーバーで devbi-serve を動かす](#2-社内のサーバーで-devbi-serve-を動かす)
 - [3. 社内のアプリに埋め込む](#3-社内のアプリに埋め込む)
+- [書き込みを使う（書き戻し）](#書き込みを使う書き戻し)
+- [社外やスマホから使う](#社外やスマホから使う)
 - [管理画面を置く（devbi-catalog）](#管理画面を置くdevbi-catalog)
 - [公開する前のチェックリスト](#公開する前のチェックリスト)
 
@@ -22,6 +24,7 @@ DevBI のダッシュボードを、社内の人がブラウザで見られる�
 | データ | Excel・CSV などのファイル。データベースは毎朝のスナップショット | データベースを開くたびに読む（API）か、毎朝のスナップショット | 2 と同じ（API はアプリの中） |
 | サーバーで動くもの | なし（スナップショットを使うときだけ、毎朝 `devbi-snapshot`） | `devbi-serve`（Node 22.16 以上）。前に IIS や nginx を置く | 今あるアプリ（ASP.NET、Next.js など） |
 | ログイン | Web サーバーの認証（IIS の Windows 認証など） | 前に置いた IIS や nginx の認証 | アプリのログインがそのまま API にもかかる（`data/` などの静的なファイルにかかるかは、アプリごとに確かめる） |
+| 書き込み（[書き戻し](#書き込みを使う書き戻し)） | できない | できる | できる（Node・Next.js・ASP.NET） |
 | 向いている場面 | 日に 1 回の更新で足りる、まず小さく始める、部署の中で見る | データベースの最新を見せたい、レポートの置き場を 1 か所にしたい | いつもの業務の画面の中に出したい、権限をアプリに任せたい |
 
 選び方の目安:
@@ -496,6 +499,153 @@ C# の API（ASP.NET Core、WebForms・MVC 5）はスナップショットを作
 
 `RequireUser = true` にしたときは、`devbi-snapshot` にも `--require-user` を付けます。行レベルのモードでは、`-- access: all`（全員に全部の行を見せる）の SQL のスナップショットだけを作り、ほかの SQL の古いファイルは消します。スナップショットは IIS が静的なファイルとして配り、ログインした人ならだれでも開けるからです（なので、サイト全体にログインをかけておきます）。付け忘れると、プロジェクトのファイルだけでは行レベルのモードにならないとき（`:user.`・`-- roles:`・`-- access:`・`access/` がどれもない）、人で絞るはずだった SQL のスナップショットも作ってしまいます。
 
+## 書き込みを使う（書き戻し）
+
+画面から自社のデータベースに書く[書き戻し](reference.md#データベースに書き込む書き戻し)（予定の入力など）を社内に出すときの、置き方、データベースのユーザー、守り、記録です。`actions/*.sql` の書き方はリファレンスにあります。
+
+### 置き方ごとに
+
+| 置き方 | 書き戻し | 足すもの |
+| --- | --- | --- |
+| 1. 静的なサイト | 使えません（書くサーバーがないため。入力のタイルは「このサーバーは入力に対応していません」と出し、行のボタンは出しません） | — |
+| 2. `devbi-serve` | SQLite・PostgreSQL・SQL Server・Oracle・MySQL に書けます | `actions/`、`.env.local` の `DEVBI_WRITE_DB`、前のサーバーが渡すユーザー名（`--user-header`）、役割を引く `access/user.sql`、記録のファイル（`--action-log`）。`--user-header` を付けると読み取りも行レベルのモードになるので、だれにでも同じ行を見せる `api/*.sql` には `-- access: all` を書きます（下） |
+| 3. Node のアプリ・Next.js | 2 と同じ | `createApiHandler` の `dir` のプロジェクトに `actions/`、`DEVBI_WRITE_DB`、リクエストごとの利用者（`devbi.fetch(request, { user })`）、記録（`actionLog`）。Next.js は `route.ts` で `POST` も同じ関数に渡します（[Next.js](#nextjs)） |
+| 3. ASP.NET（C#） | SQL Server に書けます | `DevBIOptions.ConnectWrite`、`ActionLog`、偽造防止トークン（[ASP.NET で書き込む](reference.md#aspnet-で書き込む書き戻し)） |
+
+- **書き戻しには、いつもログインした人が要ります**（いなければ `401`）。だれが書いたかを記録と `:user.id` に残すためです。行レベル制御を使わないサイトでも、利用者を渡します。
+- `devbi-serve` では、利用者を渡す `--user-header` が、読み取りを[行レベルのモード](reference.md#利用者ごとに見える行を変える行レベル制御)にもします。`:user.` も `-- access: all` もない `api/*.sql` は、だれにも返さなくなる（`400`）ので、書き戻しを足すときは、今までだれにでも同じ行を見せていた `api/*.sql` に `-- access: all` を書きます。ヘッダーが渡すのはユーザー名だけなので、`-- roles:` の役割は [`access/user.sql`](reference.md#利用者の属性と役割を表から引くaccessusersql) で表から引きます（ないと、役割を書いた操作はだれにも出ません）。Node のアプリ・Next.js・ASP.NET は、ホストが役割ごと利用者を渡します。
+- IIS の Windows 認証の会社では、3 の ASP.NET で書きます。2 の `devbi-serve` には、IIS から Windows のユーザー名を渡す方法を、まだ確かめていません（[ログインした人ごとに見える行を変える](#ログインした人ごとに見える行を変える)）。
+- `actions/` を置いても、`DEVBI_WRITE_DB` がなければ書き戻しは閉じたままです（`DEVBI_DB` には戻りません）。`actions/` があるプロジェクトを読み取りだけで出すときは、`devbi-serve --no-actions`（Node は `actions: false`）でも閉じられます。
+
+### 書き込み用のデータベースのユーザー
+
+読み取り（`DEVBI_DB`）と書き込み（`DEVBI_WRITE_DB`）は、別のデータベースのユーザーにします。DevBI の確かめ（書ける文、`-- roles:`、`-- expect:`）はうっかりを止めるもので、いちばん確かな守りは、このユーザーの権限です。
+
+| ユーザー | 与える権限 | 与えないもの |
+| --- | --- | --- |
+| 読み取り（`DEVBI_DB`） | 読ませる表の SELECT だけ（今までどおり） | 書き込みの権限 |
+| 書き込み（`DEVBI_WRITE_DB`） | `actions/*.sql` が書く表の INSERT・UPDATE（消す操作があるときだけ DELETE）と、`WHERE` と `SET` の式で読む列の SELECT（下）。ストアドプロシージャで書くなら、そのプロシージャの EXECUTE だけ | 表を作る・変える・消す権限（`CREATE`・`ALTER`・`DROP`）、ほかの人に権限を与える権限、`db_owner`・`db_datawriter` のような広いロール、書かない表の権限 |
+
+- **`WHERE` のある `UPDATE`・`DELETE` には、その表の SELECT も要ります**（`WHERE id = :id AND version = :version` や `SET version = version + 1` で列を読むため。SQL Server・PostgreSQL・MySQL・MariaDB・Oracle のどれも）。ないと、データベースが断り、画面には「…を実行できませんでした」と出ます（`500`。データベースの文はサーバーのログに）。SQL Server・PostgreSQL・MySQL・MariaDB は、読む列だけ（`GRANT SELECT (id, version) …`）で足ります。Oracle は表の SELECT です（`READ` では足りません。`SQL92_SECURITY` が既定の `TRUE` のとき）。`INSERT … VALUES` だけの表には要りません。
+- 候補（`values=`）は、読み取りのユーザー（`DEVBI_DB`）で `api/*.sql` を読んで確かめます。書き込みのユーザーに、候補の表の権限は要りません。
+- **読み取りと書き込みを同じユーザーにしません。** 読み取りの API で書けるユーザーになり、守りが DevBI の確かめだけになります。ASP.NET で SQL Server の統合認証（`Integrated Security=true`）を使うと、どちらの接続もアプリケーション プールの同じアカウントになるので、どちらか（ふつうは書き込み）を SQL Server 認証のユーザーにします。
+- 書き込みのユーザーのパスワードは、読み取りと同じく `.env.local`（ASP.NET は接続文字列を置く場所）に書き、git に入れず、サーバーで読める人をしぼります。
+
+見本（`examples/sales` の予定の表 `schedules`。足す・直す・消す）を書き込むユーザーの例です。2026-12 に、それぞれのデータベースで、この権限だけのユーザーで見本の操作が通ることと、SELECT を外すと直す・消すが断られることを確かめました。
+
+```sql
+-- SQL Server（パスワードは .env.local の DEVBI_WRITE_DB か、ASP.NET の接続文字列に）
+CREATE LOGIN devbi_writer WITH PASSWORD = '…';
+USE sales;
+CREATE USER devbi_writer FOR LOGIN devbi_writer;
+GRANT INSERT, UPDATE, DELETE ON dbo.schedules TO devbi_writer;
+GRANT SELECT (id, version) ON dbo.schedules TO devbi_writer;   -- UPDATE・DELETE の WHERE と SET の式で読む列
+```
+
+```sql
+-- PostgreSQL
+CREATE ROLE devbi_writer LOGIN PASSWORD '…';
+GRANT INSERT, UPDATE, DELETE ON schedules TO devbi_writer;
+GRANT SELECT (id, version) ON schedules TO devbi_writer;
+-- id が serial のときは、番号を振る sequence も（GENERATED … AS IDENTITY の列なら要らない）
+GRANT USAGE ON SEQUENCE schedules_id_seq TO devbi_writer;
+-- public でない schema の表なら: GRANT USAGE ON SCHEMA <schema> TO devbi_writer;
+```
+
+```sql
+-- Oracle（ユーザーは管理者が作り、権限は表の持ち主（ここでは SALES）が与える）
+CREATE USER devbi_writer IDENTIFIED BY "…";
+GRANT CREATE SESSION TO devbi_writer;
+GRANT INSERT, UPDATE, DELETE ON sales.schedules TO devbi_writer;
+GRANT SELECT ON sales.schedules TO devbi_writer;               -- READ では足りない
+```
+
+Oracle では、書き込みのユーザーは表の持ち主と違うので、接続先に `?schema=` を書きます（`DEVBI_WRITE_DB=oracle://devbi_writer:…@db01:1521/SALES?schema=SALES`。SQL の `schedules` を `SALES.schedules` として読む）。
+
+```sql
+-- MySQL・MariaDB（'10.0.0.%' は DevBI のサーバーのアドレス。そこからだけつなげる）
+CREATE USER 'devbi_writer'@'10.0.0.%' IDENTIFIED BY '…';
+GRANT INSERT, UPDATE, DELETE ON sales.schedules TO 'devbi_writer'@'10.0.0.%';
+GRANT SELECT (id, version) ON sales.schedules TO 'devbi_writer'@'10.0.0.%';
+```
+
+**ストアドプロシージャだけで書く**: 基幹の表を DevBI から直接変えたくないときは、書き込みのユーザーにプロシージャの EXECUTE だけを与え、表の権限は与えません（`EXEC`・`CALL` の操作だけになります）。
+
+| データベース | EXECUTE だけで書けるか |
+| --- | --- |
+| SQL Server | 書ける（プロシージャと表の持ち主が同じ `dbo` なら、表の権限は確かめない。プロシージャの中で文字から SQL を作って実行する部分は別）。`GRANT EXECUTE ON dbo.schedule_note_set TO devbi_writer;` |
+| Oracle | 書ける（既定の `AUTHID DEFINER`。プロシージャの持ち主の権限で動く）。`GRANT EXECUTE ON sales.schedule_note_set TO devbi_writer;` |
+| MySQL・MariaDB | 書ける（既定の `SQL SECURITY DEFINER`）。`GRANT EXECUTE ON PROCEDURE sales.schedule_note_set TO 'devbi_writer'@'10.0.0.%';` |
+| PostgreSQL | 既定（`SECURITY INVOKER`）では、呼んだユーザーの権限で動くので、表の権限も要る。EXECUTE だけにするなら、プロシージャを `SECURITY DEFINER` にする（下） |
+
+- PostgreSQL の `SECURITY DEFINER` は、持ち主の権限で動くので、PostgreSQL の説明のとおりに守ります: 持ち主はスーパーユーザーでないユーザーにし、`search_path` を、持ち主の schema と最後に `pg_temp` に決め（`ALTER PROCEDURE sales.schedule_note_set(integer, text, text) SECURITY DEFINER SET search_path = sales, pg_temp;`）、プロシージャの中の表も `sales.schedules` と schema を書きます。その schema に、書き込みのユーザーなど信じない人が物を作れないようにします（PostgreSQL 14 以前の `public` は、だれでも作れます: `REVOKE CREATE ON SCHEMA public FROM PUBLIC;`）。だれでも呼べないように、`REVOKE EXECUTE ON PROCEDURE sales.schedule_note_set(integer, text, text) FROM PUBLIC;` のあとで `GRANT EXECUTE ON PROCEDURE sales.schedule_note_set(integer, text, text) TO devbi_writer;` とします。
+- PostgreSQL では、DevBI は整数のパラメーターを `bigint` で渡すので、`integer` の引数のプロシージャは `CALL schedule_note_set(CAST(:id AS integer), :note, :user.id)` と書きます（書かないと「procedure … does not exist」）。
+- 履歴の表にトリガーで書くとき、PostgreSQL のトリガーの関数は書き込みのユーザーの権限で動くので、履歴の表の INSERT も与えるか、関数を `SECURITY DEFINER` にします。
+
+**SQLite**: `devbi-serve` を動かすアカウントが、ファイルと、それがあるフォルダの両方に書けるようにします（書くときに、同じフォルダに一時のファイル（`-journal`。WAL のデータベースなら `-wal`・`-shm`）を作るため）。読み取りと同じファイルでかまいません（読み取りは読み取り専用で開きます）。何人もが同時に書く使い方なら、ほかのデータベースにします（同じサーバーの中の書き込みは 1 つずつです）。
+
+### 開発用のデータベース
+
+- 開発のパソコンの `DEVBI_WRITE_DB`（`.env.local`、`.env.development.local`）は、**開発用のデータベース**を指します。本番を指すと、開発サーバーで画面を試すだけで本物のデータが変わります。開発サーバーは、入力のタイルの下に書き込み先の変数の名前を出します。
+- 本番の書き込み先は、本番のサーバーの `.env.local`（ASP.NET は接続文字列）にだけ書きます。
+- 開発用のデータベースは、本番と同じ表の形（列の型と長さ、`CHECK`、外部キー、一意の制約、トリガー）にします。`-- expect:` の数や、データベースの決まりに合わないときの文（`422`）は、同じ形でないと確かめられません。
+- 権限も本番と同じ形（上の書き込み用のユーザー）で試すと、SELECT の付け忘れが本番より先にわかります。
+
+### ほかのサイトから書かせない（CSRF）
+
+DevBI は、ブラウザの `Sec-Fetch-Site` を見て、同じオリジンのページからの書き込みだけを受け付けます（[ほかのサイトから書かせない](reference.md#ほかのサイトから書かせない)）。前のサーバー（IIS、nginx、認証付きのリバースプロキシ）が `Host` を変えても、ブラウザが見たオリジンで決めるので、そのまま書けます。
+
+- `Sec-Fetch-Site` を送らない古いブラウザ（iPhone・Mac の Safari 16.3 以前など）では、`Origin` と、リクエストの `Host` を比べます。前のサーバーが `Host` を変える（外から開く名前と、`devbi-serve` に渡す名前が違う）なら、利用者が開く名前のオリジンを `--allowed-origin https://reports.example.co.jp`（ASP.NET は `DevBIOptions.AllowedOrigins`）に書きます。nginx は `proxy_set_header Host $http_host;` で、開いた名前（とポート）のまま渡せます（`$host` はポートを落とすので、443 でないポートで開くときに合わなくなります）。
+- ほかのオリジンのページ（ポータルなど）に埋め込んで書くときも、そのオリジンを `--allowed-origin` に書きます。
+- ASP.NET では、アプリで偽造防止トークンも確かめるようにします（ライブラリは自分では確かめません。`MapDevBIApi` の `mayWrite` か、`DevBIHttpHandler.MayWrite`。[偽造防止トークン（ASP.NET Core）](reference.md#偽造防止トークンaspnet-core)）。
+
+### 記録
+
+- 操作ごとに 1 行、だれが・いつ・どの操作を・どの値で・どうなったかを JSON で書きます。断った操作（役割がない、版が違う、など）も書きます（[記録](reference.md#記録)）。
+- 書く先: `devbi-serve --action-log <ファイル>`、Node の `actionLog`、ASP.NET の `DevBIOptions.ActionLog`（見本はアプリの `ILogger` に渡す）。`devbi-serve` は、`--action-log` がなければ標準出力のログに 1 行で書きます。**Node のアプリ・Next.js・ASP.NET は、`actionLog`・`ActionLog`（かサーバーのログの `log`・`Log`）をホストが書かないと、どこにも残りません。**
+- `--action-log` のファイルは、大きくなり続けます。`devbi-serve` はファイルを開いたまま足していくので、名前を変えるだけの切り替えでは、名前を変えたあとのファイルに書き続けます。Linux の logrotate なら `copytruncate` を使い（写してから空にするまでの間に書いた行は消えることがあります）、Windows ならタスクを止めてからファイルを移し、動かし直します。1 行も落とせない記録なら、Node の `actionLog` や ASP.NET の `ActionLog` で、会社のログの仕組みに渡します。
+- 値には個人の情報が入ることがあります。入れる操作は `-- log: no-values` にし、記録のファイルを読める人をしぼり、残す期間を決めます。
+- データベースの中にも残すときは、SQL に `updated_by = :user.id` を書くか、トリガーで履歴の表に書きます（上の権限に気をつけます）。
+
+### 書き込みを置いたあとに確かめる
+
+- 役割（`-- roles:`）のある人で開き、足す・直す・消すが通る。記録のファイル（かアプリのログ）に `"status":200` の行が増える。
+- 役割のない人には、ボタンも入力のタイルも出ない。ログインしていない人には、書き込みの口が `401` を返す。
+- 2 人で同じ行を開き、1 人が直したあと、もう 1 人が直すと「ほかの人が先に直したか…」と出て、読み直す（`-- expect:` と版の列）。
+- 書き込みのユーザーでデータベースにつなぎ（SQL Server Management Studio などで）、書かない表に書けないこと、`DROP TABLE` などができないことを確かめる。読み取りのユーザーで書けないことも確かめる。
+
+## 社外やスマホから使う
+
+現場の人がスマホで予定を見る・入れるときのように、社内のネットワークの外から使う方法は、大きく 2 つです。どちらにするかは、会社のネットワークとログインの仕組み（VPN、ID 基盤、端末の管理）で決まるので、情報システムの部署が決めます。DevBI の側で要ることは、下の「どちらでも同じこと」です。
+
+| | A. VPN で社内に入る | B. ログインを挟んで外に出す |
+| --- | --- | --- |
+| 形 | スマホに VPN のアプリと設定を入れ、社内のネットワークにつないでから、社内と同じ URL を開く | 会社のログイン（ID 基盤と多要素認証）を通った人だけを DevBI に通す前のサーバー（認証付きのリバースプロキシ）を、インターネットから届くところに置く |
+| 例 | 会社の VPN（端末の管理（MDM）で配る） | Microsoft Entra のアプリケーション プロキシ（Entra ID P1 以上）、Cloudflare Access などのゼロトラストの製品、nginx と oauth2-proxy |
+| DevBI の設定 | 社内と同じ | 前のサーバーがログインと HTTPS をして、利用者の名前を DevBI に渡す（下） |
+| よいところ | DevBI をインターネットに出さない。社内の仕組み（Windows 認証など）のまま | 利用者は VPN をつながずに開ける。ログインのたびに多要素認証や端末の条件をかけられる |
+| 気をつけること | 毎回 VPN をつなぐ手間。スマホのブラウザは Windows 認証で、名前とパスワードを聞くことがある（端末の管理の設定による） | 前のサーバーの設定を誤ると、外のだれでも入れる。前のサーバーを通らずに DevBI に届かないようにする |
+
+### どちらでも同じこと
+
+- **DevBI（`devbi-serve`、ASP.NET のアプリ）を、インターネットに直接出しません。** `devbi-serve` にはログインの仕組みがなく、`--user-header` は前のサーバーを信じて使うものです。「ポートを開けて、URL を知っている人だけ」にはしません。
+- **HTTPS にします**（B では必ず）。ログインは、サイトのすべて（ページ、`assets/`、`data/`、`snapshots/`、`api/`）にかけます。
+- **書き戻しには、ログインした人の名前が要ります。** B の前のサーバーが、名前をどう渡すかを置き方に合わせて決めます。
+  - `devbi-serve`: 前のサーバーがヘッダーに入れ、`--user-header` で受け取ります（[ログインした人ごとに見える行を変える](#ログインした人ごとに見える行を変える)）。前のサーバーの IP アドレスを `--trusted-proxy` に書き、ほかからは `devbi-serve` に届かないようにします（Entra のアプリケーション プロキシのヘッダーでの SSO なら、コネクタのサーバー）。そのアドレスからほかのアプリへの転送も出ている（コネクタを共有している、同じサーバーで別のプロキシも動く）ときは、`--proxy-secret-file` の合言葉も足し、前のサーバーにヘッダーで入れさせます。置いたあと、ブラウザから同じ名前のヘッダーを付けて開いても、ほかの人にならない（前のサーバーが上書きする）ことを確かめます。
+  - ASP.NET（IIS の Windows 認証）: 前のサーバーが Windows 認証に引き継ぐ形（Entra のアプリケーション プロキシの Kerberos の制約付き委任による SSO など）なら、アプリはそのままで、ログインした人が届きます。
+- **外から開く名前と、中の名前が違うとき**: `devbi-serve` の `--allowed-hosts` には、前のサーバーが `devbi-serve` に渡す名前を書きます。`Sec-Fetch-Site` を送らない古いブラウザからも書くなら、外の名前のオリジンを `--allowed-origin`（ASP.NET は `AllowedOrigins`）に書きます（[ほかのサイトから書かせない](#ほかのサイトから書かせないcsrf)）。
+- **待ち時間**: 前のサーバーの待ち時間の上限を、DevBI の時間の上限（`--timeout`、既定 60 秒）より長くします（Entra のアプリケーション プロキシは、既定 85 秒、「Long」で 180 秒）。
+- **ログインの長さと端末**: ログインし直すまでの長さ、多要素認証、会社の端末だけに許すか、スマホをなくしたときに止める手順は、前のサーバー（ID 基盤）で決めます。
+- **スマホの回線**: `models/` を使うダッシュボードは、最初に DuckDB（`.wasm`、約 34 MB、gzip で約 8.5 MB）を読みます。API のデータセットだけのダッシュボード（予定表、レポートの表）は DuckDB を読まないので軽く、今の版で全部で約 1.5 MB（圧縮する前）です。現場の人が外から開くダッシュボードは、データセットだけで作ります。前のサーバーで JavaScript と CSS を圧縮させると、さらに小さくなります。
+- **画面**: 幅の狭い画面ではタイルが 1 列に並び、予定表は日ごとの一覧になります。指で触る画面では、ボタンと入力欄が指で押せる大きさ（高さ 44px 以上）になります。
+
+### 外から使えるようにしたあとに確かめる
+
+- 社内のネットワークの外（スマホの回線。Wi-Fi を切る）から開き、会社のログイン（と多要素認証）を求められる。ログインしたあと、ダッシュボードと予定表が出る。
+- ログインしていないブラウザ（シークレットウィンドウ）で `…/api/schema`、`…/data/<ファイル>`、`…/assets/` のファイルを直接開くと、ログインを求められるか断られる。
+- `devbi-serve` のポート（`:8080` など）に、外からも、社内のほかのコンピューターからも直接つながらない。
+- スマホで予定を足す・直す・消すが通り、記録の `user` が、そのスマホでログインした人になっている。
+
 ## 管理画面を置く（devbi-catalog）
 
 管理画面（[リファレンス](reference.md#管理画面devbi-catalog)）は、リポジトリの DevBI のプロジェクトを 1 か所で見るためのものです。`devbi-catalog` が git のコミットから作る `index.html` 1 つ（と、同じ中身の `catalog.json`）で、サーバーで動くものはありません。ダッシュボードと違い、ファイル共有に置いてファイルとして開いても動きます。ここでは、だれに見せ、どこに置き、いつ作り直すかを書きます（設計は [管理画面の設計書](design/admin-console.md) の 12 章）。
@@ -662,4 +812,6 @@ nginx のときは、`combined` の形（既定の `access_log`）のログを�
 - [ ] スナップショットを使うなら、一度作ってあり、毎朝作る仕組み（`devbi-serve` か、タスクスケジューラの `devbi-snapshot`）がある。サーバーの時刻（タイムゾーン）が合っている
 - [ ] 社外に出られないネットワークなら、Parquet・JSON のファイルと `current_date` などを使っていない（使うなら拡張のファイルを置いて `extensionRepository`）
 - [ ] 管理画面（`devbi-catalog`）を置くなら、開ける人をリポジトリを読める人の中にとどめている（承認規則は `robocopy /MIR` で消えない場所に書いた）。CI は `fetch-depth: 0`（Azure Pipelines は `fetchDepth: 0`）
+- [ ] 書き戻しを使うなら、書き込み用のデータベースのユーザーは読み取りと別で、書く表の INSERT・UPDATE・DELETE と `WHERE`・`SET` の式で読む列の SELECT だけ（PostgreSQL の `serial` は sequence の USAGE も。か、プロシージャの EXECUTE だけ）。開発のパソコンの `DEVBI_WRITE_DB` は開発用のデータベース。記録（`--action-log` など）を残し、ファイルを切り替える仕組みがある
+- [ ] 社外やスマホから使うなら、VPN か、ログインを挟む前のサーバーを通ったときだけ届く。`devbi-serve` や ASP.NET のアプリをインターネットに直接出していない
 - [ ] 開発サーバー（`npm run dev`）を社内に見せていない。GUI エディタからだれでもファイルを書き換えられるため。`npm run preview` も確かめる用で、置き場所ではありません
