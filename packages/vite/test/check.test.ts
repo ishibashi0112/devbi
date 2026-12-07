@@ -180,6 +180,8 @@ describe("devbi-check", () => {
     // No write connection: a note, not a finding (a server that only reads). The same user as the reads: a warning,
     // and a database that does not answer is said once.
     const none = await checkProject(dir, { env: { DEVBI_DB: "sqlite:db/sales.sqlite" } });
+    // a mistake the file reading found still says so first
+    expect(none.actions.find((a) => a.name === "add")?.note).toMatch(/^エラー。DEVBI_WRITE_DB がないため/);
     expect(none.actions.find((a) => a.name === "rename")?.note).toBe(
       "DEVBI_WRITE_DB がないため、データベースでは確かめていません（この接続先のないサーバーでは、この操作を使う部品は出ません）",
     );
@@ -194,6 +196,12 @@ describe("devbi-check", () => {
     expect(away.findings.filter((f) => f.message.includes("につながらないため")).length).toBe(1);
     expect(away.findings.filter((f) => f.message.includes("と同じ接続先です")).map((f) => f.file)).toEqual(["actions/add.sql"]);
     expect(away.actions.find((a) => a.name === "rename")?.note).toMatch(/^DEVBI_WRITE_DB につながらないため、データベースでは確かめていません（/);
+
+    // Without a write connection, the SQL is read with the read connection's quoting rules (PostgreSQL's $$…$$ is one
+    // string there, two statements to the rules of all databases).
+    writeFileSync(path.join(dir, "actions/dollar.sql"), "-- param: id integer\n-- roles: *\n-- expect: 1\nUPDATE schedules SET note = $$a;b$$ WHERE id = :id");
+    const pg = await checkProject(dir, { env: { DEVBI_DB: "postgres://devbi:x@127.0.0.1:1/sales" } });
+    expect(pg.findings.filter((f) => f.file === "actions/dollar.sql")).toEqual([]);
   }, 60_000);
 
   it("a report whose database does not answer: its columns are not checked, and that is a note, not a warning", async () => {

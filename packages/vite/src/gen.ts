@@ -303,7 +303,7 @@ async function datasetTypes(
 
 /**
  * The actions (actions/*.sql, by file name: one that does not parse is still a name) with their parameters, read with
- * the quoting rules of the database their write connection names (any, when it is not set).
+ * the quoting rules of the database their write connection names (else their read connection's; all, when neither is set).
  */
 async function actionTypes(dir: string, options: GenerateOptions): Promise<ActionTypes[]> {
   if (!existsSync(path.join(dir, "actions"))) return [];
@@ -318,7 +318,10 @@ async function actionTypes(dir: string, options: GenerateOptions): Promise<Actio
       continue; // removed since it was listed
     }
     try {
-      const a = server.parseAction(name, text, server.dialectOf(env[server.writeVariable(server.connectionOf(text))] ?? ""));
+      // the write connection's quoting rules, else the read one's (most likely the same database)
+      const connection = server.connectionOf(text);
+      const url = env[server.writeVariable(connection)]?.trim() || env[server.connectionVariable(connection)]?.trim() || "";
+      const a = server.parseAction(name, text, server.dialectOf(url));
       out.push({
         name,
         params: a.parameters.map((p) => ({ name: p.name, type: p.type, ...(p.multiple ? { multiple: true } : {}), ...(p.optional ? { optional: true } : {}) })),

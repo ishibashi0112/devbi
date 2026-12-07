@@ -510,7 +510,7 @@ export default function TopCustomers({ rows, format, select, selection }: TilePr
 
 ## エディタでの補完と型（pnpm gen）
 
-`pnpm gen`（中身は `@devbi/vite` の `devbi-gen`）が `models/*.metrics.yaml`・`api/*.sql`・`actions/*.sql` を読んで、`.devbi/` に次のファイルを書きます。`@devbi/vite` も、開発サーバーとビルドの開始時と、metrics.yaml と `api/` の SQL を保存したときに同じものを書き直します。
+`pnpm gen`（中身は `@devbi/vite` の `devbi-gen`）が `models/*.metrics.yaml`・`api/*.sql`・`actions/*.sql` を読んで、`.devbi/` に次のファイルを書きます。`@devbi/vite` も、開発サーバーとビルドの開始時と、metrics.yaml と `api/`・`actions/` の SQL を保存したときに同じものを書き直します。
 
 | ファイル | 使い道 |
 | --- | --- |
@@ -588,7 +588,7 @@ interface ActionRegistry {
 
 - 値の型は `run` が送る形です。`text` は `string`、`integer` と `number` は `number`、`boolean` は `boolean`。`date` と `datetime` は `string`（`"2026-12-08"`、`"2026-12-08 09:00"`。`Date` ではありません）。`integer[]` のような複数の値は配列です。
 - `optional` のパラメーターは、書かなくてもよく、`null` も入れられます（`"note"?: string | null`）。`hidden` は型に関係しません（自作タイルは、入力欄を出すかを自分で決めるため）。
-- データベースには聞きません（接続先がなくても書けます）。`-- connection:` の書き込み用の接続先（`DEVBI_WRITE_DB…`）があれば、そのデータベースの書き方で読みます。読めない SQL ファイルのあいだは、どの値でも通します（`Record<string, unknown>`）。
+- データベースには聞きません（接続先がなくても書けます）。SQL は、書き込み用の接続先（`DEVBI_WRITE_DB…`）のデータベースの書き方で、なければ読み取りの接続先（`DEVBI_DB…`）の書き方で読みます（PostgreSQL の `$$…$$` など）。読めない SQL ファイルのあいだは、どの値でも通します（`Record<string, unknown>`）。
 - `pnpm gen` を流す前と、`actions/` のないプロジェクトでは、名前も値も何でも通します。
 
 ## ファイルを確かめる（devbi-check）
@@ -625,8 +625,8 @@ dashboards/sales.dash.json: タイル 14（クエリを実行 9、date-range の
 - 期間は `date-range` の最初の期間だけです（`default` がない・`all` なら全期間）。ほかの期間を選んだときの数字と、ほかのタイルのクリックでの絞り込みは確かめません
 - データセットのタイル（`query.dataset`）は、パラメーターの値でデータベースから読むので、流しません（行数の代わりに「データセット … を読むタイル」と出します）。`api/` と `dashboards/` があれば、`models/` のないプロジェクトでも動きます
 - データベースにつながるときは、データセットの結果の列をデータベースに聞いて（[`pnpm gen`](#データセットの行の型) と同じく、行は読みません）、表の `options.columns`・`options.groupBy`・`options.click` と列の `open` の列の名前、予定表の `options` の列の名前（エラーはタイルに）と、SQL の `-- key:` の列の名前（エラーは SQL ファイルに 1 回）を確かめます。タイルの行は「列 6 個の名前はデータベースに聞いて確かめました。」のようになります。つながらないとき（接続先がない、つなげない、20 秒たっても答えない）は名前を確かめず、「データベースにつながらないため、列の名前は確かめていません。」と出します（同じ接続先のほかのデータセットには、もう聞きに行きません）。SQL が間違っていてデータベースが答えないときは、その SQL ファイルに注意を 1 回出します
-- 書き戻しの操作は、1 つずつ「actions/schedule_edit.sql: 役割 予定の入力。DEVBI_WRITE_DB のデータベースで、実行せずに確かめました（表・列・ストアドプロシージャがあるか）」のように出します。書き込み用の接続先（`DEVBI_WRITE_DB…`）がないときは、データベースでは確かめず、そう出すだけです（エラーでも注意でもありません。読むだけのサーバーでは、その接続先を置かないため）。つなげないときは注意を 1 回出し、同じ接続先のほかの操作にはつなぎに行きません。
-- データベースに文を読ませるのは、ページの書き込みと同じ接続です（SQLite は文の準備、PostgreSQL は読み取り専用のトランザクションの中で `PREPARE`、SQL Server は `sp_describe_first_result_set`、Oracle と MySQL・MariaDB は準備）。パラメーターには型の見本の値（`integer` なら 1、`date` なら `2000-01-01`）を渡します。何も書かず、トリガーも動きません。PostgreSQL の `CALL` は実行せずには読めないので、データベースでは確かめません（そう出します）。MariaDB と Oracle は、`CALL` のストアドプロシージャがなくても通ります。権限が足りないことは、ここではわからないことがあります（PostgreSQL などは、実行するときに権限を見るため。置いたあとの確かめは [deploying.md](deploying.md#書き込みを置いたあとに確かめる)）。
+- 書き戻しの操作は、1 つずつ「actions/schedule_edit.sql: 役割 予定の入力。DEVBI_WRITE_DB のデータベースで、実行せずに確かめました（表・列・ストアドプロシージャがあるか）」のように出します。書き込み用の接続先（`DEVBI_WRITE_DB…`）がないときは、データベースでは確かめず、そう出すだけです（エラーでも注意でもありません。読むだけのサーバーでは、その接続先を置かないため）。そのときの SQL は、読み取りの接続先（`DEVBI_DB…`）のデータベースの書き方で読みます。つなげないときは注意を 1 回出し、同じ接続先のほかの操作にはつなぎに行きません。
+- データベースに文を読ませるのは、ページの書き込みと同じ接続です（SQLite は文の準備、PostgreSQL は読み取り専用のトランザクションの中で `PREPARE`、SQL Server は `sp_describe_first_result_set`、Oracle と MySQL・MariaDB は準備）。パラメーターには型の見本の値（`integer` なら 1、`date` なら `2000-01-01`）を渡します。何も書かず、トリガーも動きません。PostgreSQL の `CALL` は実行せずには読めないので、データベースでは確かめません（そう出します）。MariaDB と Oracle は、`CALL` のストアドプロシージャがなくても通ります。SQL Server の `EXEC` は、ストアドプロシージャがあるかだけを確かめます（パラメーターの名前と中の文は見ません。一時表や `sp_executesql` を使うものも通します）。権限が足りないことは、ここではわからないことがあります（PostgreSQL などは、実行するときに権限を見るため。置いたあとの確かめは [deploying.md](deploying.md#書き込みを置いたあとに確かめる)）。
 - 読み取りと書き込みの接続先が同じ URL のとき（`DEVBI_WRITE_DB` と `DEVBI_DB`、`DEVBI_WRITE_DB_<名前>` と `DEVBI_DB_<名前>`）は注意です（接続先ごとに 1 回）。書き込みには、書く表の権限だけを持つデータベースのユーザーを分けます（[deploying.md の「書き込み用のデータベースのユーザー」](deploying.md#書き込み用のデータベースのユーザー)）。SQLite は、同じファイルでも注意しません（読み取りは読み取り専用で開くため）。
 - 確かめないもの: 接続先がないときの `read_api`（注意）、URL のデータ、DuckDB の拡張（Parquet、JSON、`current_date` の icu など）をインターネットから取ってこられないときのその SQL（注意）、Node で読み込めない自作タイル（`window` を読むなど。プロジェクトの vite.config も使わないので、そこでの設定が要るものも。注意）、自作タイルが `query` の外で読むデータ、見た目（色・幅・高さ）
 

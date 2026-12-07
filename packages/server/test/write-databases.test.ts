@@ -256,6 +256,52 @@ for (const c of CASES) {
       }
     });
 
+    it.skipIf(c.name !== "MySQL" && c.name !== "MariaDB")("prepare (devbi-check): a time limit stops one that waits for a table's metadata lock", async () => {
+      const db = await c.open(c.url!);
+      const conn = await connectWrite(db.write);
+      const mysql = (await import("mysql2/promise")).default;
+      const reader = await mysql.createConnection(db.write.replace(/^mariadb:/, "mysql:"));
+      const alter = await mysql.createConnection(db.write.replace(/^mariadb:/, "mysql:"));
+      try {
+        // a transaction that read the table, and a change of the table waiting for it: a prepare waits behind both
+        await reader.query("START TRANSACTION");
+        await reader.query("SELECT * FROM wb_visits");
+        const altering = alter.query("ALTER TABLE wb_visits ADD COLUMN extra INT");
+        await new Promise((r) => setTimeout(r, 300));
+        const started = Date.now();
+        await expect(conn.prepare("UPDATE wb_visits SET status = ? WHERE id = ?", ["x", 1], { timeoutMs: 1000 })).rejects.toThrow(/1 秒を過ぎたので止めました/);
+        expect(Date.now() - started).toBeLessThan(8000);
+        await reader.query("COMMIT");
+        await altering;
+        // the connection prepares again
+        expect(await conn.prepare("UPDATE wb_visits SET status = ? WHERE id = ?", ["x", 1], { timeoutMs: 5000 })).toBe(true);
+      } finally {
+        await reader.end();
+        await alter.end();
+        await conn.close();
+        await db.close();
+      }
+    }, 30_000);
+
+    it.skipIf(c.name !== "SQL Server")("SQL Server: prepare (devbi-check) passes an EXEC whose result cannot be described, not a missing procedure", async () => {
+      const db = await c.open(c.url!);
+      const conn = await connectWrite(db.write);
+      try {
+        // a temporary table, and sp_executesql: sp_describe_first_result_set cannot tell their results
+        await db.exec("CREATE OR ALTER PROCEDURE wb_temp @id int AS BEGIN CREATE TABLE #t (id int); INSERT INTO #t VALUES (@id); UPDATE wb_visits SET status = 'x' WHERE id IN (SELECT id FROM #t); END");
+        await db.exec("CREATE OR ALTER PROCEDURE wb_dynamic @id int AS EXEC sp_executesql N'UPDATE wb_visits SET status = ''y'' WHERE id = @i', N'@i int', @i = @id");
+        expect(await conn.prepare("EXEC wb_temp @id = @p1", [1], { kind: "exec" })).toBe(true);
+        expect(await conn.prepare("EXEC wb_dynamic @id = @p1", [1], { kind: "exec" })).toBe(true);
+        await expect(conn.prepare("EXEC wb_gone @id = @p1", [1], { kind: "exec" })).rejects.toThrow(/wb_gone/);
+        // its parameters' names are not looked at (SQL Server describes the procedure's result only)
+        expect(await conn.prepare("EXEC wb_temp @nope = @p1", [1], { kind: "exec" })).toBe(true);
+        expect(await db.rows("SELECT COUNT(*) FROM wb_visits WHERE status IN ('x', 'y')")).toEqual([[0]]);
+      } finally {
+        await conn.close();
+        await db.close();
+      }
+    });
+
     it.skipIf(c.name !== "SQL Server")("SQL Server: a second statement that gives rows is rolled back", async () => {
       const db = await c.open(c.url!);
       const conn = await connectWrite(db.write);

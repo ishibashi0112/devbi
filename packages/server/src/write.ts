@@ -287,14 +287,18 @@ async function connectPostgresWrite(url: URL): Promise<WriteConnection> {
       // PREPARE reads a statement without running it, but not CALL.
       if (options?.kind === "call") return false;
       const client = await reach(pool.connect());
+      let broken = false;
       try {
-        await client.query(`BEGIN READ ONLY; SET LOCAL statement_timeout = ${Math.round(options?.timeoutMs ?? 30_000)}`);
-        await client.query(`PREPARE devbi_check AS ${sql}`);
+        await reach(client.query(`BEGIN READ ONLY; SET LOCAL statement_timeout = ${Math.round(options?.timeoutMs ?? 30_000)}`));
+        // One statement (the extended protocol, as `write`): PostgreSQL refuses a second one after it.
+        await client.query({ text: `PREPARE devbi_check AS ${sql}`, queryMode: "extended" } as import("pg").QueryConfig);
         await client.query("DEALLOCATE devbi_check");
         return true;
       } finally {
-        await client.query("ROLLBACK").catch(() => undefined);
-        client.release();
+        await client.query("ROLLBACK").catch(() => {
+          broken = true;
+        });
+        client.release(broken || undefined);
       }
     },
     async close() {
@@ -402,9 +406,18 @@ async function connectMssqlWrite(url: URL): Promise<WriteConnection> {
         return true;
       } catch (e) {
         if (timedOut) throw new Error(timeoutMessage(options?.timeoutMs ?? 30_000));
-        // "every code path results in an error; see previous errors": the first one says which name
-        const first = (e as { precedingErrors?: Error[] }).precedingErrors?.[0];
-        throw first ?? e;
+        if ((e as Error).name === "ConnectionError") throw new WriteUnreachable(e);
+        // "every code path results in an error; see previous errors": the one before says which name. Errors 11500 to
+        // 11599 only say the result could not be described: a procedure that EXEC names may still be right (one with a
+        // temporary table, sp_executesql, or results that differ by branch), as long as nothing else was wrong.
+        const all = [...((e as { precedingErrors?: Error[] }).precedingErrors ?? []), e as Error];
+        const describing = (x: Error) => {
+          const n = (x as { number?: unknown }).number;
+          return typeof n === "number" && n >= 11500 && n <= 11599;
+        };
+        const cause = all.find((x) => !describing(x));
+        if (!cause && options?.kind === "exec") return true;
+        throw cause ?? all[0];
       } finally {
         clearTimeout(timer);
       }
@@ -544,10 +557,17 @@ async function connectOracleWrite(url: URL): Promise<WriteConnection> {
       const conn = await reach(take(options?.timeoutMs ?? 30_000));
       try {
         conn.callTimeout = Math.round(options?.timeoutMs ?? 30_000);
-        await conn.getStatementInfo(sql);
+        try {
+          await conn.getStatementInfo(sql);
+        } catch (e) {
+          if (/^(DPI-1067|NJS-123|ORA-03156)\b/.test((e as Error).message)) throw new Error(timeoutMessage(options?.timeoutMs ?? 30_000));
+          throw e;
+        }
         return true;
       } finally {
-        await conn.close().catch(() => undefined);
+        // back to the pool without it (`write` stops a statement its own way)
+        conn.callTimeout = 0;
+        await conn.close({ drop: !conn.isHealthy() }).catch(() => undefined);
       }
     },
     async close() {
@@ -629,21 +649,25 @@ async function connectMysqlWrite(url: URL): Promise<WriteConnection> {
     async prepare(sql, _params, options) {
       // Prepared on the server, not run: its tables and columns (and, on MySQL, a CALL's procedure) must be there.
       const conn = await reach(take());
-      // Preparing can wait for a lock on a table: the connection is closed after the limit.
+      // Preparing can wait for a lock on a table (lock_wait_timeout is a year): the server stops it after the limit
+      // (KILL QUERY, as for `write`), and the connection is not used again.
       let timedOut = false;
+      const threadId = threadIdOf(conn);
       const timer = setTimeout(() => {
         timedOut = true;
-        conn.destroy();
+        if (threadId !== undefined) kill(threadId).catch(() => undefined);
       }, options?.timeoutMs ?? 30_000);
       try {
         await conn.prepare(sql);
         conn.unprepare(sql);
+        if (timedOut) throw new Error("timed out");
         return true;
       } catch (e) {
         throw timedOut ? new Error(timeoutMessage(options?.timeoutMs ?? 30_000)) : e;
       } finally {
         clearTimeout(timer);
-        if (!timedOut) conn.release();
+        if (timedOut) conn.destroy();
+        else conn.release();
       }
     },
     async close() {

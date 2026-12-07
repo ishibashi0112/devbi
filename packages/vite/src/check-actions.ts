@@ -84,8 +84,12 @@ export async function checkActions(dir: string, env: Record<string, string | und
       const variable = server.writeVariable(connection);
       report.connection = variable;
       const url = env[variable]?.trim() || undefined;
-      const dialect = url ? server.dialectOf(url) : undefined;
-      const notYet = server.writeDialectProblem(dialect);
+      const readVariable = server.connectionVariable(connection);
+      const readUrl = env[readVariable]?.trim() || undefined;
+      // Read with its database's quoting rules: the write connection's, else (none here) the read one's, which is
+      // most likely the same database (PostgreSQL's $$…$$ is two statements to the rules of all of them).
+      const dialect = url ? server.dialectOf(url) : readUrl ? server.dialectOf(readUrl) : undefined;
+      const notYet = url ? server.writeDialectProblem(dialect) : undefined;
       let action: ReturnType<typeof server.parseAction>;
       try {
         if (notYet) throw new Error(`${variable}: ${notYet}`);
@@ -106,20 +110,20 @@ export async function checkActions(dir: string, env: Record<string, string | und
         }
       }
       // The user that reads must not be the one that writes (a database without users, SQLite, has only its file).
-      const readVariable = server.connectionVariable(connection);
-      const readUrl = env[readVariable]?.trim();
       if (url && readUrl === url && dialect !== "sqlite" && !sameAsRead.has(variable) && sameAsRead.add(variable))
         add(
           "warning",
           `${variable} が読み取りの ${readVariable} と同じ接続先です。書き込みには、書く表の権限だけを持つデータベースのユーザーを分けます（deploying.md の「書き込み用のデータベースのユーザー」）`,
         );
+      // `エラー。` first when the file has a mistake the lines above found
+      const note = (text: string) => (report.note = wrong ? `エラー。${text}` : text);
       if (!url) {
-        report.note = `${variable} がないため、データベースでは確かめていません（この接続先のないサーバーでは、この操作を使う部品は出ません）`;
+        note(`${variable} がないため、データベースでは確かめていません（この接続先のないサーバーでは、この操作を使う部品は出ません）`);
         continue;
       }
       const away = unreachable.get(url);
       if (away) {
-        report.note = away;
+        note(away);
         continue;
       }
       let conn: WriteConnection;
@@ -131,22 +135,23 @@ export async function checkActions(dir: string, env: Record<string, string | und
         const why = `${variable} につながらないため、データベースでは確かめていません（${firstLine(message(e))}）`;
         unreachable.set(url, why);
         add("warning", why);
-        report.note = why;
+        note(why);
         continue;
       }
       try {
         const { sql, params } = server.preparedText(action, conn.dialect);
         const read = await conn.prepare(sql, params, { kind: action.kind, timeoutMs: PREPARE_MS });
-        report.note = read
-          ? `${variable} のデータベースで、実行せずに確かめました（表・列・ストアドプロシージャがあるか）`
-          : `${variable} のデータベースは CALL を実行せずに読めないため、データベースでは確かめていません`;
-        if (wrong) report.note = `エラー。${report.note}`;
+        note(
+          read
+            ? `${variable} のデータベースで、実行せずに確かめました（表・列・ストアドプロシージャがあるか）`
+            : `${variable} のデータベースは CALL を実行せずに読めないため、データベースでは確かめていません`,
+        );
       } catch (e) {
         if (e instanceof server.WriteUnreachable) {
           const why = `${variable} につながらないため、データベースでは確かめていません（${firstLine(message(e))}）`;
           unreachable.set(url, why);
           add("warning", why);
-          report.note = why;
+          note(why);
           continue;
         }
         add("error", `データベースがこの文を受け付けません: ${firstLine(message(e))}`);
