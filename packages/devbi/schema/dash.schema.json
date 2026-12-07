@@ -413,9 +413,9 @@
                 }
               },
               "action": {
-                "description": "入力のタイル（type: \"form\"）が実行する操作（サーバーの actions/<名前>.sql）の名前。query にはこれだけを書く",
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "description": "入力のタイル（type: \"form\"）が実行する操作（サーバーの actions/<名前>.sql）の名前。query にはこれだけを書く"
               }
             },
             "additionalProperties": false,

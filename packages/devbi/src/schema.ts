@@ -22,11 +22,28 @@ function tidy(node: unknown): unknown {
   return out;
 }
 
-/** An option as JSON Schema: the GUI editor's `label` and `input` stay out; `enumLabels` is VS Code's `enumDescriptions`. */
-function optionSchema(info: TileTypeInfo): JsonSchema {
+/** A copy of a schema with every `action` property (a row button's, `options.add`'s) limited to these names. */
+function withActionNames(node: unknown, actions: [string, ...string[]]): unknown {
+  if (Array.isArray(node)) return node.map((n) => withActionNames(n, actions));
+  if (!node || typeof node !== "object") return node;
+  const out: JsonSchema = {};
+  for (const [k, v] of Object.entries(node)) {
+    if (k === "properties" && v && typeof v === "object" && "action" in v) {
+      const props = withActionNames(v, actions) as JsonSchema;
+      out[k] = { ...props, action: { ...(props.action as JsonSchema), enum: actions } };
+    } else out[k] = withActionNames(v, actions);
+  }
+  return out;
+}
+
+/**
+ * An option as JSON Schema: the GUI editor's `label` and `input` stay out; `enumLabels` is VS Code's `enumDescriptions`.
+ * With `actions`, the buttons' `action` is one of them.
+ */
+function optionSchema(info: TileTypeInfo, actions?: [string, ...string[]]): JsonSchema {
   const option = (o: TileOptionSchema): JsonSchema =>
     o.schema
-      ? { ...o.schema, description: o.description }
+      ? { ...(actions ? (withActionNames(o.schema, actions) as JsonSchema) : o.schema), description: o.description }
       : {
           ...(o.type ? { type: o.type } : {}),
           ...(o.enum ? { enum: o.enum } : {}),
@@ -58,7 +75,7 @@ export function dashboardJsonSchema(names?: SchemaNames): JsonSchema {
   // Options per tile type.
   tile.allOf = TILE_TYPE_NAMES.map((t) => ({
     if: { properties: { type: { const: t } }, required: ["type"] },
-    then: { properties: { options: optionSchema(TILE_TYPES[t]) } },
+    then: { properties: { options: optionSchema(TILE_TYPES[t], names?.actions?.length ? (names.actions as [string, ...string[]]) : undefined) } },
   }));
   return schema;
 }

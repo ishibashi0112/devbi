@@ -118,6 +118,31 @@ export type DatasetRow<S extends string> = S extends keyof DatasetRegistry
   ? DatasetRegistry[S] extends { row: infer R } ? R : Row
   : Row;
 
+/**
+ * The project's actions (`actions/<name>.sql`, write-back), filled in by the generated `.devbi/env.d.ts`: each one's
+ * parameters with their types (`-- param:`), for `useDevbiAction`'s `run`. Empty when not generated: any name, any
+ * values.
+ *
+ * ```ts
+ * declare module "devbi" {
+ *   interface ActionRegistry {
+ *     visit_result: { params: { id: number; version: number; result: string; note?: string | null } };
+ *   }
+ * }
+ * ```
+ */
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+export interface ActionRegistry {}
+
+type ActionsRegistered = [keyof ActionRegistry] extends [never] ? false : true;
+
+/** Names of the project's actions (`actions/<name>.sql`). */
+export type ActionName = ActionsRegistered extends true ? keyof ActionRegistry & string : string;
+/** The values an action takes, by its `-- param:` names (any names when they are not generated). */
+export type ActionParams<S extends string> = S extends keyof ActionRegistry
+  ? ActionRegistry[S] extends { params: infer P } ? P : Record<string, unknown>
+  : Record<string, unknown>;
+
 /** A {@link Query} whose names are checked against the generated {@link MetricsRegistry} and {@link DatasetRegistry}. */
 export interface TypedQuery<
   M extends MeasureName = MeasureName,

@@ -64,6 +64,7 @@ export {
   findParameter,
   formLiteral,
   formOptions,
+  formProblems,
   formParamRef,
   rowValue,
   tableActionProblems,

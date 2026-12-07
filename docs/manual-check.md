@@ -717,6 +717,20 @@ ASP.NET Core の見本（[55](#aspnetcの見本net-10-sdk-があるとき)）で
 | 367 | 端末の表示を外し、ブラウザの幅だけを 720px より狭く（マウスのまま） | 1 列と日ごとの一覧はそのまま。ボタンと欄は前の大きさ（高さ 30 ほど）に戻る |
 | 368 | （手元にスマートフォンがあるとき）開発サーバーを止め、`pnpm --filter devbi-example-sales exec vite --host` で起動し直す。同じ Wi-Fi のスマートフォンで、出てくる `Network:` の URL のあとに `#/schedule` を付けて開く | 予定表が日ごとの一覧で出て、‹ 今日 › や担当者の選び欄を指で押せる。選び欄を押しても画面が拡大しない（iPhone）。書き込みのボタンは出ず、「予定を足す」には「書き込むには利用者が要ります。上の「表示する利用者」で選んでください（開発サーバーだけの表示です）」と出るが、スマートフォンで選んでも変わらない（開発サーバーの「表示する利用者」は、そのサーバーを動かしているパソコンで開いたページからだけ効く） |
 
+### 書き戻しの確かめ（devbi-check と pnpm gen）
+
+`actions/*.sql` と、dash.json がそれを使うところを、ブラウザを開かずに確かめます（[リファレンス](reference.md#ファイルを確かめるdevbi-check)）。`pnpm build` のあと、`examples/sales` で試します。書き込み用のデータベースの `db/work.sqlite` は、開発サーバーを一度動かすとできます。
+
+| # | すること | 期待する結果 |
+| --- | --- | --- |
+| 369 | `pnpm --filter devbi-example-sales check` | 終わりのほうに `actions/schedule_add.sql: 役割 予定の入力。DEVBI_WRITE_DB がないため、データベースでは確かめていません（…）` が 4 つの操作の分。最後は「問題はありません」（`.env` には書き込みの接続先がないため。エラーにも注意にもならない） |
+| 370 | `cd examples/sales && DEVBI_WRITE_DB=sqlite:db/work.sqlite pnpm check` | 4 つの操作が「DEVBI_WRITE_DB のデータベースで、実行せずに確かめました（表・列・ストアドプロシージャがあるか）」。「問題はありません」。開発サーバーで見る予定は変わっていない（何も書かない） |
+| 371 | `actions/schedule_edit.sql` の `note = :note` を `memo = :note` に変えて、370 をもう一度 | `✗ actions/schedule_edit.sql: データベースがこの文を受け付けません: no such column: memo`。元に戻す |
+| 372 | `dashboards/schedule.dash.json` の入力のタイル（`"id": "add"`）の `"action": "schedule_add"` を `"schedule_ad"` に変えて、369 をもう一度 | `✗ dashboards/schedule.dash.json: タイル add（予定を足す）: query.action: 操作 actions/schedule_ad.sql がありません（あるのは schedule_add・schedule_delete・schedule_delete_many・schedule_edit）`。VS Code では `"schedule_ad"` に波線が出て、`"action": ""` の中で補完すると 4 つの名前が出る（`pnpm gen` のあと）。元に戻す |
+| 373 | 同じファイルの表の「消す」ボタンの `"params": { "id": "予定ID", "version": "版" }` から `"version": "版"` を消して、370 をもう一度 | `✗ … タイル entries（この期間の予定）: options.actions の「消す」: actions/schedule_delete.sql の version は hidden なので、列から入れます（…）`（列の名前はデータベースに聞いて確かめる）。元に戻す |
+| 374 | `cd examples/sales && DEVBI_DB=postgres://u:p@127.0.0.1:1/x DEVBI_WRITE_DB=postgres://u:p@127.0.0.1:1/x pnpm check` | `⚠ actions/schedule_add.sql: DEVBI_WRITE_DB が読み取りの DEVBI_DB と同じ接続先です。…` が 1 回と、`DEVBI_WRITE_DB につながらないため、データベースでは確かめていません（connect ECONNREFUSED 127.0.0.1:1）` が 1 回（ほかの操作の行にも同じ理由）。読み取りもつながらないので、`read_api` の指標ファイル 2 つのエラーも出る |
+| 375 | `pnpm gen` のあと、`examples/sales/dashboards/try.tsx` に `import { useDevbiAction } from "@devbi/react"; export default function T() { const del = useDevbiAction("schedule_delete"); void del.run({ id: "1", version: 0 }); return null; }` と書き、`pnpm --filter devbi-example-sales typecheck` | `Type 'string' is not assignable to type 'number'`（`id` は `integer`）。`"schedule_remove"` と書くと、ない名前のエラー。VS Code でも同じ波線。済んだらファイルを消す |
+
 ### ファイル出力の CSV
 
 `pnpm example:serve` で <http://localhost:8080/#/sales>（売上ダッシュボード）を開きます。CSV は、ほかのプログラムに読ませるための、表示形式のない値です（[リファレンス](reference.md#csv)）。

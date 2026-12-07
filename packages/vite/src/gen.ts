@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { ApiHandler, ColumnType, DescribedColumn } from "@devbi/server";
+import type { ApiHandler, ColumnType, DescribedColumn, ParamType } from "@devbi/server";
 import { dashboardJsonSchema, metricsJsonSchema, MetricsError, parseMetricsYaml, type MetricsView, type SchemaNames } from "devbi";
 import { askColumns, type Described } from "./describe.js";
 
@@ -37,6 +37,13 @@ export interface DatasetTypes {
   /** Undefined: the file does not parse (any parameter name). */
   params?: string[];
   columns?: KnownColumn[];
+}
+
+/** An action (`actions/<name>.sql`) as `.devbi/env.d.ts` writes it: its parameters with their types. */
+export interface ActionTypes {
+  name: string;
+  /** Undefined: the file does not parse (any values). */
+  params?: { name: string; type: ParamType; multiple?: boolean; optional?: boolean }[];
 }
 
 /** A column as `.devbi/columns.json` keeps it. */
@@ -82,11 +89,30 @@ function datasetDts(d: DatasetTypes): string {
   ].join("\n");
 }
 
+/** A value an action's parameter takes, as `run` sends it (dates as text: `2026-12-08`, `2026-12-08 09:00`). */
+const PARAM_TS: Record<ParamType, string> = {
+  text: "string",
+  integer: "number",
+  number: "number",
+  date: "string",
+  datetime: "string",
+  boolean: "boolean",
+};
+
+function actionDts(a: ActionTypes): string {
+  if (!a.params) return `    ${JSON.stringify(a.name)}: { params: Record<string, unknown> };`;
+  const one = (p: NonNullable<ActionTypes["params"]>[number]) => {
+    const t = p.multiple ? `${PARAM_TS[p.type]}[]` : PARAM_TS[p.type];
+    return `        ${JSON.stringify(p.name)}${p.optional ? "?" : ""}: ${p.optional ? `${t} | null` : t};`;
+  };
+  return [`    ${JSON.stringify(a.name)}: {`, "      params: {", ...a.params.map(one), "      };", "    };"].join("\n");
+}
+
 /**
- * The `.devbi/env.d.ts` text: measure, dimension and time names per metrics file, and each dataset's parameter names
- * and row type, for `defineQuery` and `RowOf`.
+ * The `.devbi/env.d.ts` text: measure, dimension and time names per metrics file, each dataset's parameter names
+ * and row type, for `defineQuery` and `RowOf`, and each action's parameters, for `useDevbiAction`.
  */
-export function envDts(views: MetricsView[], datasets: DatasetTypes[] = []): string {
+export function envDts(views: MetricsView[], datasets: DatasetTypes[] = [], actions: ActionTypes[] = []): string {
   const body = views
     .map((v) =>
       [
@@ -110,13 +136,19 @@ export function envDts(views: MetricsView[], datasets: DatasetTypes[] = []): str
     "  interface DatasetRegistry {",
     sets,
     "  }",
+    "  interface ActionRegistry {",
+    actions.map(actionDts).join("\n"),
+    "  }",
     "}",
     "",
   ].join("\n");
 }
 
-/** Names for the project's dash.json schema. `datasets`: the names of the SQL files in `api/` (for `query.dataset`). */
-export function schemaNames(views: MetricsView[], datasets?: string[]): SchemaNames {
+/**
+ * Names for the project's dash.json schema. `datasets`: the names of the SQL files in `api/` (for `query.dataset`);
+ * `actions`: those in `actions/` (for `query.action` and the buttons' `action`).
+ */
+export function schemaNames(views: MetricsView[], datasets?: string[], actions?: string[]): SchemaNames {
   const uniq = (list: string[]) => [...new Set(list)].sort();
   return {
     metrics: uniq(views.map((v) => v.name)),
@@ -124,6 +156,7 @@ export function schemaNames(views: MetricsView[], datasets?: string[]): SchemaNa
     dimensions: uniq(views.flatMap((v) => Object.keys(v.dimensions))),
     fields: uniq(views.flatMap((v) => [...Object.keys(v.dimensions), ...(v.time ? [v.time.name] : [])])),
     ...(datasets ? { datasets: uniq(datasets) } : {}),
+    ...(actions ? { actions: uniq(actions) } : {}),
   };
 }
 
@@ -137,6 +170,7 @@ export async function generate(dir: string, options: GenerateOptions = {}): Prom
   // The datasets first (asking a database can take a while): the metrics files are then read as they are now.
   const outDir = path.join(dir, ".devbi");
   const { datasets, known, unasked } = await datasetTypes(dir, outDir, options);
+  const actions = await actionTypes(dir, options);
   const modelsDir = path.join(dir, "models");
   const views: MetricsView[] = [];
   const problems: string[] = [];
@@ -155,8 +189,8 @@ export async function generate(dir: string, options: GenerateOptions = {}): Prom
   }
   const json = (v: unknown) => `${JSON.stringify(v, null, 2)}\n`;
   const outputs: [string, string][] = [
-    ["env.d.ts", envDts(views, datasets)],
-    ["dash.schema.json", json(dashboardJsonSchema(schemaNames(views, datasets.map((d) => d.name))))],
+    ["env.d.ts", envDts(views, datasets, actions)],
+    ["dash.schema.json", json(dashboardJsonSchema(schemaNames(views, datasets.map((d) => d.name), actions.map((a) => a.name))))],
     ["metrics.schema.json", json(metricsJsonSchema())],
     // Written when a database was asked (a run that asks none keeps the file as it is).
     ...(options.describe && datasets.length ? [["columns.json", columnsJson(known)] as [string, string]] : []),
@@ -265,4 +299,34 @@ async function datasetTypes(
   }
   for (const d of datasets) if (known[d.name]) d.columns = known[d.name]!.columns;
   return { datasets, known, unasked };
+}
+
+/**
+ * The actions (actions/*.sql, by file name: one that does not parse is still a name) with their parameters, read with
+ * the quoting rules of the database their write connection names (any, when it is not set).
+ */
+async function actionTypes(dir: string, options: GenerateOptions): Promise<ActionTypes[]> {
+  if (!existsSync(path.join(dir, "actions"))) return [];
+  const server = await import("@devbi/server");
+  const env = options.env ?? server.loadEnv(dir);
+  const out: ActionTypes[] = [];
+  for (const name of await server.listActions(dir)) {
+    let text: string;
+    try {
+      text = await server.readActionText(dir, name);
+    } catch {
+      continue; // removed since it was listed
+    }
+    try {
+      const a = server.parseAction(name, text, server.dialectOf(env[server.writeVariable(server.connectionOf(text))] ?? ""));
+      out.push({
+        name,
+        params: a.parameters.map((p) => ({ name: p.name, type: p.type, ...(p.multiple ? { multiple: true } : {}), ...(p.optional ? { optional: true } : {}) })),
+      });
+    } catch {
+      // Any values while the file does not parse (devbi-check and the API report it).
+      out.push({ name });
+    }
+  }
+  return out;
 }

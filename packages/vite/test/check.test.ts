@@ -119,6 +119,83 @@ describe("devbi-check", () => {
     );
   }, 60_000);
 
+  it("write-back: actions/*.sql as the server reads them, prepared on their database, and what dash.json asks of them", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "devbi-check-"));
+    for (const d of ["api", "actions", "dashboards", "db"]) mkdirSync(path.join(dir, d));
+    cpSync(path.join(SALES, "db/sales.sqlite"), path.join(dir, "db/sales.sqlite"));
+    const files: Record<string, string> = {
+      "api/entries.sql": "SELECT s.id AS 予定ID, s.version AS 版, s.title AS 行き先, s.starts_at AS 開始, s.ends_at AS 終了, st.name AS 担当者 FROM schedules s JOIN staff st ON st.id = s.staff_id",
+      "api/staff.sql": "SELECT id, name FROM staff",
+      "actions/rename.sql": "-- 行き先を直す\n-- param: id integer hidden\n-- param: version integer hidden\n-- param: title text max=100\n-- roles: 予定の入力\n-- expect: 1\nUPDATE schedules SET title = :title, version = version + 1 WHERE id = :id AND version = :version",
+      "actions/add.sql": "-- param: staff integer values=staff\n-- param: kind text values=kinds\n-- param: day date hidden\n-- roles: *\nINSERT INTO schedules (staff_id, kind, title, starts_at, ends_at, version, updated_by) VALUES (:staff, :kind, 'x', :day, :day, 0, :user.id)",
+      "actions/nocolumn.sql": "-- param: id integer\n-- roles: 予定の入力\n-- expect: 1\nUPDATE schedules SET nope = 1 WHERE id = :id",
+      "actions/noroles.sql": "-- param: id integer\n-- expect: 1\nDELETE FROM schedules WHERE id = :id",
+      "dashboards/w.dash.json": JSON.stringify({
+        tiles: [
+          tile("f1", 0, { type: "form", query: { action: "missing" } }),
+          tile("f2", 2, { type: "form", query: { action: "add" }, options: { values: { staf: 1, kind: "$kind" } } }),
+          tile("f3", 4, { type: "form", query: { action: "noroles" } }),
+          tile("t", 6, {
+            type: "table",
+            query: { dataset: "entries" },
+            options: {
+              actions: [
+                { label: "直す", action: "rename", params: { id: "予定ID", ver: "版" } },
+                { label: "消す", action: "gone" },
+              ],
+            },
+          }),
+        ],
+      }),
+    };
+    for (const [name, text] of Object.entries(files)) writeFileSync(path.join(dir, name), text);
+    const r = await checkProject(dir, { env: { DEVBI_DB: "sqlite:db/sales.sqlite", DEVBI_WRITE_DB: "sqlite:db/sales.sqlite" } });
+    expect(r.findings.map((f) => `${f.level} ${f.file} ${f.message}`)).toEqual([
+      "error dashboards/w.dash.json タイル f1: query.action: 操作 actions/missing.sql がありません（あるのは add・nocolumn・noroles・rename）",
+      "error dashboards/w.dash.json タイル f2: options.values の staf は actions/add.sql のパラメーターにありません（staff・kind・day）",
+      "error dashboards/w.dash.json タイル f2: options.values の kind: ダッシュボードのパラメーター kind がありません",
+      'error dashboards/w.dash.json タイル f2: actions/add.sql の day は hidden なので、options.values に値か "$ダッシュボードのパラメーター" を書きます',
+      "error dashboards/w.dash.json タイル t: options.actions の「直す」: params の ver は actions/rename.sql のパラメーターにありません（id・version・title）",
+      // the column of the same name (any case) is not there: 版 is
+      'error dashboards/w.dash.json タイル t: options.actions の「直す」: actions/rename.sql の version は hidden なので、列から入れます（params に { "version": "列の名前" } を書きます）',
+      "error dashboards/w.dash.json タイル t: options.actions の「消す」: 操作 actions/gone.sql がありません（あるのは add・nocolumn・noroles・rename）",
+      "error actions/add.sql -- param: kind の values=kinds: データセット api/kinds.sql がありません（候補を読む SQL です）",
+      "error actions/nocolumn.sql データベースがこの文を受け付けません: no such column: nope",
+      "error actions/noroles.sql -- roles: がありません。この操作をしてよい役割を書きます（ログインした人ならだれでもよいときは、-- roles: * とわざと書きます）",
+    ]);
+    expect(r.actions).toEqual([
+      { name: "add", file: "actions/add.sql", connection: "DEVBI_WRITE_DB", roles: ["*"], note: "エラー。DEVBI_WRITE_DB のデータベースで、実行せずに確かめました（表・列・ストアドプロシージャがあるか）" },
+      { name: "nocolumn", file: "actions/nocolumn.sql", connection: "DEVBI_WRITE_DB", roles: ["予定の入力"], note: "エラー" },
+      { name: "noroles", file: "actions/noroles.sql", connection: "DEVBI_WRITE_DB", note: "エラー" },
+      { name: "rename", file: "actions/rename.sql", connection: "DEVBI_WRITE_DB", roles: ["予定の入力"], note: "DEVBI_WRITE_DB のデータベースで、実行せずに確かめました（表・列・ストアドプロシージャがあるか）" },
+    ]);
+    expect(formatReport(r)).toContain("actions/rename.sql: 役割 予定の入力。DEVBI_WRITE_DB のデータベースで、実行せずに確かめました（表・列・ストアドプロシージャがあるか）");
+    expect(formatReport(r)).toContain("actions/add.sql: 役割 *（ログインした人すべて）。エラー。");
+    // nothing was written
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(path.join(dir, "db/sales.sqlite"), { readOnly: true });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM schedules WHERE title = 'x'").get()).toEqual({ n: 0 });
+    db.close();
+
+    // No write connection: a note, not a finding (a server that only reads). The same user as the reads: a warning,
+    // and a database that does not answer is said once.
+    const none = await checkProject(dir, { env: { DEVBI_DB: "sqlite:db/sales.sqlite" } });
+    expect(none.actions.find((a) => a.name === "rename")?.note).toBe(
+      "DEVBI_WRITE_DB がないため、データベースでは確かめていません（この接続先のないサーバーでは、この操作を使う部品は出ません）",
+    );
+    expect(none.findings.filter((f) => f.file.startsWith("actions/rename"))).toEqual([]);
+    const same = "postgres://devbi:x@127.0.0.1:1/sales";
+    const away = await checkProject(dir, { env: { DEVBI_DB: same, DEVBI_WRITE_DB: same } });
+    const add = away.findings.filter((f) => f.file === "actions/add.sql").map((f) => `${f.level} ${f.message}`);
+    expect(add).toContain(
+      "warning DEVBI_WRITE_DB が読み取りの DEVBI_DB と同じ接続先です。書き込みには、書く表の権限だけを持つデータベースのユーザーを分けます（deploying.md の「書き込み用のデータベースのユーザー」）",
+    );
+    // each said once, with the first action of that connection
+    expect(away.findings.filter((f) => f.message.includes("につながらないため")).length).toBe(1);
+    expect(away.findings.filter((f) => f.message.includes("と同じ接続先です")).map((f) => f.file)).toEqual(["actions/add.sql"]);
+    expect(away.actions.find((a) => a.name === "rename")?.note).toMatch(/^DEVBI_WRITE_DB につながらないため、データベースでは確かめていません（/);
+  }, 60_000);
+
   it("a report whose database does not answer: its columns are not checked, and that is a note, not a warning", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "devbi-check-"));
     for (const d of ["api", "dashboards"]) mkdirSync(path.join(dir, d));

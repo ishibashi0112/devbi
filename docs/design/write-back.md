@@ -458,7 +458,12 @@ await run({ id: r.id, version: r.version, result: "受注見込み" }); // → {
    - PostgreSQL では、整数のパラメーターが `bigint` で渡るので、`integer` の引数のプロシージャは `CAST(:id AS integer)` と書く（リファレンスに書いた。渡し方は読み取りと同じままにした）。
    - 外から使う方法は、VPN と、ログインを挟む前のサーバー（認証付きのリバースプロキシ）の 2 つを並べ、どちらにするかは情報システムの部署が決めるとした。DevBI の側で要ること（インターネットに直接出さない、利用者の名前の渡し方、外と中で名前が違うときの `--allowed-origin`、待ち時間）を書いた。
    - Next.js の書き込みの見本は作らなかった。`route.ts` は `POST` も `createApiHandler` に渡すので、Node と同じに書ける（deploying.md の表に書いた）。見本は、使うところが出てから。
-8. **`devbi-check`・`pnpm gen`・GUI エディタ・管理画面**。
+8. **`devbi-check`・`pnpm gen`・GUI エディタ・管理画面**。2 つに分けた: 8a は `devbi-check` と `pnpm gen`、8b は GUI エディタと管理画面。8a は **作りました。** 作るときに決めたこと:
+   - データベースに文を読ませる（準備だけで実行しない）方法は、ページの書き込みと同じ接続で、SQLite は `prepare`、PostgreSQL は読み取り専用のトランザクションの中で `PREPARE` と `DEALLOCATE`、SQL Server は `sp_describe_first_result_set`（ない名前のエラーは、前のエラーの 1 つ目に入る）、Oracle は `getStatementInfo`、MySQL・MariaDB は `prepare` と `unprepare`。6 つのデータベースで、ない表と列がエラーになり、何も書かないことを確かめた。PostgreSQL の `CALL` は `PREPARE` できないので確かめない（そう出す）。MariaDB と Oracle は、ないストアドプロシージャの `CALL` も通る（MySQL と SQL Server はエラー）。権限は、データベースによって実行するときに見るので、ここではわからないことがある。
+   - パラメーターには型の見本の値（`integer` は 1、`date` は `2000-01-01`、複数の値は 1 つ）と、`:user.` には見本の利用者を渡す（`preparedText`）。
+   - 書き込みの接続先（`DEVBI_WRITE_DB…`）がないのは、エラーでも注意でもなく、操作の行に「確かめていません」と出すだけ（読むだけのサーバーでは置かないので）。つなげないときは注意を 1 回。読み取りと同じ URL は注意を接続先ごとに 1 回（SQLite は、読み取りを読み取り専用で開くので出さない）。
+   - 操作のファイルは、`devUsers` の人ごとに流すときも 1 回だけ読む（利用者で変わらないため）。dash.json の確かめ（入力のタイルの `query.action` と `options.values`、表と予定表の `options.actions`、予定表の `options.add`）は、画面と同じ関数（`formProblems`・`tableActionProblems`・`scheduleAddProblems`）で、データベースが列を答えたときはその列で。入力のタイルの確かめは、画面の中から `formProblems` に出した。
+   - `pnpm gen` は、`.devbi/env.d.ts` に `ActionRegistry`（操作ごとのパラメーターと、`run` が送る値の型。日付は文字）を書き、`useDevbiAction` が名前と値を型で確かめる。`dash.schema.json` は、入力のタイルの `query.action` と、行のボタン・予定表の `options.add` の `action` を操作の名前に限る。データベースには聞かない。
 
 2 と 3 で、行レベル制御（PR 6 つ）と同じくらいの大きさです。
 

@@ -11,6 +11,8 @@ export interface SchemaNames {
   fields: string[];
   /** The datasets (`api/<name>.sql`). */
   datasets?: string[];
+  /** The actions (`actions/<name>.sql`, write-back). */
+  actions?: string[];
 }
 
 const nonEmpty = <T extends string>(list: readonly T[] | undefined) => (list && list.length ? (list as [T, ...T[]]) : undefined);
@@ -98,11 +100,7 @@ export function dashboardSchemas(names?: SchemaNames) {
         .record(z.string().min(1), binding)
         .optional()
         .describe('データセットのパラメーターに入れるもの。{ "param": "ダッシュボードのパラメーター" } か値。書かなければ同じ名前のダッシュボードのパラメーター'),
-      action: z
-        .string()
-        .min(1)
-        .optional()
-        .describe("入力のタイル（type: \"form\"）が実行する操作（サーバーの actions/<名前>.sql）の名前。query にはこれだけを書く"),
+      action: nameOf(names?.actions, "入力のタイル（type: \"form\"）が実行する操作（サーバーの actions/<名前>.sql）の名前。query にはこれだけを書く").optional(),
     })
     .superRefine((q, ctx) => {
       if (q.action !== undefined) {
