@@ -29,7 +29,9 @@ import { connectionOf, connectionVariable, datasetNamesOf, parseDataset } from "
 export { accessLines, rowLevelSignal } from "./access.js";
 export { dialectOf, type Dialect } from "./connect.js";
 export { connectionOf, connectionVariable, parseDataset, snapshotOf, DatasetError, type Dataset } from "./datasets.js";
-export type { DatasetParameter, ParamType } from "./params.js";
+export { parseAction, writeVariable, type Action } from "./actions.js";
+export { writeTarget, type WriteKind } from "./sqltext.js";
+export type { ActionParameter, DatasetParameter, ParamType } from "./params.js";
 
 /**
  * A project's files. Paths are relative to the project folder and written with "/". What a source must do to read a
@@ -129,6 +131,11 @@ function namesEnding(source: ProjectSource, folder: string, suffix: string): str
 /** The names of the SQL files in api/, sorted (as `listDatasets` lists a folder's). */
 export function datasetNames(source: ProjectSource): string[] {
   return datasetNamesOf(source.list("api"));
+}
+
+/** The names of the SQL files in actions/ (write-back), sorted (as `listActions` lists them). */
+export function actionNames(source: ProjectSource): string[] {
+  return datasetNamesOf(source.list("actions"));
 }
 
 /**

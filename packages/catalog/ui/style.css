@@ -7,7 +7,7 @@
   --accent: #3b6fe0; --accent-soft: rgba(59,111,224,.12); --accent-text: #2a57c2;
   --up: #12805c; --up-soft: rgba(18,128,92,.12); --warn: #a15c07; --warn-soft: rgba(196,120,10,.14); --down: #c4320a; --down-soft: rgba(196,50,10,.10);
   --rail: #eceef2; --code: #f1f3f6;
-  --t-kpi: #dfe8fb; --t-chart: #dcefe7; --t-table: #ece3f6; --t-filter: #f6ead6; --t-text: #e9ebef; --t-custom: #f8dfe0;
+  --t-kpi: #dfe8fb; --t-chart: #dcefe7; --t-table: #ece3f6; --t-filter: #f6ead6; --t-input: #fbf2c2; --t-text: #e9ebef; --t-custom: #f8dfe0;
   --sans: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", sans-serif;
   --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Noto Sans Mono", monospace;
   --r: 10px;
@@ -17,14 +17,14 @@
   --accent: #7c9cf5; --accent-soft: rgba(124,156,245,.16); --accent-text: #a5bbff;
   --up: #4cc38a; --up-soft: rgba(76,195,138,.14); --warn: #f0b45a; --warn-soft: rgba(240,180,90,.14); --down: #ff8a65; --down-soft: rgba(255,138,101,.12);
   --rail: #171a21; --code: #161a21;
-  --t-kpi: #26324d; --t-chart: #1f3a31; --t-table: #34294a; --t-filter: #43361f; --t-text: #2a2f38; --t-custom: #4a2a2d;
+  --t-kpi: #26324d; --t-chart: #1f3a31; --t-table: #34294a; --t-filter: #43361f; --t-input: #45401a; --t-text: #2a2f38; --t-custom: #4a2a2d;
   color-scheme: dark; } }
 :root[data-theme="dark"] {
   --bg: #12151b; --card: #1b1f27; --text: #e6e8ec; --muted: #98a2b3; --border: #2c323d; --line: #242a33;
   --accent: #7c9cf5; --accent-soft: rgba(124,156,245,.16); --accent-text: #a5bbff;
   --up: #4cc38a; --up-soft: rgba(76,195,138,.14); --warn: #f0b45a; --warn-soft: rgba(240,180,90,.14); --down: #ff8a65; --down-soft: rgba(255,138,101,.12);
   --rail: #171a21; --code: #161a21;
-  --t-kpi: #26324d; --t-chart: #1f3a31; --t-table: #34294a; --t-filter: #43361f; --t-text: #2a2f38; --t-custom: #4a2a2d;
+  --t-kpi: #26324d; --t-chart: #1f3a31; --t-table: #34294a; --t-filter: #43361f; --t-input: #45401a; --t-text: #2a2f38; --t-custom: #4a2a2d;
   color-scheme: dark; }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 14px; line-height: 1.55; }
@@ -102,7 +102,7 @@ td.r, th.r { text-align: right; font-variant-numeric: tabular-nums; white-space:
 .mini { display: grid; gap: 4px; grid-auto-rows: 16px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 6px; }
 .mini div { border-radius: 5px; padding: 2px 6px; font-size: 11px; line-height: 1.25; overflow: hidden; color: var(--text); border: 1px solid var(--border); }
 .mini div b { font-weight: 600; display: block; font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
-.ty-kpi { background: var(--t-kpi); } .ty-chart { background: var(--t-chart); } .ty-table { background: var(--t-table); } .ty-filter { background: var(--t-filter); } .ty-text { background: var(--t-text); } .ty-custom { background: var(--t-custom); }
+.ty-kpi { background: var(--t-kpi); } .ty-chart { background: var(--t-chart); } .ty-table { background: var(--t-table); } .ty-filter { background: var(--t-filter); } .ty-input { background: var(--t-input); } .ty-text { background: var(--t-text); } .ty-custom { background: var(--t-custom); }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--muted); margin-top: 8px; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; border: 1px solid var(--border); }
 .flow { display: grid; gap: 10px; }

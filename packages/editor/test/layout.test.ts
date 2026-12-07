@@ -1,6 +1,6 @@
 import { defineMetricsView } from "devbi";
 import { describe, expect, it } from "vitest";
-import { freeId, newTile, placeTiles, type RawDashboard } from "../src/layout.js";
+import { actionSummary, freeId, newTile, placeTiles, type RawDashboard } from "../src/layout.js";
 
 const view = defineMetricsView(
   {
@@ -58,6 +58,12 @@ describe("newTile", () => {
     // A schedule reads a dataset (the project's first), never a metrics file, even where one is to be named.
     expect(newTile("schedule", spec(), view, true, "schedules")).toEqual({ id: "schedule", x: 0, y: 3, w: 12, h: 6, type: "schedule", title: "予定表", query: { dataset: "schedules" } });
     expect(newTile("schedule", spec(), view, false)).not.toHaveProperty("query");
+    // An input tile runs an action (never reads): titled with what its file says it does, up to 。 or a parenthesis.
+    const add = { name: "schedule_add", description: "予定を 1 つ足す（schedule.dash.json の「予定を足す」）。だれが足したかは…\n二行目" };
+    expect(newTile("form", spec(), view, true, "schedules", add)).toEqual({ id: "form", x: 0, y: 3, w: 4, h: 5, type: "form", title: "予定を 1 つ足す", query: { action: "schedule_add" } });
+    expect(newTile("form", spec(), view, false, undefined, { name: "x" })).toMatchObject({ title: "入力", query: { action: "x" } });
+    expect(actionSummary({ description: "  消す。理由" })).toBe("消す");
+    expect(actionSummary({ description: "(説明)" })).toBeUndefined();
   });
 
   it("takes a free id, and names the metrics file when the dashboard has none to share", () => {

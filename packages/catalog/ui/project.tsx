@@ -1,5 +1,5 @@
 // 6.2 プロジェクト: one folder — its dashboards, metrics files, SQL, data, row-level security and history.
-import type { Catalog, DatasetEntry, ProjectEntry } from "../src/types.js";
+import type { ActionEntry, Catalog, ProjectEntry } from "../src/types.js";
 import {
   CommitRow,
   Empty,
@@ -26,6 +26,7 @@ const TAB_LABEL: Record<Tab, string> = {
   dashboards: "ダッシュボード",
   metrics: "指標ファイル",
   sql: "SQL",
+  actions: "書き込み",
   data: "データのファイル",
   access: "行レベル制御",
   history: "変更の履歴",
@@ -68,6 +69,7 @@ function Dashboards({ c, p }: { c: Catalog; p: ProjectEntry }) {
                 <th className="r">タイル</th>
                 <th>指標ファイル</th>
                 <th>データの元</th>
+                <th>書き込み</th>
                 <th>最後の変更</th>
                 {c.viewCounts ? <th className="r">この 30 日の閲覧</th> : null}
                 <th>本番</th>
@@ -87,6 +89,9 @@ function Dashboards({ c, p }: { c: Catalog; p: ProjectEntry }) {
                   </td>
                   <td>
                     <Chips items={[...d.data, ...d.datasets.map((n) => `api/${n}.sql`)]} />
+                  </td>
+                  <td>
+                    <Chips items={(d.actions ?? []).map((n) => `actions/${n}.sql`)} />
                   </td>
                   <td>
                     <LastChange c={c} index={d.history[0]?.commit} />
@@ -204,14 +209,20 @@ function DashboardLinks({ project, names }: { project: string; names: readonly s
   );
 }
 
-function Parameters({ d }: { d: DatasetEntry }) {
+function Parameters({ d }: { d: { parameters: readonly { name: string; type?: string; label?: string; values?: string; hidden?: boolean; optional?: boolean; multiple?: boolean }[] } }) {
   if (!d.parameters.length) return <span className="muted">—</span>;
   return (
     <>
       {d.parameters.map((x) => (
         <div key={x.name} className="mono small">
-          {x.name} <span className="muted">{x.type}</span>
+          {x.name}{" "}
+          <span className="muted">
+            {x.type}
+            {x.multiple ? "[]" : ""}
+          </span>
           {x.label ? <span className="muted">「{x.label}」</span> : null}
+          {x.hidden ? <span className="muted"> 欄なし</span> : null}
+          {x.optional ? <span className="muted"> 省略できる</span> : null}
           {x.values ? <span className="muted"> 候補: {x.values}</span> : null}
         </div>
       ))}
@@ -249,11 +260,11 @@ function Sql({ c, p }: { c: Catalog; p: ProjectEntry }) {
               <dd>
                 {d.usedBy.length ? <DashboardLinks project={p.path} names={d.usedBy} /> : <span className="muted">ダッシュボードからは使っていません（API からは読めます）</span>}
               </dd>
-              {d.valuesOf.length ? (
+              {d.valuesOf.length || d.valuesOfActions?.length ? (
                 <>
                   <dt>候補の一覧として</dt>
                   <dd>
-                    <Chips items={d.valuesOf.map((n) => `api/${n}.sql`)} />
+                    <Chips items={[...d.valuesOf.map((n) => `api/${n}.sql`), ...(d.valuesOfActions ?? []).map((n) => `actions/${n}.sql`)]} />
                   </dd>
                 </>
               ) : null}
@@ -266,6 +277,81 @@ function Sql({ c, p }: { c: Catalog; p: ProjectEntry }) {
               <details>
                 <summary>SQL を見る</summary>
                 <pre className="code">{d.sql}</pre>
+              </details>
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** What an action's statement does, in words. */
+const KIND_LABEL: Record<NonNullable<ActionEntry["kind"]>, string> = {
+  insert: "行を足す（INSERT）",
+  update: "行を直す（UPDATE）",
+  delete: "行を消す（DELETE）",
+  merge: "行を足すか直す（MERGE）",
+  call: "ストアドプロシージャ（CALL）",
+  exec: "ストアドプロシージャ（EXEC）",
+};
+
+/** `-- roles:` as people read it (`*`: anyone signed in). */
+const rolesText = (roles: readonly string[]) => (roles.includes("*") ? "ログインした人すべて" : roles.join("・"));
+
+function Actions({ c, p }: { c: Catalog; p: ProjectEntry }) {
+  const actions = p.actions ?? [];
+  if (!actions.length) return <Empty>書き込み（actions/*.sql）はありません。このプロジェクトは読むだけです。</Empty>;
+  return (
+    <div className="sqls">
+      {actions.map((a) => {
+        const kind = p.connections.find((x) => x.variable === a.connection)?.kind;
+        const procedure = a.kind === "call" || a.kind === "exec";
+        return (
+          <div className="sql" key={a.name} id={`action-${a.name}`}>
+            <div className="sqlhead">
+              <Ext url={fileLink(c, inProject(p.path, a.file))}>
+                <span className="mono">{a.file}</span>
+              </Ext>
+              <span className="chip">{a.connection}</span>
+              {kind ? <span className="muted">{kind}</span> : null}
+              {a.roles.length ? <span className="pill on">役割: {rolesText(a.roles)}</span> : null}
+              {a.user?.length ? <span className="pill on">:user.{a.user.join(" :user.")}</span> : null}
+              {a.problems.length ? <span className="pill bad">問題 {a.problems.length}</span> : null}
+            </div>
+            {a.description ? <p className="desc">{a.description}</p> : null}
+            <dl className="kv">
+              <dt>すること</dt>
+              <dd>
+                {a.kind ? KIND_LABEL[a.kind] : <span className="muted">—</span>}
+                {a.target ? (
+                  <>
+                    {" "}
+                    <span className="muted">{procedure ? "プロシージャ" : "表"}</span> <span className="mono">{a.target}</span>
+                  </>
+                ) : null}
+              </dd>
+              <dt>パラメーター</dt>
+              <dd>
+                <Parameters d={a} />
+              </dd>
+              <dt>使っているダッシュボード</dt>
+              <dd>
+                {a.usedBy.length ? (
+                  <DashboardLinks project={p.path} names={a.usedBy} />
+                ) : (
+                  <span className="muted">ダッシュボードのタイルからは使っていません（役割のある人は API から実行できます）</span>
+                )}
+              </dd>
+              <dt>最後の変更</dt>
+              <dd>
+                <LastChange c={c} index={a.lastCommit} />
+              </dd>
+            </dl>
+            {a.sql !== undefined ? (
+              <details>
+                <summary>SQL を見る</summary>
+                <pre className="code">{a.sql}</pre>
               </details>
             ) : null}
           </div>
@@ -325,6 +411,8 @@ function Data({ c, p }: { c: Catalog; p: ProjectEntry }) {
 
 function Access({ p }: { p: ProjectEntry }) {
   const roles = [...new Set(p.datasets.flatMap((d) => d.roles ?? []))].sort();
+  const actions = p.actions ?? [];
+  const writers = [...new Set(actions.flatMap((a) => a.roles.filter((r) => r !== "*")))].sort();
   return (
     <>
       <p>
@@ -375,6 +463,46 @@ function Access({ p }: { p: ProjectEntry }) {
           </dl>
         </>
       ) : null}
+      {actions.length ? (
+        <>
+          <h3>書き込み（actions/*.sql）を実行できる人</h3>
+          <div className="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>書き込み</th>
+                  <th>ログインした人の値</th>
+                  <th>実行できる役割</th>
+                </tr>
+              </thead>
+              <tbody>
+                {actions.map((a) => (
+                  <tr key={a.name}>
+                    <td className="mono">{a.file}</td>
+                    <td>{a.user?.length ? <Chips items={a.user.map((u) => `:user.${u}`)} /> : <span className="muted">—</span>}</td>
+                    <td>{a.roles.includes("*") ? <span className="pill warn">ログインした人すべて</span> : <Chips items={a.roles} />}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {writers.length ? (
+            <>
+              <h3>役割ごとに実行できる書き込み</h3>
+              <dl className="kv">
+                {writers.map((r) => (
+                  <div key={r} className="kvrow">
+                    <dt>{r}</dt>
+                    <dd>
+                      <Chips items={actions.filter((a) => a.roles.includes("*") || a.roles.includes(r)).map((a) => a.file)} />
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </>
+          ) : null}
+        </>
+      ) : null}
     </>
   );
 }
@@ -415,6 +543,7 @@ export function Project({ path, tab = "dashboards" }: { path: string; tab?: Tab 
     dashboards: p.dashboards.length,
     metrics: p.metrics.length,
     sql: p.datasets.length,
+    actions: p.actions?.length ?? 0,
     data: p.data.length,
     access: undefined,
     history: p.history.length,
@@ -492,6 +621,7 @@ export function Project({ path, tab = "dashboards" }: { path: string; tab?: Tab 
         {tab === "dashboards" ? <Dashboards c={c} p={p} /> : null}
         {tab === "metrics" ? <Metrics c={c} p={p} /> : null}
         {tab === "sql" ? <Sql c={c} p={p} /> : null}
+        {tab === "actions" ? <Actions c={c} p={p} /> : null}
         {tab === "data" ? <Data c={c} p={p} /> : null}
         {tab === "access" ? <Access p={p} /> : null}
         {tab === "history" ? <History p={p} /> : null}

@@ -732,6 +732,19 @@ ASP.NET Core の見本（[55](#aspnetcの見本net-10-sdk-があるとき)）で
 | 374 | `cd examples/sales && DEVBI_DB=postgres://u:p@127.0.0.1:1/x DEVBI_WRITE_DB=postgres://u:p@127.0.0.1:1/x pnpm check` | `⚠ actions/schedule_add.sql: DEVBI_WRITE_DB が読み取りの DEVBI_DB と同じ接続先です。…` が 1 回と、`DEVBI_WRITE_DB につながらないため、データベースでは確かめていません（connect ECONNREFUSED 127.0.0.1:1）` が 1 回（ほかの操作の行にも同じ理由）。読み取りもつながらないので、`read_api` の指標ファイル 2 つのエラーも出る |
 | 375 | `pnpm gen` のあと、`examples/sales/dashboards/try.tsx` に `import { useDevbiAction } from "@devbi/react"; export default function T() { const del = useDevbiAction("schedule_delete"); void del.run({ id: "1", version: 0 }); return null; }` と書き、`pnpm --filter devbi-example-sales typecheck` | `Type 'string' is not assignable to type 'number'`（`id` は `integer`）。`"schedule_remove"` と書くと、ない名前のエラー。VS Code でも同じ波線。済んだらファイルを消す |
 
+### 書き戻し（GUI エディタと管理画面）
+
+GUI エディタで入力のタイルを足し、管理画面で書き込み（`actions/*.sql`）を見ます（[GUI エディタ](reference.md#gui-エディタdevbieditor)、[管理画面](reference.md#管理画面devbi-catalog)）。
+
+| # | すること | 期待する結果 |
+| --- | --- | --- |
+| 377 | `pnpm example:dev` で <http://localhost:5173/#/schedule> を開き、「表示する利用者」で yamada を選んでから「編集」。「＋ タイルを追加」で「入力」 | いちばん下に「予定を 1 つ足す」のタイル（横 4・縦 5）。中に担当者・種類・行き先・開始・終了・メモの欄と「保存」、下に「書き込み先: DEVBI_WRITE_DB（開発サーバーだけの表示です）」。右の設定欄の「書き込み」の「操作」は `schedule_add（予定を 1 つ足す）`（名前の順で最初の操作。見出しはファイルの説明の最初の言葉）で、4 つの操作から選べる。その下に「入力欄: 担当者、種類、行き先、開始、終了、メモ」「使える役割: 予定の入力（ほかの人には、このタイルは出ません）」「書き込み先: DEVBI_WRITE_DB」 |
+| 378 | 「操作」を `schedule_delete（予定を消す）` に変える | 設定欄が「入力欄: なし（ボタンだけ）」「欄のない値: id、version（下の「最初の値」に { "id": 値 } か、ダッシュボードのパラメーターの "$名前" で書きます）」。タイルには「actions/schedule_delete.sql の id は hidden なので、options.values に値か "$ダッシュボードのパラメーター" を書きます」が id と version の 2 行。見出しは「予定を 1 つ足す」のまま（自分で直す） |
+| 379 | 設定欄の「最初の値」に `{ "id": 1, "version": 0 }` と書き、欄の外を押す。続けて「閉じる」→「保存せずに閉じる」 | タイルのエラーが消え、「保存」のボタンだけになる（押さない）。閉じると、ダッシュボードはタイルを足す前のまま。`git status` で `dashboards/schedule.dash.json` は変わっていない |
+| 380 | `pnpm catalog --open` で、左の「売上のサンプル」→「書き込み」のタブ | `actions/schedule_add.sql`・`schedule_delete.sql`・`schedule_delete_many.sql`・`schedule_edit.sql` の 4 つ。それぞれに `DEVBI_WRITE_DB`、「役割: 予定の入力」、足すと直すには `:user.id`、ファイルの説明、「すること」（「行を足す（INSERT） 表 schedules」「行を消す（DELETE） 表 schedules」「行を直す（UPDATE） 表 schedules」）、パラメーター（`staff integer「担当者」 候補: staff`、`id integer 欄なし`、`ids integer[] 欄なし`、`note text「メモ」 省略できる`）、使っているダッシュボード `schedule`、「SQL を見る」。上の「接続先」に `DEVBI_DB（sqlite）` と `DEVBI_WRITE_DB（sqlite）`（書き込み用は `devbi-catalog.yaml` の `connections` から）。「全体」のプロジェクトの一覧の「書き込み」の列が、`examples/sales` だけ 4 |
+| 381 | 「ダッシュボード」のタブ（一覧の「書き込み」の列）と、`#/schedule` を押した画面 | 一覧の `#/schedule` の行だけ、「書き込み」に 4 つ。画面の「つながり」の下に「書き込み actions/schedule_edit.sql → 書き込む表 schedules → 接続先 DEVBI_WRITE_DB（sqlite）」の形が 4 つと、「入力の候補 api/staff.sql → 接続先 DEVBI_DB（sqlite）」（`schedule_kinds.sql` も。足す・直すの箱の欄の候補）。「タイルの並び」の「予定を足す」は黄色（凡例「入力」）。「タイル」の表の `add`（form）に「書き込み actions/schedule_add.sql」、`plan`（schedule）に 3 つ、`entries`（table）に 3 つ |
+| 382 | 「売上のサンプル」の「行レベル制御」のタブ | SQL の表の下に「書き込み（actions/*.sql）を実行できる人」の表（4 つとも「予定の入力」、足すと直すは「ログインした人の値」が `:user.id`）と、「役割ごとに実行できる書き込み」の「予定の入力」に 4 つ |
+
 ### ファイル出力の CSV
 
 `pnpm example:serve` で <http://localhost:8080/#/sales>（売上ダッシュボード）を開きます。CSV は、ほかのプログラムに読ませるための、表示形式のない値です（[リファレンス](reference.md#csv)）。
@@ -844,9 +857,9 @@ Next.js のアプリ（`examples/nextjs`）の「担当の売上」で、アプ�
 
 | # | すること | 期待する結果 |
 | --- | --- | --- |
-| 228 | `pnpm catalog --open` | 最後に `catalog/index.html: プロジェクト 3、ダッシュボード 8、変更 …、問題 0（main の …）` と出て、ブラウザで管理画面が開く。上に、青い帯で「DevBI のリポジトリ（公開している OSS）の管理画面を、見本として…」の 2 行（`devbi-catalog.yaml` の `notice`）。左に「全体」「変更の履歴」と、プロジェクトの `examples/oss`・`examples/sales`・その下の `examples/sales/e2e/rls`（`packages/create-devbi/template` は `exclude` で出ない） |
-| 229 | 「全体」の数とプロジェクトの一覧 | プロジェクト 3、ダッシュボード 8、問題 0。一覧の名前は設定の `title`（「売上のサンプル」「担当別の売上（行レベル制御のテスト）」「ライブデモ（npm と GitHub の数）」）。「最近の変更」に、main に入った PR が新しい順に並び、`#43` のような番号は GitHub の PR へのリンク |
-| 230 | 左の「売上のサンプル」を押し、タブを順に押す | 「ダッシュボード」に `#/sales` など 6 つ、「指標ファイル」「SQL」（`api/*.sql` と、どのダッシュボードが使うか）「データのファイル」「行レベル制御」「変更の履歴」。タブを変えると URL の `tab=…` が変わり、ブラウザの「戻る」で前のタブに戻る |
+| 228 | `pnpm catalog --open` | 最後に `catalog/index.html: プロジェクト 3、ダッシュボード 12、変更 …、問題 0（main の …）` と出て、ブラウザで管理画面が開く。上に、青い帯で「DevBI のリポジトリ（公開している OSS）の管理画面を、見本として…」の 2 行（`devbi-catalog.yaml` の `notice`）。左に「全体」「変更の履歴」と、プロジェクトの `examples/oss`・`examples/sales`・その下の `examples/sales/e2e/rls`（`packages/create-devbi/template` は `exclude` で出ない） |
+| 229 | 「全体」の数とプロジェクトの一覧 | プロジェクト 3、ダッシュボード 12、問題 0。一覧の名前は設定の `title`（「売上のサンプル」「担当別の売上（行レベル制御のテスト）」「ライブデモ（npm と GitHub の数）」）。「最近の変更」に、main に入った PR が新しい順に並び、`#43` のような番号は GitHub の PR へのリンク |
+| 230 | 左の「売上のサンプル」を押し、タブを順に押す | 「ダッシュボード」に `#/sales` など 10、「指標ファイル」「SQL」（`api/*.sql` と、どのダッシュボードが使うか）「書き込み」（`actions/*.sql`。380）「データのファイル」「行レベル制御」「変更の履歴」。タブを変えると URL の `tab=…` が変わり、ブラウザの「戻る」で前のタブに戻る |
 | 231 | 「ダッシュボード」のタブで `#/sales` を押す | タイルの並び（小さな図）、つながり（タイル → 指標ファイル → `data/sales.xlsx`）、タイルの一覧、変更の履歴。下の「直すとき」が「リポジトリの `examples/sales` で `pnpm run dev` を実行して、開発サーバーを開く」「`http://localhost:5173/#/sales` を開いて「編集」」で、「コマンドと URL は `examples/sales/vite.config.ts` と package.json から読みました」 |
 | 232 | `examples/sales/e2e/rls` の `#/my-sales` を開く | 「直すとき」が「`examples/sales` で `pnpm exec vite --config e2e/rls.vite.config.ts`」と「`http://127.0.0.1:5180/#/my-sales`」（`e2e/rls.vite.config.ts` の `root`・`dir`・`server.port` から） |
 | 233 | 左の「変更の履歴」で、プロジェクトに `examples/sales`、人に自分の名前、期間に「90 日」を選ぶ | 選ぶたびに一覧が絞られ、URL の `#/history?project=…&author=…&days=90` が変わる。その URL を別のタブに貼っても同じ絞り方で開く |

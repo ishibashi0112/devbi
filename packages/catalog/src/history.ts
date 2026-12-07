@@ -326,9 +326,11 @@ export class HistoryBuilder {
         for (const c of d.components) addFile(at(p.path, c), { track, own: true });
         const metrics = d.metrics.flatMap((m) => p.metrics.find((x) => x.name === m)?.file ?? []);
         const datasets = d.datasets.flatMap((n) => p.datasets.find((x) => x.name === n)?.file ?? []);
-        for (const f of [...metrics, ...datasets, ...d.data]) addFile(at(p.path, f), { track, own: false });
+        // (and what it writes: the actions its tiles run)
+        const actions = (d.actions ?? []).flatMap((n) => p.actions?.find((x) => x.name === n)?.file ?? []);
+        for (const f of [...metrics, ...datasets, ...actions, ...d.data]) addFile(at(p.path, f), { track, own: false });
       }
-      for (const e of [...p.metrics, ...p.datasets, ...p.data]) addLast(at(p.path, e.file), e);
+      for (const e of [...p.metrics, ...p.datasets, ...(p.actions ?? []), ...p.data]) addLast(at(p.path, e.file), e);
     }
   }
 

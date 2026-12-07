@@ -8,6 +8,6 @@ export { listDatasets, readDataset, readDatasetText, connectionOf, snapshotOf, p
 export { PARAM_TYPES, MAX_ACTION_TEXT, dateText, datetimeText, type DatasetParameter, type ParamType } from "./params.js";
 export { toArrowTable, toArrowStream } from "./arrow.js";
 export { loadEnv } from "./env.js";
-export { readOnlyProblem, writeStatement, parameters, splitStatements, type Problem, type WriteProblem, type Parameter, type Statement } from "./sqltext.js";
+export { readOnlyProblem, writeStatement, writeTarget, parameters, splitStatements, type Problem, type WriteProblem, type Parameter, type Statement } from "./sqltext.js";
 export { wrapParts, WrapError, type WrapParts, type OrderItem } from "./wrap.js";
 export { createSnapshots, snapshotJobs, lastDue, nextDue, type Snapshots, type SnapshotJob, type SnapshotJobList, type SnapshotResult, type SnapshotStatus } from "./snapshot.js";

@@ -18,7 +18,7 @@ import {
 import { DashboardViewsCard } from "./views.js";
 
 /** A tile's kind, for its color in the layout. */
-type Kind = "kpi" | "chart" | "table" | "filter" | "text" | "custom";
+type Kind = "kpi" | "chart" | "table" | "filter" | "input" | "text" | "custom";
 const KIND_OF: Record<string, Kind> = {
   kpi: "kpi",
   bar: "chart",
@@ -28,11 +28,13 @@ const KIND_OF: Record<string, Kind> = {
   table: "table",
   pivot: "table",
   explore: "table",
+  schedule: "table",
   select: "filter",
+  form: "input",
   "date-range": "filter",
   markdown: "text",
 };
-const KIND_LABEL: Record<Kind, string> = { kpi: "数字", chart: "グラフ", table: "表", filter: "絞り込み", text: "文章", custom: "自作タイル" };
+const KIND_LABEL: Record<Kind, string> = { kpi: "数字", chart: "グラフ", table: "表", filter: "絞り込み", input: "入力", text: "文章", custom: "自作タイル" };
 const kindOf = (t: TileEntry): Kind => (t.type === undefined ? "custom" : (KIND_OF[t.type] ?? "chart"));
 
 function Layout({ d }: { d: DashboardEntry }) {
@@ -184,6 +186,10 @@ function Flow({ c, p, d }: { c: Catalog; p: ProjectEntry; d: DashboardEntry }) {
       </div>,
     );
   }
+  // The lists of choices of the boxes its tiles write from (an action's values=): after what writes.
+  const actionsOf = (d.actions ?? []).flatMap((n) => p.actions?.find((x) => x.name === n) ?? []);
+  const writeChoices = [...new Set(actionsOf.flatMap((a) => a.values))].filter((n) => d.datasets.includes(n) && !reached.has(n));
+  for (const n of writeChoices) reached.add(n);
   // The rest of its SQL: the parameter bar's lists of choices.
   for (const name of d.datasets.filter((n) => !reached.has(n))) {
     rows.push(
@@ -191,6 +197,45 @@ function Flow({ c, p, d }: { c: Catalog; p: ProjectEntry; d: DashboardEntry }) {
         {dash}
         <Arrow />
         {sqlChain("パラメーターの候補", name)}
+      </div>,
+    );
+  }
+  // What its tiles write: the action, the table it writes (or the procedure), the write connection.
+  for (const a of actionsOf) {
+    const name = a.name;
+    const kind = p.connections.find((x) => x.variable === a.connection)?.kind;
+    const procedure = a.kind === "call" || a.kind === "exec";
+    rows.push(
+      <div className="row" key={`a${name}`}>
+        {dash}
+        <Arrow />
+        <Node k="書き込み">
+          <Ext url={fileLink(c, inProject(p.path, a.file))}>
+            <span className="mono">{a.file}</span>
+          </Ext>
+        </Node>
+        {a.target ? (
+          <>
+            <Arrow />
+            <Node k={procedure ? "プロシージャ" : "書き込む表"}>
+              <span className="mono">{a.target}</span>
+            </Node>
+          </>
+        ) : null}
+        <Arrow />
+        <Node k="接続先">
+          <span className="mono">{a.connection}</span>
+          {kind ? <span className="muted">（{kind}）</span> : null}
+        </Node>
+      </div>,
+    );
+  }
+  for (const name of writeChoices) {
+    rows.push(
+      <div className="row" key={`w${name}`}>
+        {dash}
+        <Arrow />
+        {sqlChain("入力の候補", name)}
       </div>,
     );
   }
@@ -222,7 +267,7 @@ function Tiles({ d }: { d: DashboardEntry }) {
             <th>id</th>
             <th>種類</th>
             <th>見出し</th>
-            <th>指標・軸・データセット</th>
+            <th>指標・軸・データセット・書き込み</th>
           </tr>
         </thead>
         <tbody>
@@ -252,6 +297,11 @@ function Tiles({ d }: { d: DashboardEntry }) {
                 ))}
                 {t.time ? <span className="chip">時間 {t.time}</span> : null}
                 {t.dataset !== undefined ? <span className="chip">api/{t.dataset}.sql</span> : null}
+                {(t.actions ?? []).map((x) => (
+                  <span className="chip" key={`a${x}`}>
+                    書き込み actions/{x}.sql
+                  </span>
+                ))}
                 {t.component ? <span className="chip">{t.component}</span> : null}
               </td>
             </tr>

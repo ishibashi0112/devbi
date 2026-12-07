@@ -458,13 +458,21 @@ await run({ id: r.id, version: r.version, result: "受注見込み" }); // → {
    - PostgreSQL では、整数のパラメーターが `bigint` で渡るので、`integer` の引数のプロシージャは `CAST(:id AS integer)` と書く（リファレンスに書いた。渡し方は読み取りと同じままにした）。
    - 外から使う方法は、VPN と、ログインを挟む前のサーバー（認証付きのリバースプロキシ）の 2 つを並べ、どちらにするかは情報システムの部署が決めるとした。DevBI の側で要ること（インターネットに直接出さない、利用者の名前の渡し方、外と中で名前が違うときの `--allowed-origin`、待ち時間）を書いた。
    - Next.js の書き込みの見本は作らなかった。`route.ts` は `POST` も `createApiHandler` に渡すので、Node と同じに書ける（deploying.md の表に書いた）。見本は、使うところが出てから。
-8. **`devbi-check`・`pnpm gen`・GUI エディタ・管理画面**。2 つに分けた: 8a は `devbi-check` と `pnpm gen`、8b は GUI エディタと管理画面。8a は **作りました。** 作るときに決めたこと:
+8. **`devbi-check`・`pnpm gen`・GUI エディタ・管理画面**。2 つに分けた: 8a は `devbi-check` と `pnpm gen`、8b は GUI エディタと管理画面。8a も 8b も **作りました。** 8a で決めたこと:
    - データベースに文を読ませる（準備だけで実行しない）方法は、ページの書き込みと同じ接続で、SQLite は `prepare`、PostgreSQL は読み取り専用のトランザクションの中で `PREPARE` と `DEALLOCATE`、SQL Server は `sp_describe_first_result_set`（ない名前のエラーは、前のエラーの 1 つ目に入る）、Oracle は `getStatementInfo`、MySQL・MariaDB は `prepare` と `unprepare`。6 つのデータベースで、ない表と列がエラーになり、何も書かないことを確かめた。PostgreSQL の `CALL` は `PREPARE` できないので確かめない（そう出す）。MariaDB と Oracle は、ないストアドプロシージャの `CALL` も通る（MySQL と SQL Server はエラー）。SQL Server の `EXEC` は、結果を説明できないプロシージャ（一時表、`sp_executesql`、分岐で結果が違う。エラー 11500〜11599 だけのとき）も通し、パラメーターの名前は見ない（`sp_describe_first_result_set` が見ないため）。権限は、データベースによって実行するときに見るので、ここではわからないことがある。時間の上限は 30 秒（MySQL・MariaDB はテーブルのロック待ちを `KILL QUERY` で止める。PostgreSQL の `PREPARE` も拡張問い合わせで送り、2 つ目の文を断らせる）。
    - 書き込みの接続先がないときは、読み取りの接続先のデータベースの書き方で SQL を読む（PostgreSQL の `$$…$$` を、すべての書き方では 2 つの文と読んでしまうため）。`pnpm gen` も同じ。別の目のレビューで見つかった。
    - パラメーターには型の見本の値（`integer` は 1、`date` は `2000-01-01`、複数の値は 1 つ）と、`:user.` には見本の利用者を渡す（`preparedText`）。
    - 書き込みの接続先（`DEVBI_WRITE_DB…`）がないのは、エラーでも注意でもなく、操作の行に「確かめていません」と出すだけ（読むだけのサーバーでは置かないので）。つなげないときは注意を 1 回。読み取りと同じ URL は注意を接続先ごとに 1 回（SQLite は、読み取りを読み取り専用で開くので出さない）。
    - 操作のファイルは、`devUsers` の人ごとに流すときも 1 回だけ読む（利用者で変わらないため）。dash.json の確かめ（入力のタイルの `query.action` と `options.values`、表と予定表の `options.actions`、予定表の `options.add`）は、画面と同じ関数（`formProblems`・`tableActionProblems`・`scheduleAddProblems`）で、データベースが列を答えたときはその列で。入力のタイルの確かめは、画面の中から `formProblems` に出した。
    - `pnpm gen` は、`.devbi/env.d.ts` に `ActionRegistry`（操作ごとのパラメーターと、`run` が送る値の型。日付は文字）を書き、`useDevbiAction` が名前と値を型で確かめる。`dash.schema.json` は、入力のタイルの `query.action` と、行のボタン・予定表の `options.add` の `action` を操作の名前に限る。データベースには聞かない。
+   8b で決めたこと:
+   - GUI エディタは、開発サーバーが `actions/` から読んだ操作の一覧（`project.dev.actions`。名前、説明、パラメーター、書き込み先の変数、役割、読めないわけ）を使う。`api/schema` は見る人が実行してよい操作だけを返すので、作る人に全部を見せるため。ビルドには入らない（`dev` は開発サーバーだけ）。
+   - 「＋ タイルを追加」の「入力」は、`actions/` に操作があるときだけ出す（`actions/` を使わないプロジェクトに、使えない種類を出さないため）。足すときは、読める操作のうち名前の順で最初のものにし、見出しはその説明の最初の言葉（`。` やかっこの前まで）。入力はほかの種類と行き来しない（書くタイルと読むタイルで、`query` の形が違うため）。
+   - 設定欄の「操作」の下には、入力欄、欄のない値（`hidden`。「最初の値」に書く）、使える役割、書き込み先を出す。設定の間違いはタイルが出す（画面と `devbi-check` と同じ `formProblems`）ので、設定欄では繰り返さない。行のボタンと予定表の `options.add` は、まだ「表示」の JSON で書く。
+   - 管理画面は、操作ごとに文の種類と書き込む表（またはプロシージャ）を、データベースにつながずに SQL の文字から読む（`writeTarget`。`INSERT INTO`・`UPDATE`・`DELETE FROM`・`MERGE INTO`・`CALL`・`EXEC` の次の名前を、書いたまま）。SQL Server の `UPDATE o SET … FROM dbo.orders o` と `DELETE o FROM …` は、FROM で付けた名前から表をたどる（別の目のレビューで見つかった）。MySQL の `QUICK` や PostgreSQL の `ONLY` は、そのデータベースのときだけ飛ばす（`DELETE FROM quick` の表 quick を読み違えないため）。MySQL の `UPDATE a JOIN b … SET` は、SET が書く表を決めるので、出さない。表や列があるか、権限があるかは `devbi-check` の役目。
+   - 入力欄の候補の SQL（操作の `values=`）は、ページが読むので、そのダッシュボードが読む SQL に入れる（変更の履歴、つながり、使っていない SQL）。
+   - ダッシュボードとのつながりは dash.json から読む（入力のタイルの `query.action`、表と予定表の `options.actions`、予定表の `options.add`）。自作タイルの `useDevbiAction` はコードを読まないのでわからない。どのダッシュボードも使わない操作は「見ておきたいもの」に出す（API から直に呼ぶこともあるので、問題にはしない）。
+   - 書き込み用の変数（`DEVBI_WRITE_DB…`）も接続先に入れ、種類は `.env` か設定の `connections` から。わからなければ、読み取りの変数の書き方で SQL を読む（8a と同じ）。
 
 2 と 3 で、行レベル制御（PR 6 つ）と同じくらいの大きさです。
 

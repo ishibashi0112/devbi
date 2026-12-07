@@ -71,6 +71,7 @@ export {
   tableActions,
   whenMatches,
   type ActionInfo,
+  type ProjectActionInfo,
   type ActionParameterInfo,
   type FormOptions,
   type TableAction,

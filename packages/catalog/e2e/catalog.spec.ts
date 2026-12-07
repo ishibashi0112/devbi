@@ -75,10 +75,26 @@ test("プロジェクト: its tabs, its SQL, its data and its deleted dashboard"
   await page.getByText("SQL を見る").first().click();
   await expect(page.locator("pre.code").first()).toContainText("SELECT * FROM orders WHERE region = :region");
 
+  await page.getByRole("tab", { name: /書き込み/ }).click();
+  await expect(page).toHaveURL(/tab=actions$/);
+  const action = page.getByRole("tabpanel").locator(".sql", { hasText: "actions/order_note.sql" });
+  await expect(action).toContainText("受注にメモを残す");
+  await expect(action).toContainText("DEVBI_WRITE_DB");
+  await expect(action).toContainText("役割: 営業");
+  await expect(action).toContainText(":user.id");
+  await expect(action.locator(".kv")).toContainText("行を直す（UPDATE） 表 orders");
+  await expect(action.locator(".kv")).toContainText("id integer 欄なし");
+  await expect(action.getByRole("link", { name: "sales" })).toHaveAttribute("href", "#/dashboard?project=reports%2Fsales&name=sales");
+  await noOverflow(page);
+  await page.getByRole("tab", { name: /行レベル制御/ }).click();
+  await expect(page.getByRole("tabpanel").locator("tr", { hasText: "actions/order_note.sql" })).toContainText("営業");
+
   await page.getByRole("tab", { name: /データのファイル/ }).click();
   await expect(page.getByRole("tabpanel")).toContainText("data/sales.csv");
   await expect(page.getByRole("tabpanel").locator("tbody tr", { hasText: "data/sales.csv" })).toContainText("2026/11/10");
 
+  await page.goBack();
+  await page.goBack();
   await page.goBack();
   await expect(page).toHaveURL(/tab=sql$/);
   await noOverflow(page);
@@ -89,11 +105,15 @@ test("ダッシュボード: its tiles, what it reads, its old name, and its his
   const errors = errorsOf(page);
   await page.goto(url("#/dashboard?project=reports%2Fsales&name=sales"));
   await expect(page.locator("h1")).toHaveText("売上 <i>ダッシュボード</i>");
-  await expect(page.locator(".mini > div")).toHaveCount(2);
+  await expect(page.locator(".mini > div")).toHaveCount(3);
   const flow = page.locator(".flow");
   await expect(flow).toContainText("models/sales.metrics.yaml");
   await expect(flow).toContainText("data/sales.csv");
   await expect(flow).toContainText("api/orders.sql");
+  // What it writes: the action, its table and the write connection.
+  await expect(flow.locator(".row", { hasText: "actions/order_note.sql" })).toContainText("書き込む表orders");
+  await expect(flow.locator(".row", { hasText: "actions/order_note.sql" })).toContainText("DEVBI_WRITE_DB");
+  await expect(page.locator("tr", { hasText: "note" }).first()).toContainText("書き込み actions/order_note.sql");
   await expect(page.locator(".kv")).toContainText("#/sales-db");
   const history = page.locator("section", { has: page.locator("h2#history") });
   await expect(history.locator(".commit")).toHaveCount(3);

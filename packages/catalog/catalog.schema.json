@@ -139,7 +139,7 @@
       "type": "object",
       "propertyNames": {
         "type": "string",
-        "pattern": "^DEVBI_DB(?:_[A-Z0-9_]+)?$"
+        "pattern": "^DEVBI_(?:WRITE_)?DB(?:_[A-Z0-9_]+)?$"
       },
       "additionalProperties": {
         "type": "string",

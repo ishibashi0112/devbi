@@ -269,10 +269,12 @@ export function DashboardEditor({ project: given, name, dev, theme, onSaved, onC
   );
 
   const added = useRef<string | null>(null);
+  // The project's actions (actions/*.sql), every one: the dev server lists them (an input tile runs one).
+  const actions = project.dev?.actions ?? [];
   const add = (type: BuiltinTileType) => {
     if (!spec) return;
     const { view, needsMetrics } = viewFor(project.metrics, spec);
-    const tile = newTile(type, spec, view, needsMetrics, Object.keys(project.datasets).sort()[0]);
+    const tile = newTile(type, spec, view, needsMetrics, Object.keys(project.datasets).sort()[0], actions.find((a) => !a.error) ?? actions[0]);
     change(compact({ ...spec, tiles: [...spec.tiles, tile] }));
     setSelected(tile.id);
     added.current = tile.id;
@@ -358,8 +360,8 @@ export function DashboardEditor({ project: given, name, dev, theme, onSaved, onC
               }}
             >
               <option value="">＋ タイルを追加</option>
-              {/* (the input tile is written in dash.json for now: its action is not chosen here yet) */}
-              {TILE_TYPE_NAMES.filter((t) => t !== "form").map((t) => (
+              {/* (an input tile only where there is an action to run: actions/*.sql) */}
+              {TILE_TYPE_NAMES.filter((t) => t !== "form" || actions.length > 0).map((t) => (
                 <option key={t} value={t}>
                   {TILE_TYPES[t].label}
                 </option>
@@ -476,6 +478,7 @@ function Body(props: BodyProps) {
     <Panel
       metrics={project.metrics}
       datasets={project.datasets}
+      actions={project.dev?.actions ?? []}
       api={api}
       name={name}
       spec={spec}

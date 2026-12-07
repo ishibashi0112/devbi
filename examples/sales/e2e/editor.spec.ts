@@ -652,6 +652,41 @@ test("the property panel keeps what is being typed: a new name when another tile
   expect(byId("products").query.measures).toEqual(["revenue", "quantity", "revenue_yoy", "orders"]);
 });
 
+test("the property panel: an input tile runs an action chosen from actions/, with what it asks and who may run it", async ({ page }) => {
+  await openEditor(page);
+  await page.getByLabel("タイルを追加").selectOption({ label: "入力" });
+  const p = panel(page);
+  // The first action, titled with the first words of what its file says it does.
+  const action = p.getByLabel("操作", { exact: true });
+  await expect(action.locator("option:checked")).toHaveText("schedule_add（予定を 1 つ足す）");
+  await expect(p.getByLabel("見出し")).toHaveValue("予定を 1 つ足す");
+  await expect(p.getByText("入力欄: 担当者、種類、行き先、開始、終了、メモ")).toBeVisible();
+  await expect(p.getByText("使える役割: 予定の入力（ほかの人には、このタイルは出ません）")).toBeVisible();
+  await expect(p.getByText("書き込み先: DEVBI_WRITE_DB")).toBeVisible();
+  // The tile as the page shows it: here nobody is signed in to write.
+  await expect(item(page, "form")).toContainText("書き込むには利用者が要ります");
+
+  // Another action: one without inputs, whose values come from 「最初の値」.
+  await action.selectOption("schedule_delete");
+  await expect(p.getByText("入力欄: なし（ボタンだけ）")).toBeVisible();
+  await expect(p.getByText(/欄のない値: id、version/)).toBeVisible();
+  await p.getByLabel("ボタンの文字").fill("消す");
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect(page.getByRole("status")).toContainText("保存しました");
+  const saved = JSON.parse(readFileSync(salesFile, "utf8")) as { tiles: Record<string, unknown>[] };
+  expect(saved.tiles.find((t) => t.id === "form")).toEqual({
+    id: "form",
+    x: 0,
+    y: 22,
+    w: 4,
+    h: 5,
+    type: "form",
+    title: "予定を 1 つ足す",
+    query: { action: "schedule_delete" },
+    options: { submit: "消す" },
+  });
+});
+
 test("コードにする: the tile is written out as a .tsx file that draws it as before, and the dashboard is saved, without a reload", async ({ page }) => {
   await openEditor(page);
   await mark(page);

@@ -16,6 +16,7 @@ import {
   type DatasetInfo,
   type Grain,
   type MetricsView,
+  type ProjectActionInfo,
   type Query,
   type Scalar,
   type TileOptionSchema,
@@ -50,7 +51,7 @@ import {
   type ColumnRow,
   type FilterRow,
 } from "./edit.js";
-import type { RawDashboard, RawTile } from "./layout.js";
+import { actionSummary, type RawDashboard, type RawTile } from "./layout.js";
 
 const GRAIN_LABELS: Record<Grain, string> = {
   day: "日",
@@ -68,6 +69,8 @@ export interface PanelProps {
   metrics: Record<string, MetricsView>;
   /** The project's datasets (api/*.sql), for a report table. */
   datasets: Record<string, DatasetInfo>;
+  /** The project's actions (actions/*.sql, every one: the dev server lists them), for an input tile. */
+  actions: readonly ProjectActionInfo[];
   /** The dev server's API, where a dataset's columns are asked (`<url>describe`). */
   api: DescribeApi;
   /** The dashboard's file name (`dashboards/<name>.dash.json`). */
@@ -147,8 +150,9 @@ function JsonInput({
   kind,
   onChange,
   registerFlush,
+  placeholder,
   ...rest
-}: Ids & { value: unknown; kind: "object" | "array"; onChange(value: unknown): void; registerFlush(flush: Flush): () => void }) {
+}: Ids & { value: unknown; kind: "object" | "array"; placeholder?: string; onChange(value: unknown): void; registerFlush(flush: Flush): () => void }) {
   const shown = value === undefined ? "" : JSON.stringify(value, null, 2);
   const [text, setText] = useState(shown);
   const [error, setError] = useState<string>();
@@ -204,7 +208,7 @@ function JsonInput({
         className="devbi-ed-json"
         spellCheck={false}
         value={text}
-        placeholder='{ "group_by": ["地域"], "columns": ["金額"] }'
+        placeholder={placeholder}
         onFocus={() => (editing.current = true)}
         onChange={(e) => {
           // Also after ⌘S took the text while the box kept the focus.
@@ -279,7 +283,7 @@ function DashboardPanel({ metrics, name, spec, onChange }: PanelProps) {
   );
 }
 
-function TilePanel({ metrics, datasets, api, name, spec, tile, live, onSelect, onChange, onRemove, clearSelection, registerFlush, onPromote, dirty }: PanelProps & { tile: RawTile }) {
+function TilePanel({ metrics, datasets, actions, api, name, spec, tile, live, onSelect, onChange, onRemove, clearSelection, registerFlush, onPromote, dirty }: PanelProps & { tile: RawTile }) {
   const onTile = (update: (t: RawTile) => RawTile, merge?: string) => onChange(updateTile(spec, tile.id, update), merge);
   const type = typeof tile.type === "string" ? tile.type : undefined;
   const builtin = type && Object.hasOwn(TILE_TYPES, type) ? (type as BuiltinTileType) : undefined;
@@ -309,7 +313,7 @@ function TilePanel({ metrics, datasets, api, name, spec, tile, live, onSelect, o
                 onTile((t) => changeType(spec, t, e.target.value as BuiltinTileType, metrics, Object.keys(datasets).sort()));
               }}
             >
-              {/* (an input tile stays one: its action is written in dash.json for now) */}
+              {/* (an input tile stays one: the others read, it writes) */}
               {TILE_TYPE_NAMES.filter((t) => (t === "form") === (type === "form")).map((t) => (
                 <option key={t} value={t}>
                   {TILE_TYPES[t].label}
@@ -333,6 +337,7 @@ function TilePanel({ metrics, datasets, api, name, spec, tile, live, onSelect, o
           if (follow) onSelect(id);
         }}
       />
+      {builtin === "form" && <FormActionEditor actions={actions} tile={tile} onTile={onTile} />}
       {showQuery && (
         <QueryEditor
           metrics={metrics}
@@ -695,6 +700,61 @@ function useDescribed(api: DescribeApi, name: string): { described: Described | 
 }
 
 const AGG_LABELS: Record<string, string> = { sum: "合計", avg: "平均", min: "最小", max: "最大", count: "行の数" };
+
+/** `*` in `-- roles:` as the panel says it. */
+const rolesText = (roles: readonly string[] | undefined) => (roles?.includes("*") ? "ログインした人すべて" : (roles ?? []).join("、"));
+
+/**
+ * An input tile's action (`query.action`: actions/<name>.sql): chosen from the project's, with what its form asks
+ * (the file's `-- param:` lines), what it takes from 「最初の値」 (hidden parameters), who may run it and where it
+ * writes. What is wrong with the tile's settings shows in the tile itself.
+ */
+function FormActionEditor({ actions, tile, onTile }: { actions: readonly ProjectActionInfo[]; tile: RawTile; onTile: OnTile }) {
+  const query = isObj(tile.query) ? tile.query : {};
+  const name = typeof query.action === "string" ? query.action : undefined;
+  const info = name === undefined ? undefined : actions.find((a) => a.name === name);
+  const shown = info?.parameters.filter((p) => !p.hidden) ?? [];
+  const hidden = info?.parameters.filter((p) => p.hidden) ?? [];
+  return (
+    <>
+      <h3>書き込み</h3>
+      <Field label="操作" hint="actions/<名前>.sql の文を、入れた値で実行します。欄は、そのファイルの -- param: の順に並びます">
+        {(ids) => (
+          <select {...ids} value={name ?? ""} onChange={(e) => e.target.value && onTile((t) => setTileKey(t, "query", { ...(isObj(t.query) ? t.query : {}), action: e.target.value }))}>
+            {name === undefined && <option value="">（選んでください）</option>}
+            {actions.map((a) => (
+              <option key={a.name} value={a.name}>
+                {actionSummary(a) ? `${a.name}（${actionSummary(a)}）` : a.name}
+              </option>
+            ))}
+            {name !== undefined && !info && <option value={name}>{name}（ありません）</option>}
+          </select>
+        )}
+      </Field>
+      {!actions.length && <p className="devbi-ed-warn">操作（actions/*.sql）がありません。データベースに書く文を actions/ に置いてください</p>}
+      {info?.error && <p className="devbi-ed-warn">actions/{info.name}.sql: {info.error}</p>}
+      {info && !info.error && (
+        <p className="devbi-hint">
+          入力欄: {shown.length ? shown.map((p) => p.label ?? p.name).join("、") : "なし（ボタンだけ）"}
+          {hidden.length > 0 && (
+            <>
+              <br />
+              欄のない値: {hidden.map((p) => p.label ?? p.name).join("、")}（下の「最初の値」に {`{ "${hidden[0]!.name}": 値 }`} か、ダッシュボードのパラメーターの {`"$名前"`} で書きます）
+            </>
+          )}
+          <br />
+          使える役割: {rolesText(info.roles)}（ほかの人には、このタイルは出ません）
+          {info.connection && (
+            <>
+              <br />
+              書き込み先: {info.connection}
+            </>
+          )}
+        </p>
+      )}
+    </>
+  );
+}
 
 /**
  * A report table's dataset and its columns, as the database describes them: which are shown and in what order, their
@@ -1384,7 +1444,17 @@ function OptionsEditor({
     }
     if (o.input === "metrics") return <MetricsSelect {...ids} metrics={metrics} value={str(value)} empty="ダッシュボードと同じ" onChange={(v) => set(key, v)} />;
     if (o.input === "json")
-      return <JsonInput {...ids} value={value} kind={o.type === "array" ? "array" : "object"} onChange={(v) => set(key, v)} registerFlush={registerFlush} />;
+      return (
+        <JsonInput
+          {...ids}
+          value={value}
+          kind={o.type === "array" ? "array" : "object"}
+          // (an example where the hint under the box has none: an explore tile's layout)
+          {...(type === "explore" && key === "layout" ? { placeholder: '{ "group_by": ["地域"], "columns": ["金額"] }' } : {})}
+          onChange={(v) => set(key, v)}
+          registerFlush={registerFlush}
+        />
+      );
     return <TextInput {...ids} multiline={o.input === "text"} value={str(value)} onChange={(v, merge) => set(key, v, merge)} />;
   };
   return (

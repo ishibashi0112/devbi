@@ -58,7 +58,7 @@ describe("devbi-catalog.yaml", () => {
     ["projects: { p: { titel: x } }", "projects.p"],
     ["projects: { p: {}, ./p/: {} }", "projects../p/: 同じフォルダがほかの書き方でも書いてあります"],
     ["connections: { DEVBI_DB: oracle12 }", "connections.DEVBI_DB"],
-    ["connections: { DB: mssql }", "接続先の変数の名前は DEVBI_DB か DEVBI_DB_<名前> です"],
+    ["connections: { DB: mssql }", "接続先の変数の名前は DEVBI_DB か DEVBI_DB_<名前>（書き込み用は DEVBI_WRITE_DB か DEVBI_WRITE_DB_<名前>）です"],
     ["views: 'javascript:x'", "views: URL は"],
     ["tittle: x", "tittle"],
     ["title: [", "YAML として読めません"],
