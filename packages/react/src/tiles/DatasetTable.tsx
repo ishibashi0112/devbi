@@ -301,7 +301,7 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
     if (id === undefined) rowIds.current.set(r, (id = nextRowId.current++));
     return id;
   };
-  const signature = JSON.stringify([views, kinds, server, linkColumns, single.map((x) => [x.a.label, x.a.action]), coarse]);
+  const signature = JSON.stringify([views, kinds, server, linkColumns, single.map((x) => [x.a.label, x.a.action]), single.length ? coarse : false]);
   const base = useMemo(
     () => {
       const cols = views.map((v, i) => gridColumn(v, kinds[i]!, format, server, linkColumns.includes(v.field.name) ? (r) => isLink.current(r, v.field.name) : undefined));
@@ -725,7 +725,7 @@ export function DatasetTable({ rows, fields: resultFields, tile, query }: TilePr
         theme={theme}
         density="compact"
         // (on a touch screen, a row with buttons is 44px high: buttons a finger can press, the text as small as before)
-        rowHeight={coarse && rowActions.length ? 44 : undefined}
+        rowHeight={coarse && single.length ? 44 : undefined}
         height="100%"
         autoSizeColumns={server ? false : "onMount"}
         noRowsText="行がありません"

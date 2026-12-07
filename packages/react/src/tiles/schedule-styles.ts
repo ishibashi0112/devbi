@@ -92,7 +92,6 @@ const css = `
   .devbi-root .devbi-sch-nav button, .devbi-root .devbi-sch-detail header button, .devbi-root .devbi-sch-who, .devbi-root .devbi-sch-add,
   .devbi-root .devbi-sch-detail-actions .devbi-button { min-height: 44px; }
   .devbi-root .devbi-sch-nav button { min-width: 44px; }
-  .devbi-root .devbi-sch-who { font-size: 16px; }
   .devbi-root .devbi-sch-add-lane { min-width: 32px; min-height: 32px; }
   .devbi-root .devbi-sch-table .devbi-sch-entry { min-height: 32px; align-items: center; }
 }

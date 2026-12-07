@@ -54,6 +54,9 @@ const css = `
   .devbi-root .devbi-action-form .devbi-param-check input { width: 22px; height: 22px; }
   .devbi-root .devbi-action-form .devbi-param textarea { font-size: 16px; }
   .devbi-root[data-devbi-narrow] .devbi-action-buttons .devbi-button { flex: 1; }
+  /* (the status under them, so they keep the width when 保存しました shows; when empty, out of the row) */
+  .devbi-root[data-devbi-narrow] .devbi-action-buttons .devbi-action-status { flex-basis: 100%; }
+  .devbi-root[data-devbi-narrow] .devbi-action-buttons .devbi-action-status:empty { position: absolute; }
 }
 
 @media print {

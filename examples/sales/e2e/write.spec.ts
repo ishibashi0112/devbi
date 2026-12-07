@@ -471,8 +471,9 @@ test.describe("on a phone", () => {
     await signIn(context, "yamada");
     await page.goto(WEEK);
     await expect(tile(page, "plan").locator(".devbi-sch-days")).toBeVisible();
+    // (the row buttons come with the actions the server allows, after the rows)
+    await expect(tile(page, "entries").locator(".devbi-row-actions").first()).toBeVisible();
     const first = row(page, "週次会議").first();
-    await expect(first).toBeVisible();
     expect(Math.round((await first.boundingBox())!.height)).toBe(44);
     // DevBI's own controls: the toolbar, the parameter, the schedule, the input tile, the row buttons (36px in their
     // 44px row). Not the grid's own (its search box, column menus and check boxes are the library's).
@@ -487,6 +488,5 @@ test.describe("on a phone", () => {
       }),
     );
     expect(small).toEqual([]);
-    await expect(tile(page, "entries").locator(".devbi-row-actions").first()).toBeVisible();
   });
 });

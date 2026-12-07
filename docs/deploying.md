@@ -508,11 +508,12 @@ C# の API（ASP.NET Core、WebForms・MVC 5）はスナップショットを作
 | 置き方 | 書き戻し | 足すもの |
 | --- | --- | --- |
 | 1. 静的なサイト | 使えません（書くサーバーがないため。入力のタイルは「このサーバーは入力に対応していません」と出し、行のボタンは出しません） | — |
-| 2. `devbi-serve` | SQLite・PostgreSQL・SQL Server・Oracle・MySQL に書けます | `actions/`、`.env.local` の `DEVBI_WRITE_DB`、前のサーバーが渡すユーザー名（`--user-header`）、記録のファイル（`--action-log`） |
+| 2. `devbi-serve` | SQLite・PostgreSQL・SQL Server・Oracle・MySQL に書けます | `actions/`、`.env.local` の `DEVBI_WRITE_DB`、前のサーバーが渡すユーザー名（`--user-header`）、役割を引く `access/user.sql`、記録のファイル（`--action-log`）。`--user-header` を付けると読み取りも行レベルのモードになるので、だれにでも同じ行を見せる `api/*.sql` には `-- access: all` を書きます（下） |
 | 3. Node のアプリ・Next.js | 2 と同じ | `createApiHandler` の `dir` のプロジェクトに `actions/`、`DEVBI_WRITE_DB`、リクエストごとの利用者（`devbi.fetch(request, { user })`）、記録（`actionLog`）。Next.js は `route.ts` で `POST` も同じ関数に渡します（[Next.js](#nextjs)） |
 | 3. ASP.NET（C#） | SQL Server に書けます | `DevBIOptions.ConnectWrite`、`ActionLog`、偽造防止トークン（[ASP.NET で書き込む](reference.md#aspnet-で書き込む書き戻し)） |
 
 - **書き戻しには、いつもログインした人が要ります**（いなければ `401`）。だれが書いたかを記録と `:user.id` に残すためです。行レベル制御を使わないサイトでも、利用者を渡します。
+- `devbi-serve` では、利用者を渡す `--user-header` が、読み取りを[行レベルのモード](reference.md#利用者ごとに見える行を変える行レベル制御)にもします。`:user.` も `-- access: all` もない `api/*.sql` は、だれにも返さなくなる（`400`）ので、書き戻しを足すときは、今までだれにでも同じ行を見せていた `api/*.sql` に `-- access: all` を書きます。ヘッダーが渡すのはユーザー名だけなので、`-- roles:` の役割は [`access/user.sql`](reference.md#利用者の属性と役割を表から引くaccessusersql) で表から引きます（ないと、役割を書いた操作はだれにも出ません）。Node のアプリ・Next.js・ASP.NET は、ホストが役割ごと利用者を渡します。
 - IIS の Windows 認証の会社では、3 の ASP.NET で書きます。2 の `devbi-serve` には、IIS から Windows のユーザー名を渡す方法を、まだ確かめていません（[ログインした人ごとに見える行を変える](#ログインした人ごとに見える行を変える)）。
 - `actions/` を置いても、`DEVBI_WRITE_DB` がなければ書き戻しは閉じたままです（`DEVBI_DB` には戻りません）。`actions/` があるプロジェクトを読み取りだけで出すときは、`devbi-serve --no-actions`（Node は `actions: false`）でも閉じられます。
 
@@ -523,9 +524,9 @@ C# の API（ASP.NET Core、WebForms・MVC 5）はスナップショットを作
 | ユーザー | 与える権限 | 与えないもの |
 | --- | --- | --- |
 | 読み取り（`DEVBI_DB`） | 読ませる表の SELECT だけ（今までどおり） | 書き込みの権限 |
-| 書き込み（`DEVBI_WRITE_DB`） | `actions/*.sql` が書く表の INSERT・UPDATE（消す操作があるときだけ DELETE）と、`WHERE` で読む列の SELECT（下）。ストアドプロシージャで書くなら、そのプロシージャの EXECUTE だけ | 表を作る・変える・消す権限（`CREATE`・`ALTER`・`DROP`）、ほかの人に権限を与える権限、`db_owner`・`db_datawriter` のような広いロール、書かない表の権限 |
+| 書き込み（`DEVBI_WRITE_DB`） | `actions/*.sql` が書く表の INSERT・UPDATE（消す操作があるときだけ DELETE）と、`WHERE` と `SET` の式で読む列の SELECT（下）。ストアドプロシージャで書くなら、そのプロシージャの EXECUTE だけ | 表を作る・変える・消す権限（`CREATE`・`ALTER`・`DROP`）、ほかの人に権限を与える権限、`db_owner`・`db_datawriter` のような広いロール、書かない表の権限 |
 
-- **`WHERE` のある `UPDATE`・`DELETE` には、その表の SELECT も要ります**（`WHERE id = :id AND version = :version` で列を読むため。SQL Server・PostgreSQL・MySQL・MariaDB・Oracle のどれも）。ないと、データベースが断り、画面には「…を実行できませんでした」と出ます（`500`。データベースの文はサーバーのログに）。SQL Server・PostgreSQL・MySQL・MariaDB は、読む列だけ（`GRANT SELECT (id, version) …`）で足ります。Oracle は表の SELECT です（`READ` では足りません。`SQL92_SECURITY` が既定の `TRUE` のとき）。`INSERT … VALUES` だけの表には要りません。
+- **`WHERE` のある `UPDATE`・`DELETE` には、その表の SELECT も要ります**（`WHERE id = :id AND version = :version` や `SET version = version + 1` で列を読むため。SQL Server・PostgreSQL・MySQL・MariaDB・Oracle のどれも）。ないと、データベースが断り、画面には「…を実行できませんでした」と出ます（`500`。データベースの文はサーバーのログに）。SQL Server・PostgreSQL・MySQL・MariaDB は、読む列だけ（`GRANT SELECT (id, version) …`）で足ります。Oracle は表の SELECT です（`READ` では足りません。`SQL92_SECURITY` が既定の `TRUE` のとき）。`INSERT … VALUES` だけの表には要りません。
 - 候補（`values=`）は、読み取りのユーザー（`DEVBI_DB`）で `api/*.sql` を読んで確かめます。書き込みのユーザーに、候補の表の権限は要りません。
 - **読み取りと書き込みを同じユーザーにしません。** 読み取りの API で書けるユーザーになり、守りが DevBI の確かめだけになります。ASP.NET で SQL Server の統合認証（`Integrated Security=true`）を使うと、どちらの接続もアプリケーション プールの同じアカウントになるので、どちらか（ふつうは書き込み）を SQL Server 認証のユーザーにします。
 - 書き込みのユーザーのパスワードは、読み取りと同じく `.env.local`（ASP.NET は接続文字列を置く場所）に書き、git に入れず、サーバーで読める人をしぼります。
@@ -538,7 +539,7 @@ CREATE LOGIN devbi_writer WITH PASSWORD = '…';
 USE sales;
 CREATE USER devbi_writer FOR LOGIN devbi_writer;
 GRANT INSERT, UPDATE, DELETE ON dbo.schedules TO devbi_writer;
-GRANT SELECT (id, version) ON dbo.schedules TO devbi_writer;   -- UPDATE・DELETE の WHERE で読む列
+GRANT SELECT (id, version) ON dbo.schedules TO devbi_writer;   -- UPDATE・DELETE の WHERE と SET の式で読む列
 ```
 
 ```sql
@@ -575,8 +576,9 @@ GRANT SELECT (id, version) ON sales.schedules TO 'devbi_writer'@'10.0.0.%';
 | SQL Server | 書ける（プロシージャと表の持ち主が同じ `dbo` なら、表の権限は確かめない。プロシージャの中で文字から SQL を作って実行する部分は別）。`GRANT EXECUTE ON dbo.schedule_note_set TO devbi_writer;` |
 | Oracle | 書ける（既定の `AUTHID DEFINER`。プロシージャの持ち主の権限で動く）。`GRANT EXECUTE ON sales.schedule_note_set TO devbi_writer;` |
 | MySQL・MariaDB | 書ける（既定の `SQL SECURITY DEFINER`）。`GRANT EXECUTE ON PROCEDURE sales.schedule_note_set TO 'devbi_writer'@'10.0.0.%';` |
-| PostgreSQL | 既定（`SECURITY INVOKER`）では、呼んだユーザーの権限で動くので、表の権限も要る。プロシージャを `SECURITY DEFINER` にして `SET search_path` を書き（`ALTER PROCEDURE schedule_note_set(integer, text, text) SECURITY DEFINER SET search_path = public;`）、だれでも呼べないように `REVOKE EXECUTE ON PROCEDURE schedule_note_set FROM PUBLIC;` のあとで `GRANT EXECUTE … TO devbi_writer;` |
+| PostgreSQL | 既定（`SECURITY INVOKER`）では、呼んだユーザーの権限で動くので、表の権限も要る。EXECUTE だけにするなら、プロシージャを `SECURITY DEFINER` にする（下） |
 
+- PostgreSQL の `SECURITY DEFINER` は、持ち主の権限で動くので、PostgreSQL の説明のとおりに守ります: 持ち主はスーパーユーザーでないユーザーにし、`search_path` を、持ち主の schema と最後に `pg_temp` に決め（`ALTER PROCEDURE sales.schedule_note_set(integer, text, text) SECURITY DEFINER SET search_path = sales, pg_temp;`）、プロシージャの中の表も `sales.schedules` と schema を書きます。その schema に、書き込みのユーザーなど信じない人が物を作れないようにします（PostgreSQL 14 以前の `public` は、だれでも作れます: `REVOKE CREATE ON SCHEMA public FROM PUBLIC;`）。だれでも呼べないように、`REVOKE EXECUTE ON PROCEDURE sales.schedule_note_set(integer, text, text) FROM PUBLIC;` のあとで `GRANT EXECUTE ON PROCEDURE sales.schedule_note_set(integer, text, text) TO devbi_writer;` とします。
 - PostgreSQL では、DevBI は整数のパラメーターを `bigint` で渡すので、`integer` の引数のプロシージャは `CALL schedule_note_set(CAST(:id AS integer), :note, :user.id)` と書きます（書かないと「procedure … does not exist」）。
 - 履歴の表にトリガーで書くとき、PostgreSQL のトリガーの関数は書き込みのユーザーの権限で動くので、履歴の表の INSERT も与えるか、関数を `SECURITY DEFINER` にします。
 
@@ -593,15 +595,15 @@ GRANT SELECT (id, version) ON sales.schedules TO 'devbi_writer'@'10.0.0.%';
 
 DevBI は、ブラウザの `Sec-Fetch-Site` を見て、同じオリジンのページからの書き込みだけを受け付けます（[ほかのサイトから書かせない](reference.md#ほかのサイトから書かせない)）。前のサーバー（IIS、nginx、認証付きのリバースプロキシ）が `Host` を変えても、ブラウザが見たオリジンで決めるので、そのまま書けます。
 
-- `Sec-Fetch-Site` を送らない古いブラウザ（iPhone・Mac の Safari 16.3 以前など）では、`Origin` と、リクエストの `Host` を比べます。前のサーバーが `Host` を変える（外から開く名前と、`devbi-serve` に渡す名前が違う）なら、利用者が開く名前のオリジンを `--allowed-origin https://reports.example.co.jp`（ASP.NET は `DevBIOptions.AllowedOrigins`）に書きます。nginx は `proxy_set_header Host $host;` で、開いた名前のまま渡せます。
+- `Sec-Fetch-Site` を送らない古いブラウザ（iPhone・Mac の Safari 16.3 以前など）では、`Origin` と、リクエストの `Host` を比べます。前のサーバーが `Host` を変える（外から開く名前と、`devbi-serve` に渡す名前が違う）なら、利用者が開く名前のオリジンを `--allowed-origin https://reports.example.co.jp`（ASP.NET は `DevBIOptions.AllowedOrigins`）に書きます。nginx は `proxy_set_header Host $http_host;` で、開いた名前（とポート）のまま渡せます（`$host` はポートを落とすので、443 でないポートで開くときに合わなくなります）。
 - ほかのオリジンのページ（ポータルなど）に埋め込んで書くときも、そのオリジンを `--allowed-origin` に書きます。
-- ASP.NET では、偽造防止トークンも確かめます（[偽造防止トークン（ASP.NET Core）](reference.md#偽造防止トークンaspnet-core)）。
+- ASP.NET では、アプリで偽造防止トークンも確かめるようにします（ライブラリは自分では確かめません。`MapDevBIApi` の `mayWrite` か、`DevBIHttpHandler.MayWrite`。[偽造防止トークン（ASP.NET Core）](reference.md#偽造防止トークンaspnet-core)）。
 
 ### 記録
 
 - 操作ごとに 1 行、だれが・いつ・どの操作を・どの値で・どうなったかを JSON で書きます。断った操作（役割がない、版が違う、など）も書きます（[記録](reference.md#記録)）。
-- 書く先: `devbi-serve --action-log <ファイル>`、Node の `actionLog`、ASP.NET の `DevBIOptions.ActionLog`（アプリの `ILogger` に）。どれもなければ、サーバーのログ（標準出力）に 1 行で書きます。
-- `--action-log` のファイルは、大きくなり続けます。`devbi-serve` はファイルを開いたまま足していくので、名前を変えるだけの切り替えでは、名前を変えたあとのファイルに書き続けます。Linux の logrotate なら `copytruncate` を使い、Windows ならタスクを止めてからファイルを移し、動かし直します。
+- 書く先: `devbi-serve --action-log <ファイル>`、Node の `actionLog`、ASP.NET の `DevBIOptions.ActionLog`（見本はアプリの `ILogger` に渡す）。`devbi-serve` は、`--action-log` がなければ標準出力のログに 1 行で書きます。**Node のアプリ・Next.js・ASP.NET は、`actionLog`・`ActionLog`（かサーバーのログの `log`・`Log`）をホストが書かないと、どこにも残りません。**
+- `--action-log` のファイルは、大きくなり続けます。`devbi-serve` はファイルを開いたまま足していくので、名前を変えるだけの切り替えでは、名前を変えたあとのファイルに書き続けます。Linux の logrotate なら `copytruncate` を使い（写してから空にするまでの間に書いた行は消えることがあります）、Windows ならタスクを止めてからファイルを移し、動かし直します。1 行も落とせない記録なら、Node の `actionLog` や ASP.NET の `ActionLog` で、会社のログの仕組みに渡します。
 - 値には個人の情報が入ることがあります。入れる操作は `-- log: no-values` にし、記録のファイルを読める人をしぼり、残す期間を決めます。
 - データベースの中にも残すときは、SQL に `updated_by = :user.id` を書くか、トリガーで履歴の表に書きます（上の権限に気をつけます）。
 
@@ -629,7 +631,7 @@ DevBI は、ブラウザの `Sec-Fetch-Site` を見て、同じオリジンの�
 - **DevBI（`devbi-serve`、ASP.NET のアプリ）を、インターネットに直接出しません。** `devbi-serve` にはログインの仕組みがなく、`--user-header` は前のサーバーを信じて使うものです。「ポートを開けて、URL を知っている人だけ」にはしません。
 - **HTTPS にします**（B では必ず）。ログインは、サイトのすべて（ページ、`assets/`、`data/`、`snapshots/`、`api/`）にかけます。
 - **書き戻しには、ログインした人の名前が要ります。** B の前のサーバーが、名前をどう渡すかを置き方に合わせて決めます。
-  - `devbi-serve`: 前のサーバーがヘッダーに入れ、`--user-header` で受け取ります（[ログインした人ごとに見える行を変える](#ログインした人ごとに見える行を変える)）。前のサーバーの IP アドレスを `--trusted-proxy` に書き、ほかからは `devbi-serve` に届かないようにします（Entra のアプリケーション プロキシのヘッダーでの SSO なら、コネクタのサーバー）。置いたあと、ブラウザから同じ名前のヘッダーを付けて開いても、ほかの人にならない（前のサーバーが上書きする）ことを確かめます。
+  - `devbi-serve`: 前のサーバーがヘッダーに入れ、`--user-header` で受け取ります（[ログインした人ごとに見える行を変える](#ログインした人ごとに見える行を変える)）。前のサーバーの IP アドレスを `--trusted-proxy` に書き、ほかからは `devbi-serve` に届かないようにします（Entra のアプリケーション プロキシのヘッダーでの SSO なら、コネクタのサーバー）。そのアドレスからほかのアプリへの転送も出ている（コネクタを共有している、同じサーバーで別のプロキシも動く）ときは、`--proxy-secret-file` の合言葉も足し、前のサーバーにヘッダーで入れさせます。置いたあと、ブラウザから同じ名前のヘッダーを付けて開いても、ほかの人にならない（前のサーバーが上書きする）ことを確かめます。
   - ASP.NET（IIS の Windows 認証）: 前のサーバーが Windows 認証に引き継ぐ形（Entra のアプリケーション プロキシの Kerberos の制約付き委任による SSO など）なら、アプリはそのままで、ログインした人が届きます。
 - **外から開く名前と、中の名前が違うとき**: `devbi-serve` の `--allowed-hosts` には、前のサーバーが `devbi-serve` に渡す名前を書きます。`Sec-Fetch-Site` を送らない古いブラウザからも書くなら、外の名前のオリジンを `--allowed-origin`（ASP.NET は `AllowedOrigins`）に書きます（[ほかのサイトから書かせない](#ほかのサイトから書かせないcsrf)）。
 - **待ち時間**: 前のサーバーの待ち時間の上限を、DevBI の時間の上限（`--timeout`、既定 60 秒）より長くします（Entra のアプリケーション プロキシは、既定 85 秒、「Long」で 180 秒）。
@@ -810,6 +812,6 @@ nginx のときは、`combined` の形（既定の `access_log`）のログを�
 - [ ] スナップショットを使うなら、一度作ってあり、毎朝作る仕組み（`devbi-serve` か、タスクスケジューラの `devbi-snapshot`）がある。サーバーの時刻（タイムゾーン）が合っている
 - [ ] 社外に出られないネットワークなら、Parquet・JSON のファイルと `current_date` などを使っていない（使うなら拡張のファイルを置いて `extensionRepository`）
 - [ ] 管理画面（`devbi-catalog`）を置くなら、開ける人をリポジトリを読める人の中にとどめている（承認規則は `robocopy /MIR` で消えない場所に書いた）。CI は `fetch-depth: 0`（Azure Pipelines は `fetchDepth: 0`）
-- [ ] 書き戻しを使うなら、書き込み用のデータベースのユーザーは読み取りと別で、書く表の INSERT・UPDATE・DELETE と WHERE で読む列の SELECT だけ（か、プロシージャの EXECUTE だけ）。開発のパソコンの `DEVBI_WRITE_DB` は開発用のデータベース。記録（`--action-log` など）を残し、ファイルを切り替える仕組みがある
+- [ ] 書き戻しを使うなら、書き込み用のデータベースのユーザーは読み取りと別で、書く表の INSERT・UPDATE・DELETE と `WHERE`・`SET` の式で読む列の SELECT だけ（PostgreSQL の `serial` は sequence の USAGE も。か、プロシージャの EXECUTE だけ）。開発のパソコンの `DEVBI_WRITE_DB` は開発用のデータベース。記録（`--action-log` など）を残し、ファイルを切り替える仕組みがある
 - [ ] 社外やスマホから使うなら、VPN か、ログインを挟む前のサーバーを通ったときだけ届く。`devbi-serve` や ASP.NET のアプリをインターネットに直接出していない
 - [ ] 開発サーバー（`npm run dev`）を社内に見せていない。GUI エディタからだれでもファイルを書き換えられるため。`npm run preview` も確かめる用で、置き場所ではありません
